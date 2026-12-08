@@ -76,7 +76,12 @@ class AgentCaller(unittest.TestCase):
             "AGICTL_CONFIG": "/etc/versa-agi/coa_config.json",
         })
         self.assertEqual(env["VERSA_AGENT_NAME"], "clerk")
-        self.assertEqual(env["AGICTL_CONFIG"], "/etc/versa-agi/clerk_config.json")
+        self.assertEqual(env["AGICTL_CONFIG"], "/etc/versa-agi/agents/clerk_config.json")
+
+    def test_coa_keeps_the_systems_config(self):
+        _, env = _settle({"SUDO_USER": "coa", "AGICTL_CONFIG": "/etc/versa-agi/agents/clerk_config.json"})
+        self.assertEqual(env["VERSA_AGENT_NAME"], "coa")
+        self.assertEqual(env["AGICTL_CONFIG"], "/etc/versa-agi/coa_config.json")
 
     def test_database_paths_of_its_own_choosing_are_dropped(self):
         env = {"SUDO_USER": "agi-clerk"}
@@ -217,7 +222,7 @@ class Wrapper(unittest.TestCase):
         return argv, seen
 
     def test_nothing_is_passed_on_the_sudo_command_line(self):
-        argv, seen = self._run({"AGICTL_CONFIG": "/etc/versa-agi/clerk_config.json",
+        argv, seen = self._run({"AGICTL_CONFIG": "/etc/versa-agi/agents/clerk_config.json",
                                 "VERSA_CYCLE_ID": "clerk-1"})
         self.assertEqual(argv, ["-u", "watchdog", "/usr/local/lib/versa-agi/agictl",
                                 "task", "list"])
@@ -314,11 +319,11 @@ class DatabaseModes(unittest.TestCase):
     def test_setup_audit_and_restore_agree_on_640(self):
         setup = _read(SRC, "setup.sh")
         for line in setup.splitlines():
-            if "chmod 660" in line and ".db" in line.lower() and "agent_memory.db" not in line:
+            if "chmod 660" in line and ".db" in line.lower():
                 self.fail("a database is still made group-writable: " + line.strip())
         audit = _read(SRC, "audit_permissions.sh")
         for db in ("agents.db", "messages.db", "coa/tasks.db", "coa/cycles.db", "organization.db"):
-            self.assertRegex(audit, rf'check "/var/lib/versa-agi/{re.escape(db)}"\s+"watchdog:coa"\s+"640"')
+            self.assertRegex(audit, rf'check "/var/lib/versa-agi/{re.escape(db)}"\s+"\$\{{WD_USER\}}:\$\{{COA_USER\}}"\s+"640"')
         self.assertNotIn('chmod 660 "${db}"', _read(SRC, "restore.sh"))
 
     @unittest.skipIf(os.geteuid() == 0, "root is not held by file modes")
@@ -392,17 +397,21 @@ class CycleFiles(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             agent = "t" + os.path.basename(tmp)[-8:].lower().replace("_", "x")
             data = os.path.join(tmp, "data")
-            os.makedirs(os.path.join(data, agent))
+            os.makedirs(os.path.join(data, "agents", agent))
             legacy = f"/tmp/versa_agi_{agent}_system.txt"
             with open(legacy, "w", encoding="utf-8") as fh:
                 fh.write("an old prompt")
-            block = self.text[start:end].replace("/var/lib/versa-agi/", data + "/")
+            block = self.text[start:end]
+            self.assertIn('CYCLE_RUN_DIR="${AGENT_STATE_DIR}/run"', block)
+            helper = os.path.join(CORE_INFRA, "scripts", "agent_paths.sh")
             script = (f"AGENT_NAME={agent}; AGENT_USER=$(id -un); log() {{ echo \"$*\"; }}\n"
+                      f"export VERSA_STATE_DIR='{data}'; source '{helper}'\n"
+                      "AGENT_STATE_DIR=\"$(agent_state_dir \"${AGENT_NAME}\")\"\n"
                       + block + "\necho \"DIR=${CYCLE_RUN_DIR}\"\n")
             try:
                 out = subprocess.run(["bash", "-c", script], capture_output=True, text=True,
                                      timeout=30, check=True).stdout
-                run_dir = os.path.join(data, agent, "run")
+                run_dir = os.path.join(data, "agents", agent, "run")
                 self.assertIn("DIR=" + run_dir, out)
                 # setgid, so a file written there takes the folder's group.
                 self.assertEqual(stat.S_IMODE(os.stat(run_dir).st_mode), 0o2750)
@@ -472,13 +481,13 @@ class AgentHomes(unittest.TestCase):
         self.assertEqual(self.setup.count('chmod 770 "${DEPLOYED_COA_ENV}/.agent"'), 2)
         self.assertIn('chown "${COA_USER}:${COA_USER}" "${DEPLOYED_COA_ENV}/.agent" && chmod 770', self.setup)
         audit = _read(SRC, "audit_permissions.sh")
-        self.assertRegex(audit, r'check "\$\{COA\}/\.agent"\s+"coa:coa"\s+"770"')
+        self.assertRegex(audit, r'check "\$\{COA\}/\.agent"\s+"\$\{COA_USER\}:\$\{COA_USER\}"\s+"770"')
 
     def test_coas_workspace_and_the_shared_tools_project_stay_shared(self):
         # AGi-Tools and the local projects live there and every agent works in them.
         self.assertIn('chown "${COA_USER}:agi_agents" "${DEPLOYED_COA_ENV}/workspace"', self.setup)
         audit = _read(SRC, "audit_permissions.sh")
-        self.assertRegex(audit, r'check "\$\{COA\}/workspace"\s+"coa:agi_agents"\s+"2770"')
+        self.assertRegex(audit, r'check "\$\{COA\}/workspace"\s+"\$\{COA_USER\}:agi_agents"\s+"2770"')
 
     def test_no_agent_account_stays_in_watchdogs_own_group(self):
         body = self.setup.split("drop_agents_from_watchdog_group() {")[1].split("\n}\n")[0]
@@ -500,7 +509,7 @@ drop_agents_from_watchdog_group
         self.assertEqual(self.setup.count("\ndrop_agents_from_watchdog_group\n"), 1)
         self.assertIn("  drop_agents_from_watchdog_group\n", self.setup)
         audit = _read(SRC, "audit_permissions.sh")
-        self.assertIn("no agent account is in group watchdog", audit)
+        self.assertIn("no agent account is in group ${WD_USER}", audit)
 
     def test_removed_agents_archive_is_for_its_owner_only(self):
         self.assertIn("chmod 700 /var/lib/versa-agi/archive", self.setup)
@@ -661,7 +670,7 @@ class SettingsView(unittest.TestCase):
         self.assertIn('"${env_file}" && chmod 600 "${env_file}"', setup)
         audit = _read(SRC, "audit_permissions.sh")
         for path in ("setup.ini", "coa_config.json", "coa.env"):
-            self.assertRegex(audit, rf'check "/etc/versa-agi/{re.escape(path)}"\s+"watchdog:watchdog"\s+"600"')
+            self.assertRegex(audit, rf'check "/etc/versa-agi/{re.escape(path)}"\s+"\$\{{WD_USER\}}:\$\{{WD_USER\}}"\s+"600"')
         cli = _read(CORE_INFRA, "agictl", "cli.py")
         self.assertNotIn('f"watchdog:{os_user}", agent_config_path', cli)
         self.assertNotIn('["chmod", "640", agent_config_path]', cli)

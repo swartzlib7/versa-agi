@@ -136,23 +136,40 @@ def due_notes(notes: list[dict], delivered_versions, installed_version: str = ""
     return due
 
 
-def closing_text(version: str) -> str:
-    """How COA finishes a note. The same for every note: one job with an end."""
+def has_tell_pu(text: str) -> bool:
+    """True when the note has a part for the Primary User."""
+    return SECTION_TELL_PU in [line.strip() for line in (text or "").split("\n")]
+
+
+def closing_text(version: str, tell_pu: bool = True) -> str:
+    """How COA finishes a note: one job with an end.
+
+    A note without a part for the Primary User is closed without a message to
+    them: an update that changed nothing for the owner is not worth their time.
+    """
+    if tell_pu:
+        tell = ("   - Tell the Primary User: send them those points once, in one short message, with the "
+                "result of your checks.\n")
+        told = "and the Primary User has your short result.\n"
+    else:
+        tell = ("   - This note has nothing for the Primary User. Do not message them about this update. "
+                "The one exception: a check whose result says to tell them.\n")
+        told = ("and, only where a check said to tell the Primary User, they have that one message. "
+                "A clean result goes in the record below, not to them.\n")
     return (
         "HOW TO FINISH THIS NOTE\n"
         "This is one job with an end. It is not a standing duty.\n"
         "1. Read the note against how this instance actually works.\n"
         "   - Maintenance after this update: do each check once and do what its result calls for. "
         "Where a check finds nothing, there is nothing to do.\n"
-        "   - Tell the Primary User: send them those points once, in one short message, with the "
-        "result of your checks.\n"
+        f"{tell}"
         "2. If it does not fit in this cycle, create ONE task for the rest, with a due date, and "
         "journal progress on it. Do not create a recurring task.\n"
         "3. You may give a sub-agent a specific task to close out a finding, or to confirm that "
         "nothing is needed. Say in the task what done looks like. Closing the job stays with you.\n"
         "4. The job is closed when every check in the note has an answer (changed, or nothing "
-        "needed), anything you delegated is done or cancelled, and the Primary User has your short "
-        "result.\n"
+        "needed), anything you delegated is done or cancelled, "
+        f"{told}"
         f"5. Then record it: `agictl memory system set update_note_{version} \"closed <date>: "
         "<one-line result>\"`. Close the task if you made one, and mark this message processed.\n"
         "6. Do not repeat the checks in later cycles. If something cannot be settled, say so in the "
@@ -168,5 +185,5 @@ def message_text(note: dict) -> str:
         f"VERSA AGi UPDATE NOTE — version {note['version']}\n"
         "This system was just updated. This note is sent once, to you as COA.\n\n"
         f"{note['text']}\n\n"
-        f"{closing_text(note['version'])}"
+        f"{closing_text(note['version'], has_tell_pu(note['text']))}"
     )

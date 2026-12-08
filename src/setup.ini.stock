@@ -192,6 +192,17 @@ openrouter_api_key=
 # ── Google (Gemini API key) ──────────────────────────
 google_api_key=
 
+[balances]
+# Credit left on the OpenRouter and xAI accounts, shown in agitop's footer.
+# Read only with a management key (agitop → API Keys & Credentials), kept in
+# /etc/versa-agi/balance_keys.env and never given to an agent. No key, no check.
+# check_minutes: how often the balance is read (5 to 1440).
+# warn_usd: at or under this, the figure is yellow. low_usd: at or under, red
+# (must be less than warn_usd).
+check_minutes=60
+warn_usd=10
+low_usd=5
+
 [gcp]
 # Only needed for vertex auth. If service_account_key is set, it's used;
 # otherwise falls back to Application Default Credentials (ADC).
@@ -360,6 +371,21 @@ exa_api_key=
 # mailto: address to turn those two engines on; it is sent to them with each
 # request. Blank: they stay off.
 contact_url=
+
+[knowledge]
+# Knowledge collections: documents COA was given, searchable by every agent she
+# shares them with (agictl knowledge). The index is kept on this machine.
+enabled=true
+# Embedding model, for search by meaning as well as by words. Blank = words
+# only, and nothing leaves this machine. With a model set, the text of every
+# indexed passage is sent to its provider once, and each question when it is
+# asked. COA sets it when the Primary User asks: `agictl knowledge embedding set`
+# sets the model Versa AGi ships with, qwen/qwen3-embedding-8b (it works under a
+# provider account's strictest privacy settings, zero data retention included).
+# Any other model can be chosen (`… embedding models` lists them; some need the
+# account's privacy settings changed). `… embedding off` goes back to words only.
+embedding_provider=openrouter
+embedding_model=
 
 [browser]
 # Headless browser automation for agents (Playwright + Chromium).

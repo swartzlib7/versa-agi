@@ -39,6 +39,8 @@ if __name__ == "__main__":
         print(json.dumps({"success": False, "error": _refused}))
         sys.exit(1)
 
+import agent_paths  # noqa: E402
+import system_accounts  # noqa: E402
 import db_connect  # noqa: E402
 import agent_limits  # noqa: E402
 import local_time  # noqa: E402
@@ -499,6 +501,18 @@ def system_config_set_ini(section, key, value):
             sys.exit(1)
         value_s = str(int(value_s.strip()))
         value = value_s
+    elif section_l == "balances":
+        if os.getenv("AGICTL_AGENT_USER"):
+            json_response(False, error="Balance settings are the Primary User's (agitop → API Keys).")
+            sys.exit(1)
+        import provider_balances
+        current = provider_balances.read_settings()
+        err = provider_balances.setting_error(key_l, value_s, current)
+        if err:
+            json_response(False, error=err)
+            sys.exit(1)
+        value_s = str(int(value_s)) if key_l == "check_minutes" else f"{float(value_s):g}"
+        value = value_s
     elif section_l == "live_call" or (section_l == "features" and key_l == "live_call"):
         if os.getenv("AGICTL_AGENT_USER"):
             json_response(False, error="Live Call settings are Primary User only "
@@ -528,10 +542,7 @@ SUDOERS_COA_AUTONOMOUS = "/etc/sudoers.d/versa_agi_coa_autonomous"
 
 def _coa_os_user() -> str:
     """OS user that owns the COA grant (not the agents.db name)."""
-    user = _read_paths_env_key("VERSA_COA_USER")
-    if user:
-        return user.strip()
-    return "coa"
+    return system_accounts.coa_user()
 
 
 def _agictl_root_bin() -> str:
@@ -694,9 +705,8 @@ def _reprovision_after_sponsor_change(token: str, new_uid: str) -> list[str]:
     coa_key = vv_key if role == "sentinel" and vv_key else "coa"
     coa_os = _coa_os_user()
 
-    import glob as _glob
-
-    for config_file in _glob.glob("/etc/versa-agi/*_config.json"):
+    # COA's and the further agents' configs only: never the system's own *_config.json files.
+    for _, config_file in agent_paths.config_files():
         try:
             with open(config_file, "r") as f:
                 cfg = json.load(f)
@@ -724,14 +734,14 @@ def _reprovision_after_sponsor_change(token: str, new_uid: str) -> list[str]:
         ).fetchall()
         conn.close()
     if not rows:
-        rows = [{"name": "coa", "os_user": coa_os}]
+        rows = [{"name": agent_paths.COA, "os_user": coa_os}]
 
     for row in rows:
         name = (row["name"] or "").strip()
         os_user = (row["os_user"] or name).strip()
         if not name:
             continue
-        agent_key = coa_key if name == "coa" or os_user == coa_os else name
+        agent_key = coa_key if name == agent_paths.COA else name
         fn = first if agent_key in (coa_key, "coa") else name.replace("-", " ").title()
         ln = last if agent_key in (coa_key, "coa") else "(Agent)"
         provision_identity(
@@ -789,9 +799,46 @@ def _apply_search_settings(script: str = "") -> tuple[bool, str]:
     return True, probe or "SearXNG refreshed."
 
 
+def _set_balance_key(key_type: str, value: str) -> None:
+    """Save or remove a management key (state_provider_balances.md §1.2 items 3–4). Root only."""
+    import provider_balances as pb
+    provider = pb.KEY_TYPES[key_type]
+    name = pb.PROVIDERS[provider][1]
+    if value.lower() == "off":
+        pb.write_key(provider, "")
+        _ensure_provider_keys_env_permissions(pb.KEYS_FILE)
+        json_response(True, key_type=key_type, key_set=False, files_updated=1,
+                      note=f"{name} management key removed; its balance is no longer checked.")
+        return
+    if not search_key_ok(value):
+        json_response(False, error=f"That does not look like a {name} management key.")
+        sys.exit(1)
+    note, balance = "", None
+    try:
+        balance = pb.check_one(provider, value)
+    except pb.BalanceError as exc:
+        if exc.refused:
+            json_response(False, error=f"{exc} The key was not saved.")
+            sys.exit(1)
+        note = f"Saved, but the balance could not be read now: {exc}"
+    pb.write_key(provider, value)
+    _ensure_provider_keys_env_permissions(pb.KEYS_FILE)
+    # Read every provider now so the footer shows the new figure at once.
+    try:
+        settings = pb.read_settings()
+        cache = pb.refresh(pb.read_keys(), settings, pb.load_cache())
+        pb.save_cache(cache)
+        _ensure_provider_keys_env_permissions(pb.CACHE_FILE)
+    except Exception:  # noqa: BLE001 — the key is saved; the next check reads it
+        pass
+    json_response(True, key_type=key_type, key_set=True, files_updated=1, balance_usd=balance,
+                  note=note or f"{name} management key saved. Credit left: {pb.money(balance)}.")
+
+
 @system.command("set-key", hidden=True)
 @click.argument("key_type", type=click.Choice(
-    ["gemini", "versavoice", "xai", "openai", "anthropic", "openrouter", "brave_search", "exa"]))
+    ["gemini", "versavoice", "xai", "openai", "anthropic", "openrouter", "brave_search", "exa",
+     "openrouter_management", "xai_management"]))
 @click.argument("value")
 def system_set_key(key_type, value):
     """Update an API key/token and propagate to all locations. Requires root.
@@ -807,6 +854,10 @@ def system_set_key(key_type, value):
       brave_search - Brave Search API key → setup.ini [search], then SearXNG is refreshed
       exa        - Exa API key → setup.ini [search], then SearXNG is refreshed
                    (for these two, the value `off` removes the key)
+      openrouter_management, xai_management
+                 - Management key, used only to read the account's credit left →
+                   balance_keys.env (watchdog 600), never given to an agent. Checked
+                   with the provider first; `off` removes it (state_provider_balances.md)
     """
     import glob
     import re
@@ -819,6 +870,10 @@ def system_set_key(key_type, value):
     if not value.strip():
         json_response(False, error="Value cannot be empty")
         sys.exit(1)
+
+    if key_type in ("openrouter_management", "xai_management"):
+        _set_balance_key(key_type, value.strip())
+        return
 
     updated_files = []
     errors = []
@@ -894,17 +949,14 @@ def system_set_key(key_type, value):
             updated_files.append(coa_env)
 
         # 2. Sub-agent .env files
-        for env_file in glob.glob("/etc/versa-agi/*.env"):
-            if env_file == coa_env:
+        for env_name, env_file in agent_paths.env_files():
+            if env_name == agent_paths.COA:
                 continue  # Already handled
-            basename = os.path.basename(env_file)
-            if basename in ("provider_keys.env", "inference_endpoint.env", "paths.env"):
-                continue  # Not agent env files
             if _sed_replace(env_file, r"^GEMINI_API_KEY=.*$", f"GEMINI_API_KEY={value}"):
                 updated_files.append(env_file)
 
         # 3. COA .bashrc
-        bashrc = "/home/coa/.bashrc"
+        bashrc = os.path.join(system_accounts.coa_home(), ".bashrc")
         if _sed_replace(bashrc, r'^export GEMINI_API_KEY=".*"$', f'export GEMINI_API_KEY="{value}"'):
             updated_files.append(bashrc)
 
@@ -936,8 +988,8 @@ def system_set_key(key_type, value):
             except Exception:
                 old_sponsor_uid = ""
 
-        # 1. Update all *_config.json files
-        for config_file in glob.glob("/etc/versa-agi/*_config.json"):
+        # 1. Update COA's and every further agent's config (never the system's own *_config.json)
+        for _, config_file in agent_paths.config_files():
             try:
                 with open(config_file, "r") as f:
                     cfg = json.load(f)
@@ -1684,7 +1736,10 @@ def _agent_vv_uid_map():
     except Exception:
         pass
     for name in names:
-        path = f"/etc/versa-agi/{name}_config.json"
+        try:
+            path = agent_paths.config_file(name)
+        except ValueError:
+            continue
         if not os.path.isfile(path):
             continue
         try:
@@ -1698,7 +1753,7 @@ def _agent_vv_uid_map():
 
 
 def _coa_agent_name():
-    return (_read_paths_env_key("VERSA_COA_USER") or "coa").strip() or "coa"
+    return agent_paths.COA
 
 
 def _collect_instance_payload():
@@ -2182,23 +2237,27 @@ def system_vacuum():
     """Compact all system databases (VACUUM).
 
     Reclaims disk space after deletions. Safe to run at any time.
-    Covers: agents.db, messages.db, tasks.db, cycles.db, and all per-agent checkpoints.db.
+    Covers: agents.db, messages.db, tasks.db, cycles.db, knowledge.db, and all per-agent checkpoints.db.
     For checkpoint DBs, prunes old checkpoint versions (keeping only the latest per thread)
     before running VACUUM to reclaim space from accumulated LangGraph state.
     """
-    import glob as _glob
-
     db_targets = [
         ("/var/lib/versa-agi/agents.db", "agents"),
         ("/var/lib/versa-agi/messages.db", "messages"),
         (os.environ.get("AGICTL_TASKS_DB", "/var/lib/versa-agi/coa/tasks.db"), "tasks"),
         (os.environ.get("AGICTL_CYCLES_DB", "/var/lib/versa-agi/coa/cycles.db"), "cycles"),
+        # The knowledge store (rollback journal, not WAL: VACUUM rewrites it in place and keeps its
+        # owner, so running this as root leaves nothing watchdog cannot write). Its own button is
+        # agitop → Settings → Knowledge → Vacuum (`agictl knowledge vacuum`).
+        (os.environ.get("AGICTL_KNOWLEDGE_DB", "/var/lib/versa-agi/knowledge/knowledge.db"), "knowledge"),
     ]
 
     # Discover per-agent checkpoint DBs
     checkpoint_dbs = []
-    for cp in _glob.glob("/var/lib/versa-agi/*/cycles/checkpoints.db"):
-        agent = cp.split("/")[4]  # /var/lib/versa-agi/{agent}/cycles/checkpoints.db
+    for agent, agent_dir in agent_paths.state_dirs():
+        cp = os.path.join(agent_dir, "cycles", "checkpoints.db")
+        if not os.path.isfile(cp):
+            continue
         db_targets.append((cp, f"checkpoints ({agent})"))
         checkpoint_dbs.append(cp)
 
@@ -2497,7 +2556,7 @@ def _provider_keys_env_path() -> str:
 def _ensure_provider_keys_env_permissions(path: str) -> None:
     try:
         os.chmod(path, 0o600)
-        subprocess.run(["chown", "watchdog:watchdog", path], check=False, capture_output=True)
+        subprocess.run(["chown", system_accounts.owned_by_watchdog(), path], check=False, capture_output=True)
     except OSError:
         pass
 
@@ -2846,38 +2905,29 @@ def _sync_catalog():
     return True, payload
 
 
-def _resolve_protected_identities():
-    """Resolve COA/watchdog agent names and the COA display name.
+def _coa_display_name():
+    """COA's display name (first + last, e.g. first_name=Versa last_name=(call_sign)).
 
-    setup.ini [users] defines the agent keys (OS usernames); the COA display
-    name (first + last, e.g. first_name=Versa last_name=(call_sign)) comes from
-    identity config (synced from VersaVoice), falling back to setup.ini
-    [agent] first_name/last_name. Never hardcode these identities.
-    Returns (coa_user, watchdog_user, coa_display).
+    From COA's identity config (synced from VersaVoice), falling back to
+    setup.ini [agent] first_name/last_name.
     """
     import configparser
-    coa_user, watchdog_user = "coa", "watchdog"
     first, last = "", ""
     for path in [SETUP_INI_CANONICAL, os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "setup.ini")]:
         if os.path.isfile(path):
             cfg = configparser.ConfigParser()
             cfg.read(path)
-            coa_user = cfg.get("users", "coa", fallback=coa_user) or coa_user
-            watchdog_user = cfg.get("users", "watchdog", fallback=watchdog_user) or watchdog_user
             first = cfg.get("agent", "first_name", fallback="") or ""
             last = cfg.get("agent", "last_name", fallback="") or ""
             break
     try:
-        # coa_config.json is a structural filename (hardcoded system-wide) —
-        # deliberately NOT derived from the configured username.
-        with open("/etc/versa-agi/coa_config.json") as f:
+        with open(agent_paths.config_file(agent_paths.COA)) as f:
             identity = json.load(f).get("identity", {})
             first = identity.get("first_name") or first
             last = identity.get("last_name") or last
     except Exception:
         pass
-    coa_display = " ".join(p for p in (first, last) if p)
-    return coa_user, watchdog_user, coa_display
+    return " ".join(p for p in (first, last) if p)
 
 
 def _resolve_gpu_backend():
@@ -7454,6 +7504,35 @@ def provider():
     pass
 
 
+@provider.command("balance")
+@click.option("--refresh", is_flag=True, help="Read the providers now, even if the last check is recent.")
+def provider_balance(refresh):
+    """Credit left on the OpenRouter and xAI accounts (PU and COA).
+
+    Read with the management keys the Primary User entered in agitop → API Keys,
+    at most once per [balances] check_minutes unless --refresh. Providers with no
+    management key are not shown. state_provider_balances.md.
+    """
+    _require_pu_or_coa()
+    import provider_balances as pb
+    settings = pb.read_settings()
+    keys = pb.read_keys()
+    cache = pb.load_cache()
+    if keys and (refresh or pb.is_due(cache, keys, settings)):
+        cache = pb.refresh(keys, settings, cache)
+        try:
+            pb.save_cache(cache)
+        except OSError as exc:
+            settings["problems"].append(f"The balance could not be kept for next time ({exc}).")
+    elif not keys:
+        cache = {"checked_at": None, "providers": {}}
+    out = pb.view(cache, settings)
+    if not keys:
+        out["note"] = ("No management key is set, so no balance is checked. The Primary User can add one for "
+                       "OpenRouter or xAI in agitop → API Keys.")
+    json_response(True, **out)
+
+
 @provider.command("list")
 @click.option("--table", "as_table", is_flag=True)
 def provider_list(as_table):
@@ -8037,18 +8116,6 @@ def _update_ini_key(ini_path, section, key, value):
         f.writelines(lines)
 
 
-def _read_paths_env_key(key):
-    """Read a single value from paths.env."""
-    if not os.path.isfile(PATHS_ENV_FILE):
-        return None
-    with open(PATHS_ENV_FILE, "r") as f:
-        for line in f:
-            if line.strip().startswith(f"{key}="):
-                val = line.strip().split("=", 1)[1].strip().strip('"')
-                return val
-    return None
-
-
 # ═══════════════════════════════════════════════════════
 # 2. AGENT — Agent registry & status
 # ═══════════════════════════════════════════════════════
@@ -8084,6 +8151,153 @@ def agent_show(name):
     except Exception as e:
         json_response(False, error=str(e))
 
+# An agent's name becomes its account agi-<name>, its home /home/agi-<name>, and the names of its
+# files in the agents/ folders (agent_paths.py). Those folders hold nothing of the system's, so a
+# name can no longer be one of the system's own folders or key files: the list of refused names
+# that 3.11.0 had is gone (state_agent_folders.md D6). What is still refused is in agent_name_problem.
+AGENT_NAME_MAX = agent_paths.AGENT_NAME_MAX  # "agi-" + name must fit Linux's 32-character user name
+
+
+def agent_name_problem(name):
+    """Why `name` cannot be a new agent's name, or "" when it can. `name` is already lower-case."""
+    if not re.fullmatch(r"[a-z0-9][a-z0-9_-]*", name or ""):
+        return (f"Invalid agent name '{name}'. Use lower-case letters, digits, '-' and '_', "
+                "starting with a letter or digit.")
+    if len(name) > AGENT_NAME_MAX:
+        return f"Agent name '{name}' is too long: at most {AGENT_NAME_MAX} characters."
+    if name == agent_paths.AGENTS:
+        return (f"'{name}' is the name of the folders that hold every agent's files. "
+                "Choose another name for the agent.")
+    # COA and the system's own row are in the registry already and are answered there. With other
+    # account names (setup.ini [users]), an agent named like one of the two system accounts
+    # could be taken for it wherever an agent is looked up by name or by account.
+    accounts = {system_accounts.coa_user(), system_accounts.watchdog_user()}
+    if name in accounts - {agent_paths.COA, agent_paths.SYSTEM_ROW}:
+        return (f"'{name}' is the name of one of the system's own accounts. "
+                "Choose another name for the agent.")
+    return ""
+
+
+def _owner_name(path):
+    import pwd
+    try:
+        return pwd.getpwuid(os.lstat(path).st_uid).pw_name
+    except (OSError, KeyError):
+        return ""
+
+
+def _group_name(path):
+    import grp
+    try:
+        return grp.getgrgid(os.lstat(path).st_gid).gr_name
+    except (OSError, KeyError):
+        return ""
+
+
+def _account_exists(os_user):
+    import pwd
+    try:
+        pwd.getpwnam(os_user)
+        return True
+    except KeyError:
+        return False
+
+
+def agent_clashes(name, os_user=None, own=False):
+    """What is already there that a new agent `name` would be given (PERM-C4). [] when nothing is.
+
+    A new agent must start with nothing: an account, a home, a data folder, a key file, a config
+    or a poise that is already there was somebody else's, and the agent would be given their
+    keys, their files or their VersaVoice account.
+
+    `own=True` is for the approval of this same agent done again (`agent approve --force`): the
+    account may be there, and a home or a data folder that is this account's is its own.
+    """
+    os_user = os_user or f"agi-{name}"
+    home = f"/home/{os_user}"
+    found = []
+    if _account_exists(os_user) and not own:
+        found.append(f"the account {os_user}")
+    if os.path.lexists(home) and not (own and not os.path.islink(home) and _owner_name(home) == os_user):
+        found.append(home)
+    data = agent_paths.state_dir(name)
+    if os.path.lexists(data) and not (own and not os.path.islink(data) and _group_name(data) == os_user):
+        found.append(data)
+    if not own:
+        for path in (agent_paths.env_file(name), agent_paths.config_file(name), agent_paths.poise_file(name)):
+            if os.path.lexists(path):
+                found.append(path)
+    return found
+
+
+def _clash_error(name, found, again):
+    text = (f"Agent '{name}' cannot be {again}: these are already there and are not this agent's: "
+            + ", ".join(found) + ". A new agent must start with nothing of anyone else's. "
+            "Choose another name, or have the Primary User remove what is listed.")
+    return text
+
+
+def remove_agent_files(name, os_user):
+    """Delete a removed agent's data folder, key file, config and poise (PERM-C5).
+
+    Only inside the agents/ folders, and only what is this agent's: a data folder whose group is
+    the agent's account, and files that are files. Anything else is left and named.
+    Returns (removed, left): two lists of paths, `left` with the reason.
+    """
+    removed, left = [], []
+    if name == agent_paths.COA or not agent_paths.name_has_files(name):
+        return removed, left
+
+    def inside(path, folder):
+        return os.path.dirname(os.path.abspath(path)) == os.path.abspath(folder)
+
+    data = agent_paths.state_dir(name)
+    if os.path.lexists(data):
+        if os.path.islink(data) or not os.path.isdir(data):
+            left.append(f"{data} (not a folder)")
+        elif not inside(data, agent_paths.state_agents_dir()):
+            left.append(f"{data} (not inside the agents folder)")
+        elif _group_name(data) != os_user:
+            left.append(f"{data} (its group is {_group_name(data) or 'unknown'}, not {os_user})")
+        else:
+            shutil.rmtree(data, ignore_errors=True)
+            (left if os.path.lexists(data) else removed).append(
+                data + (" (could not be deleted)" if os.path.lexists(data) else ""))
+    for path, folder in ((agent_paths.env_file(name), agent_paths.etc_agents_dir()),
+                         (agent_paths.config_file(name), agent_paths.etc_agents_dir()),
+                         (agent_paths.poise_file(name), agent_paths.poise_agents_dir())):
+        if not os.path.lexists(path):
+            continue
+        if os.path.islink(path) or not os.path.isfile(path):
+            left.append(f"{path} (not a file)")
+        elif not inside(path, folder):
+            left.append(f"{path} (not inside the agents folder)")
+        else:
+            try:
+                os.remove(path)
+                removed.append(path)
+            except OSError as exc:
+                left.append(f"{path} ({exc.strerror or exc})")
+    return removed, left
+
+
+def _ensure_agents_folders():
+    """The three folders that hold further agents' files, as setup makes them (System Design §IX.2).
+
+    Setup makes them; this is for an install where an agent is approved before setup has run again.
+    Root only: called from `agent approve`.
+    """
+    for folder, owner, mode in (
+        (agent_paths.state_agents_dir(), system_accounts.owned_by_watchdog(system_accounts.AGENTS_GROUP), "710"),
+        (agent_paths.etc_agents_dir(), system_accounts.owned_by_watchdog(), "750"),
+        (agent_paths.poise_agents_dir(), system_accounts.owned_by_watchdog(), "750"),
+    ):
+        if not os.path.isdir(folder):
+            os.makedirs(folder, exist_ok=True)
+            subprocess.run(["chown", owner, folder], check=False)
+            subprocess.run(["chmod", mode, folder], check=False)
+
+
 @agent.command("add")
 @click.argument("name")
 @click.option("--role", default="dev", type=click.Choice(VALID_ROLES), help="Agent role (from Sub-Agent Role Registry)")
@@ -8095,6 +8309,10 @@ def agent_add(name, role):
     the OS user, home directory, and activate the agent for spawning.
     """
     name = name.lower()
+    problem = agent_name_problem(name)
+    if problem:
+        json_response(False, error=problem)
+        sys.exit(1)
     os_user = f"agi-{name}"  # OS user gets agi- prefix; DB name is the social name
     agent_root = f"/home/{os_user}"
     try:
@@ -8117,6 +8335,11 @@ def agent_add(name, role):
             result["note"] = "Agent already exists"
             print(json.dumps({"success": True, **{k: str(v) if v is not None else None for k, v in result.items()}}))
             return
+        clashes = agent_clashes(name, os_user)
+        if clashes:
+            conn.close()
+            json_response(False, error=_clash_error(name, clashes, "added"))
+            sys.exit(1)
         role_label = ROLE_LABELS.get(role, role)
 
         # ── Resolve per-role settings from role.ini (if present) ──
@@ -8240,7 +8463,7 @@ def agent_list_roles():
 
 @agent.command("approve", hidden=True)
 @click.argument("name")
-@click.option("--force", is_flag=True, help="Force re-provisioning of an already active agent.")
+@click.option("--force", is_flag=True, help="Provision again an agent whose account, home and data folder are already there and are its own.")
 def agent_approve(name, force):
     """Approve a pending sub-agent — provisions OS user, scaffolds home, activates.
 
@@ -8277,6 +8500,17 @@ def agent_approve(name, force):
                                        "run 'sudo setup.sh --update' to deploy the roles registry")
             sys.exit(1)
 
+        # ── Nothing of anyone else's may be there (PERM-C4) ──
+        # Before anything is made. --force is this same agent's approval done again:
+        # its own account, home and data folder may be there.
+        clashes = agent_clashes(name, os_user, own=force)
+        if clashes:
+            conn.close()
+            hint = "" if force else (" If they are left from an approval of this same agent that did not "
+                                     f"finish, run: sudo agictl agent approve {name} --force")
+            json_response(False, error=_clash_error(name, clashes, "approved") + hint)
+            sys.exit(1)
+
         # ── Create OS user with dedicated home ──
         # --user-group: create a per-user group matching os_user (required for §IX credential isolation)
         # --groups agi_agents: add to shared collaboration group as supplementary
@@ -8300,18 +8534,19 @@ def agent_approve(name, force):
             os.makedirs(d, exist_ok=True)
 
         # ── Copy poise template from deployed roles ──
-        agent_data_dir = f"/var/lib/versa-agi/{name}"
+        _ensure_agents_folders()
+        agent_data_dir = agent_paths.state_dir(name)
         os.makedirs(agent_data_dir, exist_ok=True)
-        subprocess.run(["chown", f"watchdog:{os_user}", agent_data_dir], check=False)
+        subprocess.run(["chown", system_accounts.owned_by_watchdog(os_user), agent_data_dir], check=False)
         subprocess.run(["chmod", "750", agent_data_dir], check=False)
 
-        # Create canonical poise: /etc/versa-agi/poise/{agent_name}.md (flat copy from role template)
+        # Create canonical poise: /etc/versa-agi/poise/agents/<name>.md (flat copy from role template)
         # Lifeline and agitop resolve poise at this deterministic path.
         # poise_source was validated above — the copy is unconditional.
-        poise_canonical = f"/etc/versa-agi/poise/{name}.md"
+        poise_canonical = agent_paths.poise_file(name)
         if name != "coa":
             shutil.copy2(poise_source, poise_canonical)
-            subprocess.run(["chown", "watchdog:watchdog", poise_canonical], check=False)
+            subprocess.run(["chown", system_accounts.owned_by_watchdog(), poise_canonical], check=False)
             subprocess.run(["chmod", "640", poise_canonical], check=False)
             click.echo(f"  ✓ Poise deployed: {poise_canonical} (from roles/{role_id})")
 
@@ -8360,9 +8595,9 @@ def agent_approve(name, force):
         subprocess.run(["chmod", "770", os.path.join(agent_root, ".agent")], check=False)
         # 640, as setup and the audit set them: the agent reads its duties and poise and
         # cannot change them. Duties change through `agent set-duties` (watchdog).
-        subprocess.run(["chown", f"watchdog:{os_user}", duties_dest], check=False)
+        subprocess.run(["chown", system_accounts.owned_by_watchdog(os_user), duties_dest], check=False)
         subprocess.run(["chmod", "640", duties_dest], check=False)
-        subprocess.run(["chown", f"watchdog:{os_user}", poise_dest], check=False)
+        subprocess.run(["chown", system_accounts.owned_by_watchdog(os_user), poise_dest], check=False)
         subprocess.run(["chmod", "640", poise_dest], check=False)
         subprocess.run(["chmod", "664", readme_path], check=False)
         
@@ -8378,7 +8613,7 @@ def agent_approve(name, force):
         # system.md: Lifeline writes, everyone reads (444)
         system_md_file = os.path.join(agent_root, ".agent", "system.md")
         if os.path.exists(system_md_file):
-            subprocess.run(["chown", f"watchdog:agi_agents", system_md_file], check=False)
+            subprocess.run(["chown", system_accounts.owned_by_watchdog(system_accounts.AGENTS_GROUP), system_md_file], check=False)
             subprocess.run(["chmod", "444", system_md_file], check=False)
 
         # ── Auto-assign to shared system projects if they exist ──
@@ -8418,10 +8653,10 @@ def agent_approve(name, force):
 
         # ── Clone COA's .env for Gemini API key ──
         coa_env_path = "/etc/versa-agi/coa.env"
-        agent_env_path = f"/etc/versa-agi/{name}.env"
+        agent_env_path = agent_paths.env_file(name)
         if os.path.exists(coa_env_path):
             shutil.copy2(coa_env_path, agent_env_path)
-            subprocess.run(["chown", "watchdog:watchdog", agent_env_path], check=False)
+            subprocess.run(["chown", system_accounts.owned_by_watchdog(), agent_env_path], check=False)
             subprocess.run(["chmod", "600", agent_env_path], check=False)
 
         # ── Generate SSH keypair for Git operations ──
@@ -8484,10 +8719,10 @@ def agent_approve(name, force):
             click.echo(f"  ⚠ Skills deploy failed: {e} — run 'sudo agictl agent deploy-skills {name}'")
 
         # ── Provision VersaVoice Identity + Config ──
-        # Lifeline requires /etc/versa-agi/{name}_config.json for every agent.
+        # Lifeline requires a config (agent_paths.config_file) for every agent.
         # This creates the VV sub-account and writes the config file with
         # inherited credentials from the COA config.
-        agent_config_path = f"/etc/versa-agi/{name}_config.json"
+        agent_config_path = agent_paths.config_file(name)
         vv_provisioned = False
         if not os.path.exists(agent_config_path):
             try:
@@ -8522,7 +8757,7 @@ def agent_approve(name, force):
                     }
                     with open(agent_config_path, "w") as f:
                         json.dump(minimal_config, f, indent=2)
-                    subprocess.run(["chown", "watchdog:watchdog", agent_config_path], check=False)
+                    subprocess.run(["chown", system_accounts.owned_by_watchdog(), agent_config_path], check=False)
                     subprocess.run(["chmod", "600", agent_config_path], check=False)
             except Exception:
                 # Non-fatal — agent can still run without VV comms
@@ -8534,7 +8769,7 @@ def agent_approve(name, force):
                     }
                     with open(agent_config_path, "w") as f:
                         json.dump(minimal_config, f, indent=2)
-                    subprocess.run(["chown", "watchdog:watchdog", agent_config_path], check=False)
+                    subprocess.run(["chown", system_accounts.owned_by_watchdog(), agent_config_path], check=False)
                     subprocess.run(["chmod", "600", agent_config_path], check=False)
 
         # ── Activate in DB ──
@@ -8693,7 +8928,7 @@ def _rsync_skills_to_agent(name, os_user):
     Returns (deployed_count, asset_dirs_count); raises RuntimeError on failure.
     """
     agent_root = f"/home/{os_user}"
-    skills_source = "/home/watchdog/core-infra/skills/"
+    skills_source = os.path.join(system_accounts.core_infra(), "skills") + "/"
     skills_dest = os.path.join(agent_root, ".agent", "skills") + "/"
 
     try:
@@ -8786,7 +9021,7 @@ def _rsync_skills_to_agent(name, os_user):
         base = os.path.basename(skill_file)
         name = base[:-3] if base.endswith(".md") else base
         if name in shipped_names:
-            subprocess.run(["chown", "watchdog:agi_agents", skill_file], check=False)
+            subprocess.run(["chown", system_accounts.owned_by_watchdog(system_accounts.AGENTS_GROUP), skill_file], check=False)
             subprocess.run(["chmod", "440", skill_file], check=False)
             deployed += 1
         else:
@@ -8815,7 +9050,7 @@ def _rsync_skills_to_agent(name, os_user):
 def agent_deploy_skills(name):
     """Deploy system skills to a sub-agent's workspace via rsync.
 
-    Mirrors read-only system skills from /home/watchdog/core-infra/skills/
+    Mirrors read-only system skills from the system's core-infra/skills/
     to the agent's .agent/skills/ directory using rsync --delete.
     Skills removed from the source are automatically cleaned from the target.
     COA-only skills (scope='coa_only') are excluded from sub-agent deploys.
@@ -8923,7 +9158,7 @@ def agent_share_skill(skill_path, target_agent):
 @click.argument("name")
 @click.argument("duties_file", type=click.Path(exists=True))
 def agent_set_duties(name, duties_file):
-    """Copy a duties file to /var/lib/versa-agi/<name>/duties.md.
+    """Copy a duties file to duties.md in the agent's data folder.
 
     COA authors the duties markdown and uses this command (via sudo agictl)
     to provision it before the agent's first wake cycle. This is the only
@@ -8944,14 +9179,14 @@ def agent_set_duties(name, duties_file):
             json_response(False, error=f"Cannot set duties for protected agent '{name}'")
             sys.exit(1)
         os_user = row["os_user"] or f"agi-{name}"
-        agent_data_dir = f"/var/lib/versa-agi/{name}"
+        agent_data_dir = agent_paths.state_dir(name)
         duties_dest = os.path.join(agent_data_dir, "duties.md")
         if not os.path.isdir(agent_data_dir):
             os.makedirs(agent_data_dir, exist_ok=True)
-            subprocess.run(["chown", f"watchdog:{os_user}", agent_data_dir], check=False)
+            subprocess.run(["chown", system_accounts.owned_by_watchdog(os_user), agent_data_dir], check=False)
             subprocess.run(["chmod", "750", agent_data_dir], check=False)
         shutil.copy2(duties_file, duties_dest)
-        subprocess.run(["chown", f"watchdog:{os_user}", duties_dest], check=False)
+        subprocess.run(["chown", system_accounts.owned_by_watchdog(os_user), duties_dest], check=False)
         subprocess.run(["chmod", "640", duties_dest], check=False)
         json_response(True, agent=name, duties_path=duties_dest,
                       note=f"Duties copied from {duties_file}")
@@ -8987,9 +9222,6 @@ def agent_deactivate(name):
     except Exception as e:
         json_response(False, error=str(e))
         sys.exit(1)
-
-CHAT_CLOSE_DIR = os.getenv("VERSA_STATE_DIR", "/var/lib/versa-agi")
-
 
 def _open_cycle_id(agent_name: str) -> str:
     """The agent's running cycle (cycles.db row with no ended_at), or ''."""
@@ -9035,7 +9267,10 @@ def agent_chat_close(name, reason, deadline_epoch):
         json_response(True, agent=name, closing=False,
                       message=f"'{name}' has no cycle running — nothing to close.")
         return
-    agent_dir = os.path.join(CHAT_CLOSE_DIR, name)
+    try:
+        agent_dir = agent_paths.state_dir(name)
+    except ValueError:
+        agent_dir = ""
     path = os.path.join(agent_dir, "chat_close")
     try:
         if not os.path.isdir(agent_dir):
@@ -9255,7 +9490,7 @@ def agent_confirm_remove(name):
                 archive_path = archive_full
 
         # ── 2. Delete VersaVoice sub-account ──
-        agent_config_path = f"/etc/versa-agi/{name}_config.json"
+        agent_config_path = agent_paths.config_file(name)
         if os.path.exists(agent_config_path):
             try:
                 with open(agent_config_path, "r") as f:
@@ -9283,14 +9518,10 @@ def agent_confirm_remove(name):
             except Exception:
                 pass
 
-        # ── 4. Agent's data directory (/var/lib/versa-agi/{name}/) ──
-        agent_data_dir = f"/var/lib/versa-agi/{name}"
-        if os.path.isdir(agent_data_dir):
-            shutil.rmtree(agent_data_dir, ignore_errors=True)
-
-        # ── 5. Agent's config file ──
-        if os.path.exists(agent_config_path):
-            os.remove(agent_config_path)
+        # ── 4–5. Agent's data folder, key file, config and poise ──
+        # All four, so the next agent of this name starts with nothing of this
+        # one's; only inside the agents/ folders and only this agent's (PERM-C5).
+        files_removed, files_left = remove_agent_files(name, os_user)
 
         # ── 6. Delete agent home directory ──
         if workspace and os.path.isdir(workspace):
@@ -9309,6 +9540,9 @@ def agent_confirm_remove(name):
             result["archive"] = archive_path
         if workspace:
             result["workspace_removed"] = workspace
+        result["files_removed"] = files_removed
+        if files_left:
+            result["files_left"] = files_left
         json_response(True, **result)
     except Exception as e:
         json_response(False, error=str(e))
@@ -9593,17 +9827,17 @@ def agent_count(active):
 @click.option("--exclude-watchdog", is_flag=True, help="Omit the watchdog infrastructure row (sub-agent registry view — watchdog is not a messageable peer)")
 def agent_summary(exclude_watchdog):
     """Return agent summary as markdown table for context injection."""
-    coa_user, watchdog_user, coa_display = _resolve_protected_identities()
+    coa_display = _coa_display_name()
     agents = agent_reader.get_all_agents()
     agents = sorted(agents, key=lambda x: (not x.get("protected", False), x["name"]))
     print("| Name | Workspace | Role | Model | Status | Inactive | Requested By | Created At (local) |")
     print("|---|---|---|---|---|---|---|---|")
     for a in agents:
         raw_name = a.get("name", "") or ""
-        if exclude_watchdog and raw_name == watchdog_user:
+        if exclude_watchdog and raw_name == agent_paths.SYSTEM_ROW:
             continue
         name_str = raw_name.capitalize()
-        if raw_name == coa_user:
+        if raw_name == agent_paths.COA:
             # Render the COA's configured display name (e.g. "Versa (COA)" —
             # the marker ships as last_name in setup.ini) instead of the raw key.
             name_str = coa_display or name_str
@@ -9964,8 +10198,13 @@ def task_run_due_scripts(agent_name, agent_workspace):
         agent = (spawn_agent or "").strip()
         if not agent:
             return
-        wake_dir = f"/var/lib/versa-agi/{agent}"
-        os.makedirs(wake_dir, exist_ok=True)
+        try:
+            wake_dir = agent_paths.state_dir(agent)
+        except ValueError:
+            return
+        # The agent's folder is made when it is approved; one that is not there is not made here.
+        if not os.path.isdir(wake_dir):
+            return
         wake_path = os.path.join(wake_dir, "utility_wake.json")
         payload = {
             "task_id": task_id,
@@ -10329,15 +10568,13 @@ def _local_agent_workspace(uid):
         row = conn.execute("SELECT name, workspace FROM agents WHERE lower(name)=?",
                            (key.lower(),)).fetchone()
         if not row:
-            import glob
-            for cfg_path in glob.glob("/etc/versa-agi/*_config.json"):
+            for name, cfg_path in agent_paths.config_files():
                 try:
                     with open(cfg_path, encoding="utf-8") as fh:
                         account = (json.load(fh).get("versavoice") or {}).get("sub_account_id")
                 except (OSError, ValueError):
                     continue
                 if account and account == key:
-                    name = os.path.basename(cfg_path)[: -len("_config.json")]
                     row = conn.execute("SELECT name, workspace FROM agents WHERE lower(name)=?",
                                        (name.lower(),)).fetchone()
                     break
@@ -12083,7 +12320,7 @@ try:
         resolve_project_dir,
     )
 except ImportError:
-    COA_WORKSPACE_BASE = "/home/coa/coa-env/workspace"
+    COA_WORKSPACE_BASE = os.path.join(system_accounts.coa_env(), "workspace")
     RESERVED_SYSTEM_PROJECTS = {"AGi-Tools", "Versa-BusinessAdmin"}
     BUSINESS_ADMIN_PROJECT_NAME = "Versa-BusinessAdmin"
 
@@ -12116,7 +12353,7 @@ def _scaffold_production_statefold(project_path):
     template = os.path.join(
         core_infra, "skills", "production_statefold", "templates", "_project.yml"
     )
-    prefix = [] if getpass.getuser() == "coa" else ["sudo", "-u", "coa"]
+    prefix = [] if getpass.getuser() == system_accounts.coa_user() else system_accounts.as_coa()
     subprocess.run(prefix + ["mkdir", "-p", state_dir], check=False)
     if os.path.exists(dest):
         return
@@ -12199,9 +12436,9 @@ def project_add(name_arg, name_opt, dir_name, desc, remote, git_init, agent_name
             elif "gitlab" in remote:
                 platform = "gitlab"
             # Clone the remote repo
-            subprocess.run(["sudo", "-u", "coa", "mkdir", "-p", workspace_base], check=False)
+            subprocess.run([*system_accounts.as_coa(), "mkdir", "-p", workspace_base], check=False)
             result = subprocess.run(
-                ["sudo", "-u", "coa", "git", "clone", remote, project_path],
+                [*system_accounts.as_coa(), "git", "clone", remote, project_path],
                 capture_output=True, text=True, timeout=120
             )
             if result.returncode != 0:
@@ -12212,42 +12449,42 @@ def project_add(name_arg, name_opt, dir_name, desc, remote, git_init, agent_name
             if agent_name:
                 branch = f"agent/{agent_name}"
                 subprocess.run(
-                    ["sudo", "-u", "coa", "git", "-C", project_path, "checkout", "-b", branch],
+                    [*system_accounts.as_coa(), "git", "-C", project_path, "checkout", "-b", branch],
                     capture_output=True, text=True, timeout=30
                 )
         elif git_init:
             project_type = "git"
-            subprocess.run(["sudo", "-u", "coa", "mkdir", "-p", project_path], check=False)
+            subprocess.run([*system_accounts.as_coa(), "mkdir", "-p", project_path], check=False)
             subprocess.run(
-                ["sudo", "-u", "coa", "git", "-C", project_path, "init", "-b", "main"],
+                [*system_accounts.as_coa(), "git", "-C", project_path, "init", "-b", "main"],
                 capture_output=True, text=True, timeout=30
             )
             # Create initial README
             readme = os.path.join(project_path, "README.md")
             if not os.path.exists(readme):
                 readme_content = f"# {name}\n\n{desc or 'Project workspace.'}\n"
-                subprocess.run(["sudo", "-u", "coa", "bash", "-c", f"cat > '{readme}'"], input=readme_content, text=True, check=False)
+                subprocess.run([*system_accounts.as_coa(), "bash", "-c", f"cat > '{readme}'"], input=readme_content, text=True, check=False)
             _scaffold_production_statefold(project_path)
             subprocess.run(
-                ["sudo", "-u", "coa", "git", "-C", project_path, "add", "."],
+                [*system_accounts.as_coa(), "git", "-C", project_path, "add", "."],
                 capture_output=True, text=True, timeout=30
             )
             subprocess.run(
-                ["sudo", "-u", "coa", "git", "-C", project_path, "commit", "-m", f"Initial commit: {name}"],
+                [*system_accounts.as_coa(), "git", "-C", project_path, "commit", "-m", f"Initial commit: {name}"],
                 capture_output=True, text=True, timeout=30
             )
             if agent_name:
                 branch = f"agent/{agent_name}"
                 subprocess.run(
-                    ["sudo", "-u", "coa", "git", "-C", project_path, "checkout", "-b", branch],
+                    [*system_accounts.as_coa(), "git", "-C", project_path, "checkout", "-b", branch],
                     capture_output=True, text=True, timeout=30
                 )
         else:
-            subprocess.run(["sudo", "-u", "coa", "mkdir", "-p", project_path], check=False)
+            subprocess.run([*system_accounts.as_coa(), "mkdir", "-p", project_path], check=False)
             readme = os.path.join(project_path, "README.md")
             if not os.path.exists(readme):
                 readme_content = f"# {name}\n\n{desc or 'Project workspace.'}\n"
-                subprocess.run(["sudo", "-u", "coa", "bash", "-c", f"cat > '{readme}'"], input=readme_content, text=True, check=False)
+                subprocess.run([*system_accounts.as_coa(), "bash", "-c", f"cat > '{readme}'"], input=readme_content, text=True, check=False)
             _scaffold_production_statefold(project_path)
         
         # Enforce shared workspace group permissions for all agents assigned to this project
@@ -12257,10 +12494,10 @@ def project_add(name_arg, name_opt, dir_name, desc, remote, git_init, agent_name
             f"find '{project_path}' -type d -exec chmod g+s {{}} +"
         )
         import getpass
-        if getpass.getuser() == "coa":
+        if getpass.getuser() == system_accounts.coa_user():
             subprocess.run(["bash", "-c", fix_cmd], check=False)
         else:
-            subprocess.run(["sudo", "-u", "coa", "bash", "-c", fix_cmd], check=False)
+            subprocess.run([*system_accounts.as_coa(), "bash", "-c", fix_cmd], check=False)
 
         # INSERT into DB
         c = conn.cursor()
@@ -12746,7 +12983,7 @@ def project_assign(project_id, agent_name, connection_uid, roles, branch):
                     f"chmod -R g+rwX '{proj_workspace}' && "
                     f"find '{proj_workspace}' -type d -exec chmod g+s {{}} +"
                 )
-                subprocess.run(["sudo", "-u", "coa", "bash", "-c", fix_cmd], check=False)
+                subprocess.run([*system_accounts.as_coa(), "bash", "-c", fix_cmd], check=False)
                 agent_branch = proj_branch  # Same branch for local
 
             conn.execute(
@@ -14890,6 +15127,550 @@ def _run_playwright_script(script: str, timeout_ms: int):
             os.remove(temp_name)
 
 
+# ═══════════════════════════════════════════════════════
+# Knowledge collections (state_knowledge_search.md)
+# Documents an agent was given, searchable by words and, with an embedding
+# model, by meaning. COA manages them; other agents search the collections
+# COA shared with them (PU 2026-12-05).
+# ═══════════════════════════════════════════════════════
+
+def _knowledge_enabled() -> bool:
+    return (_read_ini_value("knowledge", "enabled", "true") or "true").strip().lower() == "true"
+
+
+def _knowledge_model() -> tuple[str, str]:
+    """(provider, model) of the embedding model; model "" when search is by words only."""
+    model = (_read_ini_value("knowledge", "embedding_model", "") or "").strip()
+    provider = (_read_ini_value("knowledge", "embedding_provider", "") or "").strip().lower() or "openrouter"
+    return provider, model
+
+
+def _knowledge_caller():
+    """Who is asking: None for the Primary User, "coa", or another agent's name.
+
+    Taken from the account sudo recorded (AGICTL_AGENT_USER), never from a
+    variable the caller could set, because it decides which collections are shown.
+    """
+    caller = (os.environ.get("AGICTL_AGENT_USER") or "").strip()
+    if not caller:
+        return None
+    if caller == "coa":
+        return "coa"
+    try:
+        conn = db_connect.connect_compat(agents_db, timeout=5)
+        row = conn.execute("SELECT name FROM agents WHERE os_user=?", (caller,)).fetchone()
+        conn.close()
+        if row and row[0]:
+            return str(row[0]).lower()
+    except Exception:
+        pass
+    return caller[4:] if caller.startswith("agi-") else caller
+
+
+def _knowledge_open(manage: bool = False):
+    """Feature and caller check, then the store → (index module, connection, caller).
+
+    ``manage`` commands (making, filling, sharing and removing collections,
+    everything about embeddings) are COA's and the Primary User's. Searching
+    and reading are open to every agent, for the collections shared with it.
+    """
+    from agictl import knowledge_index
+    if manage:
+        _require_pu_or_coa()
+    if not _knowledge_enabled():
+        json_response(False, error="Knowledge collections are switched off ([knowledge] enabled=false in the settings).")
+        sys.exit(1)
+    try:
+        return knowledge_index, knowledge_index.connect(), _knowledge_caller()
+    except knowledge_index.KnowledgeError as exc:
+        json_response(False, error=str(exc))
+        sys.exit(1)
+
+
+def _knowledge_workspace_root() -> str:
+    """COA's own tree: the only place a document may be."""
+    conn = db_connect.connect_compat(agents_db, timeout=5)
+    conn.row_factory = sqlite3.Row
+    row = conn.execute("SELECT workspace FROM agents WHERE name='coa'").fetchone()
+    conn.close()
+    return os.path.realpath(row["workspace"]) if row and row["workspace"] else ""
+
+
+def _knowledge_file(given: str, root: str) -> tuple[str, str, str]:
+    """A file a caller named → (path, label, problem).
+
+    agictl reads as watchdog, which can open files an agent cannot. So the
+    real path must be inside COA's own tree (a link out of it is outside),
+    and the file itself must not be a link.
+    """
+    base = _exec_env_root() or root
+    path = given if os.path.isabs(given) else os.path.join(base or "", given)
+    path = os.path.normpath(path)
+    real = os.path.realpath(path)
+    name = os.path.basename(path) or given
+    if not root or not (real + os.sep).startswith(root + os.sep):
+        return path, "", f"{name}: a document must be inside your own workspace."
+    label = os.path.relpath(real, root)
+    for prefix in ("workspace" + os.sep, os.path.join(".agent", "workspace") + os.sep):
+        if label.startswith(prefix):
+            label = label[len(prefix):]
+            break
+    return path, label, ""
+
+
+def _knowledge_fail(exc):
+    json_response(False, error=str(exc))
+    sys.exit(1)
+
+
+def _knowledge_embed_now(ki, conn, name=None, budget=60) -> dict:
+    """Make the missing vectors when an embedding model is set. Never raises:
+    a document that is indexed by its words stays indexed when the provider fails."""
+    from agictl import knowledge_embed
+    provider, model = _knowledge_model()
+    if not model:
+        return {"embedding": "off (search is by words). `knowledge embedding set <model>` turns search by meaning on."}
+    try:
+        report = knowledge_embed.embed_pending(conn, ki, model, name=name, provider=provider, budget_seconds=budget)
+    except knowledge_embed.EmbedError as exc:
+        return {"embedding": f"not done: {exc} The documents are indexed by their words; "
+                             "run `knowledge embed` again when this is solved."}
+    out = {"embedding_model": model, "embedded": report["embedded"]}
+    if report["tokens"]:
+        out["embedding_tokens"] = report["tokens"]
+    if report["remaining"]:
+        out["embedding_remaining"] = report["remaining"]
+        out["embedding_note"] = "Run `knowledge embed` to go on: the time for one command ran out."
+    return out
+
+
+@cli.group()
+def knowledge():
+    """Collections of documents, searchable by words and by meaning."""
+    pass
+
+
+@knowledge.command("formats")
+def knowledge_formats():
+    """The kinds of file that can be a document, and what to do with the others."""
+    ki, conn, _ = _knowledge_open()
+    conn.close()
+    json_response(True, **ki.formats())
+
+
+@knowledge.command("create")
+@click.argument("name")
+@click.option("--about", required=True,
+              help="One line: what the collection holds and when to look in it. It is shown in the prompt of every agent that can use it")
+@click.option("--share", default="none", help="Who besides COA may search it: none (default), all, or agent names separated by commas")
+def knowledge_create(name, about, share):
+    """Make an empty collection. Documents are then added to it one file at a time."""
+    ki, conn, _ = _knowledge_open(manage=True)
+    try:
+        ki.create(conn, name, about, share)
+        row = ki.get(conn, name)
+    except ki.KnowledgeError as exc:
+        _knowledge_fail(exc)
+    finally:
+        conn.close()
+    json_response(True, collection=name, about=row["about"], shared_with=ki.share_text(row["shared_with"]),
+                  next=f"Add documents: knowledge add {name} <file> [<file> …]")
+
+
+@knowledge.command("add")
+@click.argument("name")
+@click.argument("files", nargs=-1, required=True)
+def knowledge_add(name, files):
+    """Add documents to a collection, each named as a file (not a folder).
+
+    Each file is checked, read and indexed by itself. A file that cannot be
+    indexed is refused by name with the reason; the others still go in.
+    """
+    ki, conn, _ = _knowledge_open(manage=True)
+    root = _knowledge_workspace_root()
+    added, refused, previews = [], [], {}
+    try:
+        ki.require(conn, name)
+        for given in files:
+            path, label, problem = _knowledge_file(given, root)
+            if not problem and os.path.isdir(path) and not os.path.islink(path):
+                previews[given] = ki.folder_preview(path)
+            problem = problem or ki.file_problem(path)
+            if problem:
+                refused.append({"file": given, "reason": problem.split(": ", 1)[-1]})
+                continue
+            try:
+                added.append(ki.add_file(conn, name, path, label))
+            except ki.KnowledgeError as exc:
+                refused.append({"file": given, "reason": str(exc).split(": ", 1)[-1]})
+        result = {"collection": name, "added": added, "refused": refused}
+        if previews:
+            result["folders"] = previews
+            result["folder_note"] = ("A folder is not added. `can_be_added` lists the files in it that are "
+                                     "documents: add the ones you mean by name.")
+        if added:
+            result.update(_knowledge_embed_now(ki, conn, name))
+    except ki.KnowledgeError as exc:
+        _knowledge_fail(exc)
+    finally:
+        conn.close()
+    if not added:
+        json_response(False, error="No document was added. See `refused` for the reason of each file; "
+                                   "`knowledge formats` lists what can be a document.", **result)
+        sys.exit(1)
+    json_response(True, **result)
+
+
+@knowledge.command("drop")
+@click.argument("name")
+@click.argument("document")
+def knowledge_drop(name, document):
+    """Take one document out of a collection. The file itself is not touched."""
+    ki, conn, _ = _knowledge_open(manage=True)
+    try:
+        label = ki.drop_file(conn, name, document)
+    except ki.KnowledgeError as exc:
+        _knowledge_fail(exc)
+    finally:
+        conn.close()
+    json_response(True, collection=name, dropped=label, note="The file itself is still where it was.")
+
+
+@knowledge.command("refresh")
+@click.argument("name")
+def knowledge_refresh(name):
+    """Read again the documents of a collection whose file changed. New files are added with `add`."""
+    ki, conn, _ = _knowledge_open(manage=True)
+    try:
+        report = ki.refresh(conn, name)
+        result = {"collection": name, "indexed": report["indexed"], "unchanged": report["unchanged"],
+                  "problems": report["problems"]}
+        if report["remaining"]:
+            result["remaining"] = report["remaining"]
+            result["note"] = (f"{report['remaining']} document(s) are not read again yet: the time for one command "
+                              f"ran out. Run `knowledge refresh {name}` again to go on.")
+        if report["problems"]:
+            result["problems_note"] = ("A document with a problem keeps the index it had. "
+                                       f"`knowledge drop {name} <document>` takes it out.")
+        if report["indexed"]:
+            result.update(_knowledge_embed_now(ki, conn, name))
+    except ki.KnowledgeError as exc:
+        _knowledge_fail(exc)
+    finally:
+        conn.close()
+    json_response(True, **result)
+
+
+@knowledge.command("list")
+def knowledge_list():
+    """The collections you can use, what each is for, and how much it holds."""
+    ki, conn, caller = _knowledge_open()
+    try:
+        rows = ki.list_collections(conn, caller)
+    finally:
+        conn.close()
+    provider, model = _knowledge_model()
+    json_response(True, collections=rows, count=len(rows),
+                  search="by words and by meaning" if model else "by words")
+
+
+@knowledge.command("files")
+@click.argument("name")
+def knowledge_files(name):
+    """The documents of a collection, with their pages or sections."""
+    ki, conn, caller = _knowledge_open()
+    try:
+        rows = ki.documents(conn, name, caller)
+    except ki.KnowledgeError as exc:
+        _knowledge_fail(exc)
+    finally:
+        conn.close()
+    json_response(True, collection=name, documents=rows, count=len(rows))
+
+
+@knowledge.command("search")
+@click.argument("query")
+@click.option("--collection", default=None, help="Search one collection (default: all you can use)")
+@click.option("--limit", "-n", default=8, type=int, help="Most passages to return (default 8, limit 25)")
+def knowledge_search(query, collection, limit):
+    """Find the passages that answer a question. Returns collection, document and page for each."""
+    from agictl import knowledge_embed
+    ki, conn, caller = _knowledge_open()
+    provider, model = _knowledge_model()
+    note = ""
+    vector = None
+    try:
+        if model and ki.embedding_counts(conn, model)["embedded"]:
+            try:
+                vector = knowledge_embed.question_vector(model, query, provider=provider)
+            except knowledge_embed.EmbedError as exc:
+                note = f"Searched by words only: {exc}"
+        results = ki.search(conn, query, collection=collection, limit=limit, agent=caller,
+                            query_vector=vector, model=model)
+    except ki.KnowledgeError as exc:
+        _knowledge_fail(exc)
+    finally:
+        conn.close()
+    result = {"query": query, "results": results, "count": len(results),
+              "searched": "by words and by meaning" if vector is not None else "by words"}
+    if not results:
+        note = (note + " " if note else "") + (
+            "Nothing was found. " + ("" if vector is not None else
+                                     "This search matches words: try the words the document itself would use. ")
+            + "`knowledge list` shows what there is to search.")
+    if note:
+        result["note"] = note.strip()
+    json_response(True, **result)
+
+
+@knowledge.command("page")
+@click.argument("name")
+@click.argument("document")
+@click.argument("pages")
+@click.option("--image", "as_image", is_flag=True,
+              help="Also save each PDF page as a picture, for a chart or a table (view it with your image tool)")
+@click.option("--offset", default=0, type=int, help="Start of the returned text (use next_offset to read on)")
+@click.option("--max-chars", "max_chars", default=None, type=int,
+              help="Most characters to return (default 8000, limit 20000)")
+def knowledge_page(name, document, pages, as_image, offset, max_chars):
+    """Read whole pages of one document: PAGES is a number or a range, for example 12 or 12-15."""
+    from agictl import browser_script
+    ki, conn, caller = _knowledge_open()
+    try:
+        found = ki.pages(conn, name, document, pages, caller)
+    except ki.KnowledgeError as exc:
+        _knowledge_fail(exc)
+    finally:
+        conn.close()
+    unit = "page" if found["kind"] == "pdf" else "section"
+    text = "\n\n".join(f"=== {found['document']} · {unit} {p['page']} of {found['of']} ===\n{p['text'].rstrip()}"
+                       for p in found["pages"])
+    result = {"collection": name, "document": found["document"],
+              "pages": [p["page"] for p in found["pages"]], "of": found["of"]}
+    result.update(browser_script.page_slice(
+        text, offset, max_chars if max_chars is not None else browser_script.DEFAULT_MAX_CHARS))
+    if as_image:
+        if found["kind"] != "pdf":
+            result["image_note"] = "Only a PDF page can be saved as a picture."
+        else:
+            result.update(_knowledge_page_images(found["path"], result["pages"]))
+    json_response(True, **result)
+
+
+def _knowledge_page_images(pdf_path: str, page_numbers: list) -> dict:
+    """PDF pages as PNG files in the agent's screenshots folder, made as the agent."""
+    out_dir = os.path.join(_get_screenshot_dir(get_agent_name()), "knowledge")
+    stem = re.sub(r"[^A-Za-z0-9_-]+", "_", os.path.splitext(os.path.basename(pdf_path))[0])[:60] or "page"
+    script = (
+        "import glob, json, os, subprocess\n"
+        f"pdf, out_dir, stem, pages = {pdf_path!r}, {out_dir!r}, {stem!r}, {list(page_numbers)!r}\n"
+        "os.makedirs(out_dir, exist_ok=True)\n"
+        "made = []\n"
+        "for page in pages:\n"
+        "    prefix = os.path.join(out_dir, f'{stem}_p{page:04d}')\n"
+        "    for old in glob.glob(prefix + '*.png'):\n"
+        "        os.remove(old)\n"
+        "    subprocess.run(['pdftoppm', '-png', '-r', '110', '-f', str(page), '-l', str(page), pdf, prefix],\n"
+        "                   check=True, capture_output=True, timeout=60)\n"
+        "    made += sorted(glob.glob(prefix + '*.png'))\n"
+        "print('IMAGES:' + json.dumps(made))\n"
+    )
+    success, output = _run_playwright_script(script, 90_000)
+    for line in (output or "").splitlines():
+        if line.startswith("IMAGES:"):
+            try:
+                return {"images": json.loads(line[7:])}
+            except ValueError:
+                break
+    last = (output or "").strip().splitlines()[-1][:200] if (output or "").strip() else "pdftoppm failed"
+    return {"image_note": "The page could not be saved as a picture" + ("" if success else f": {last}")}
+
+
+@knowledge.command("update")
+@click.argument("name")
+@click.option("--about", default=None, help="The new one-line description")
+@click.option("--share", default=None, help="Who besides COA may search it: none, all, or agent names separated by commas")
+def knowledge_update(name, about, share):
+    """Change what a collection is described as, or who may search it."""
+    ki, conn, _ = _knowledge_open(manage=True)
+    if about is None and share is None:
+        conn.close()
+        json_response(False, error="Give --about or --share.")
+        sys.exit(1)
+    try:
+        now = ki.update(conn, name, about=about, share=share)
+    except ki.KnowledgeError as exc:
+        _knowledge_fail(exc)
+    finally:
+        conn.close()
+    json_response(True, collection=name, **now)
+
+
+@knowledge.command("remove")
+@click.argument("name")
+def knowledge_remove(name):
+    """Forget a collection. Its index is deleted; the documents are not touched."""
+    ki, conn, _ = _knowledge_open(manage=True)
+    try:
+        documents = ki.remove(conn, name)
+    except ki.KnowledgeError as exc:
+        _knowledge_fail(exc)
+    finally:
+        conn.close()
+    json_response(True, collection=name, removed=True, documents=documents,
+                  note="The documents themselves are still where they were.")
+
+
+@knowledge.command("embed")
+@click.argument("name", required=False)
+def knowledge_embed_cmd(name):
+    """Make the vectors that are missing, for one collection or for all. Needs an embedding model."""
+    ki, conn, _ = _knowledge_open(manage=True)
+    provider, model = _knowledge_model()
+    if not model:
+        conn.close()
+        json_response(False, error="No embedding model is set. `knowledge embedding set <model>` sets one.")
+        sys.exit(1)
+    try:
+        if name:
+            ki.require(conn, name)
+        result = _knowledge_embed_now(ki, conn, name, budget=80)
+        result["counts"] = ki.embedding_counts(conn, model)
+    except ki.KnowledgeError as exc:
+        _knowledge_fail(exc)
+    finally:
+        conn.close()
+    done = isinstance(result.get("embedded"), int)
+    json_response(done, **({} if done else {"error": result.pop("embedding")}), **result)
+    if not done:
+        sys.exit(1)
+
+
+@knowledge.command("status")
+def knowledge_status():
+    """The store at a glance: its size, every collection and document, whether each
+    document's file is unchanged, changed or missing, and how much is embedded."""
+    from agictl import knowledge_embed
+    ki, conn, _ = _knowledge_open(manage=True)
+    provider, model = _knowledge_model()
+    try:
+        status = ki.store_status(conn, model)
+    finally:
+        conn.close()
+    status["embedding"] = {"model": model or None, "provider": provider,
+                           "shipped_model": knowledge_embed.SHIPPED_MODEL,
+                           "provider_key_set": bool(knowledge_embed.provider_key(provider))}
+    json_response(True, **status)
+
+
+@knowledge.command("vacuum")
+def knowledge_vacuum():
+    """Give back the space left by removed collections, dropped documents and old vectors."""
+    ki, conn, _ = _knowledge_open(manage=True)
+    try:
+        result = ki.vacuum(conn)
+    finally:
+        conn.close()
+    json_response(True, **result)
+
+
+@knowledge.group("embedding")
+def knowledge_embedding():
+    """The embedding model: what makes search by meaning possible."""
+    pass
+
+
+@knowledge_embedding.command("status")
+def knowledge_embedding_status():
+    """Which embedding model is set, whether its provider has a key, and how much is embedded."""
+    from agictl import knowledge_embed
+    ki, conn, _ = _knowledge_open(manage=True)
+    provider, model = _knowledge_model()
+    try:
+        counts = ki.embedding_counts(conn, model)
+    finally:
+        conn.close()
+    json_response(True, embedding_model=model or None, provider=provider,
+                  shipped_model=knowledge_embed.SHIPPED_MODEL,
+                  provider_key_set=bool(knowledge_embed.provider_key(provider)),
+                  search="by words and by meaning" if model and counts["embedded"] else "by words",
+                  **counts)
+
+
+@knowledge_embedding.command("models")
+@click.option("--provider", default="openrouter", help="Whose models to list (this version: openrouter)")
+def knowledge_embedding_models(provider):
+    """The embedding models a provider offers, the shipped one first, then cheapest first.
+
+    Which of them an account may use depends on that account's own privacy
+    settings. `knowledge embedding set <model>` tries one and says when it is
+    refused for that reason.
+    """
+    from agictl import knowledge_embed
+    ki, conn, _ = _knowledge_open(manage=True)
+    conn.close()
+    try:
+        models = knowledge_embed.available_models(provider.strip().lower())
+    except knowledge_embed.EmbedError as exc:
+        _knowledge_fail(exc)
+    _, current = _knowledge_model()
+    for item in models:
+        item["current"] = item["model"] == current
+    json_response(True, provider=provider, shipped_model=knowledge_embed.SHIPPED_MODEL,
+                  current_model=current or None, models=models, count=len(models),
+                  note="The shipped model works under the strictest privacy settings. Another model may need "
+                       "the provider account's privacy settings changed; `embedding set` says so if it does.")
+
+
+@knowledge_embedding.command("set")
+@click.argument("model", required=False)
+@click.option("--provider", default="openrouter", help="Where the model runs (this version: openrouter)")
+def knowledge_embedding_set(model, provider):
+    """Choose the embedding model; without MODEL, the one Versa AGi ships with.
+    It is tried once before it is stored.
+
+    From then on the text of every passage is sent to that provider once, and
+    each question when it is asked. Ask the Primary User before you set one.
+    """
+    from agictl import knowledge_embed
+    ki, conn, _ = _knowledge_open(manage=True)
+    model = (model or knowledge_embed.SHIPPED_MODEL).strip()
+    provider = provider.strip().lower()
+    try:
+        vectors, _tokens = knowledge_embed.embed(model, ["A short sentence to try the model."], provider=provider)
+    except knowledge_embed.EmbedError as exc:
+        conn.close()
+        json_response(False, error=f"The model was not set: {exc}")
+        sys.exit(1)
+    for key, value in (("embedding_provider", provider), ("embedding_model", model)):
+        ok, err = _write_setup_ini_value("knowledge", key, value)
+        if not ok:
+            conn.close()
+            json_response(False, error=f"The setting could not be written: {err}")
+            sys.exit(1)
+    counts = ki.embedding_counts(conn, model)
+    conn.close()
+    json_response(True, embedding_model=model, provider=provider, vector_length=len(vectors[0]),
+                  shipped=model == knowledge_embed.SHIPPED_MODEL, **counts,
+                  next="Run `knowledge embed` to make the vectors for what is already indexed."
+                  if counts["to_embed"] else "Nothing to embed yet.",
+                  note="Vectors made with another model are removed when `knowledge embed` runs: "
+                       "they cannot be compared with this model's.")
+
+
+@knowledge_embedding.command("off")
+def knowledge_embedding_off():
+    """Go back to search by words only. Nothing more is sent to a provider."""
+    ki, conn, _ = _knowledge_open(manage=True)
+    conn.close()
+    ok, err = _write_setup_ini_value("knowledge", "embedding_model", "")
+    if not ok:
+        json_response(False, error=f"The setting could not be written: {err}")
+        sys.exit(1)
+    json_response(True, embedding_model=None, search="by words",
+                  note="The vectors that exist are kept and used again if the same model is set later.")
+
+
 @cli.group()
 def browser():
     """Headless browser automation via Playwright."""
@@ -15728,7 +16509,7 @@ def skill_register():
         asset_dir = os.path.join(skills_dir, skill_name)
         has_assets = os.path.isdir(asset_dir)
 
-        shipped_file = os.path.join("/home/watchdog/core-infra/skills", f"{skill_name}.md")
+        shipped_file = os.path.join(system_accounts.core_infra(), "skills", f"{skill_name}.md")
         if skill_name.endswith("_override"):
             skill_type, origin = "override", "coa"
         elif os.path.isfile(shipped_file):
@@ -15796,7 +16577,7 @@ def skill_override(name):
         sys.exit(1)
 
     # Load shipped skill content as template
-    shipped_source = "/home/watchdog/core-infra/skills"
+    shipped_source = os.path.join(system_accounts.core_infra(), "skills")
     shipped_file = os.path.join(shipped_source, f"{name}.md")
     template_content = ""
     if os.path.isfile(shipped_file):
@@ -15824,7 +16605,7 @@ def skill_override(name):
         f.write(override_content)
 
     # Set permissions (COA-owned, group-writable for agi_agents)
-    subprocess.run(["chown", "coa:agi_agents", override_file], check=False)
+    subprocess.run(["chown", f"{system_accounts.coa_user()}:{system_accounts.AGENTS_GROUP}", override_file], check=False)
     subprocess.run(["chmod", "644", override_file], check=False)
 
     # Register in DB

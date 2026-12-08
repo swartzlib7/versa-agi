@@ -12,19 +12,35 @@
 
 REAL_BINARY="/usr/local/lib/versa-agi/agictl"
 
+# The two system accounts, as setup.ini [users] names them (system_accounts.sh).
+# Read from watchdog's paths.env, never from the caller's environment.
+_accounts_lib="/usr/local/lib/versa-agi/system_accounts.sh"
+[ -f "${_accounts_lib}" ] || _accounts_lib="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)/scripts/system_accounts.sh"
+if [ -f "${_accounts_lib}" ]; then
+  # shellcheck source=../scripts/system_accounts.sh
+  . "${_accounts_lib}"
+  _WD_USER="$(system_watchdog_user)"
+  _COA_USER="$(system_coa_user)"
+  _CORE_DEFAULT="$(system_core_infra)"
+  _COA_ENV="$(system_coa_env)"
+else
+  _WD_USER="watchdog"; _COA_USER="coa"  # an install from before 3.13, part way through its update
+  _CORE_DEFAULT="/home/${_WD_USER}/core-infra"; _COA_ENV="/home/${_COA_USER}/coa-env"
+fi
+
 # --version before sudo elevation (same VERSION file as setup.sh / agitop).
 for _arg in "$@"; do
   case "${_arg}" in
     --version|-V)
       _paths_env="/etc/versa-agi/paths.env"
       [ -f "${_paths_env}" ] && . "${_paths_env}"
-      _core="${VERSA_CORE_INFRA:-/home/watchdog/core-infra}"
+      _core="${VERSA_CORE_INFRA:-${_CORE_DEFAULT}}"
       _ver="${VERSA_PRODUCT_VERSION:-}"
       if ! [[ "${_ver}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
         _ver=""
         for _vf in \
             "${_core}/VERSION" \
-            "/home/watchdog/core-infra/VERSION" \
+            "${_CORE_DEFAULT}/VERSION" \
             "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/VERSION"; do
           if [ -f "${_vf}" ]; then
             _ver="$(tr -d '[:space:]' < "${_vf}")"
@@ -43,15 +59,13 @@ done
 CALLER="$(whoami)"
 
 # ── Auto-detect defaults when env vars are not set ──
-# Agent OS users are coa, watchdog, root, or agi-{logical_name}.
-# Logical name (web-dev, not agi-web-dev) is used for *_config.json and
-# /var/lib/versa-agi/{name}/. The Primary User (any other account) falls
-# through to COA defaults. The calling user (s7) can't stat those paths,
-# but watchdog (the sudo elevation target) can.
+# Agent OS users are the COA account, the watchdog account, root, or agi-{logical_name}.
+# Logical name (web-dev, not agi-web-dev) is the agent's name. The Primary
+# User (any other account) falls through to COA defaults.
 
 _is_agent_user=false
 case "${CALLER}" in
-  coa|watchdog|root|agi-*) _is_agent_user=true ;;
+  "${_COA_USER}"|"${_WD_USER}"|root|agi-*) _is_agent_user=true ;;
 esac
 
 _logical="${CALLER}"
@@ -65,19 +79,11 @@ if [ -z "${VERSA_AGENT_NAME:-}" ]; then
   esac
 fi
 
+# The config named here is only the default. For a caller that comes through
+# sudo, agictl sets the caller's own config itself from who sudo says it is
+# (caller_identity.py, with agent_paths.py), whatever is passed.
 if [ -z "${AGICTL_CONFIG:-}" ]; then
-  if [ "${_is_agent_user}" = true ] && [ -f "/etc/versa-agi/${_logical}_config.json" ]; then
-    export AGICTL_CONFIG="/etc/versa-agi/${_logical}_config.json"
-  else
-    export AGICTL_CONFIG="/etc/versa-agi/coa_config.json"
-  fi
-fi
-if [ -z "${AGICTL_DB:-}" ]; then
-  if [ "${_is_agent_user}" = true ] && [ -f "/var/lib/versa-agi/${_logical}/agent_memory.db" ]; then
-    export AGICTL_DB="/var/lib/versa-agi/${_logical}/agent_memory.db"
-  else
-    export AGICTL_DB="/var/lib/versa-agi/coa/agent_memory.db"
-  fi
+  export AGICTL_CONFIG="/etc/versa-agi/coa_config.json"
 fi
 if [ -z "${AGICTL_AGENT_DIR:-}" ]; then
   _found=""
@@ -91,12 +97,12 @@ if [ -z "${AGICTL_AGENT_DIR:-}" ]; then
     done
   fi
   if [ -z "${_found}" ]; then
-    export AGICTL_AGENT_DIR="/home/coa/coa-env/.agent"
+    export AGICTL_AGENT_DIR="${_COA_ENV}/.agent"
   fi
 fi
 
 # If running as root or watchdog, execute directly
-if [ "${CALLER}" = "root" ] || [ "${CALLER}" = "watchdog" ]; then
+if [ "${CALLER}" = "root" ] || [ "${CALLER}" = "${_WD_USER}" ]; then
   exec "${REAL_BINARY}" "$@"
 fi
 
@@ -124,17 +130,17 @@ done
 # AGICTL_AGENT_USER names the caller for agictl. agictl does not rely on it:
 # it takes the caller from SUDO_USER, which sudo sets (caller_identity.py).
 #
-# IDE door lives at the workspace root (755 coa:coa). Watchdog cannot unlink
+# IDE door lives at the workspace root (755, COA's own). Watchdog cannot unlink
 # it. COA still can — do that before the sudo hop. Seed delete stays in
 # Python (.agent/ is group-writable).
 _prev=""
 for _a in "$@"; do
-  if [ "${_prev}" = "ide" ] && [ "${_a}" = "off" ] && [ "${CALLER}" = "coa" ]; then
-    rm -f /home/coa/coa-env/AGENTS.md /home/coa/AGENTS.md
+  if [ "${_prev}" = "ide" ] && [ "${_a}" = "off" ] && [ "${CALLER}" = "${_COA_USER}" ]; then
+    rm -f "${_COA_ENV}/AGENTS.md" "/home/${_COA_USER}/AGENTS.md"
     break
   fi
   _prev="${_a}"
 done
 
 export AGICTL_AGENT_USER="${CALLER}"
-exec sudo -u watchdog "${REAL_BINARY}" "$@"
+exec sudo -u "${_WD_USER}" "${REAL_BINARY}" "$@"

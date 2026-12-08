@@ -30,6 +30,7 @@ During a work cycle you do **not** run shell commands. The LangGraph harness exp
 | `identity` | `agictl_identity` | `identity provision …` |
 | `execute` / `bash` | `agictl_execute` | `bash "ls -la"` or `execute python "print(1)"` |
 | `browser` | `agictl_browser` | `browser goto "https://…"` |
+| `knowledge` | `agictl_knowledge` | `knowledge search "<question>"` |
 | `organization` | `agictl_organization` | `organization org list` (only when Organization feature is ON) |
 | `search` | `agictl_search` | typed args: `query`, `count` (not a command string) |
 | `view` | `agictl_view_image` / `agictl_view_video` | typed arg: `path` (not a command string) |
@@ -148,7 +149,7 @@ Spawn context may include **`TAGGED PROJECT IDS`** / **`TAGGED TASK IDS`** (IDs 
 | Flag | Accepts | Behavior |
 |---|---|---|
 | `--media` | File path | A picture: JPEG, PNG, GIF, WebP or HEIC, 20 MB each. Uploaded, then attached |
-| `--file` | File path | A file to keep or open elsewhere: PDF, Word, Excel, CSV, JSON, INI, TXT, Markdown or ZIP, 20 MB each. The same option as `--media` |
+| `--file` | File path | A file to keep or open elsewhere: PDF, Word, Excel, CSV, JSON, INI, TXT, Markdown or ZIP, 20 MB each; or an audio file: MP3, M4A, AAC, WAV, OGG, Opus or FLAC, 20 MB each. The same option as `--media` |
 | `--markdown` | File path | A text file written as Markdown, 5 MB each. Its text is sent with the message; the file name is the title shown |
 | `--url` | Web address | Starts with `http://` or `https://` |
 

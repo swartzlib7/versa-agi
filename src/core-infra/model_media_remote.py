@@ -16,9 +16,11 @@ import subprocess
 import time
 from typing import Any, Callable
 
+import system_accounts
+
 _SETUP_INI = os.environ.get("AGICTL_SETUP_INI") or "/etc/versa-agi/setup.ini"
 _CLIENT_CONFIG = "/etc/versa-agi/client_config.json"
-_WATCHDOG_USER = "watchdog"
+_WATCHDOG_USER = system_accounts.watchdog_user()
 _REMOTE_OUT_DIR = "/tmp/versa-agi-media-out"
 _SSH_OPTS = (
     "-o", "StrictHostKeyChecking=accept-new",

@@ -1,6 +1,7 @@
 """One-shot Utility Model runner — no LangGraph checkpoint."""
 from __future__ import annotations
 
+import agent_paths
 import db_connect
 
 
@@ -46,7 +47,7 @@ def _agent_home(agent_name: str) -> str:
        not read from the registry here.
     2. Guarded **read-only** ``agents.db`` lookup — a best-effort fallback that
        only succeeds for callers with registry access (coa / PU manual runs).
-       This naturally handles the coa exception (``/home/coa/coa-env``) and
+       This naturally handles the coa exception (the ``coa-env`` workspace) and
        sub-agent homes (``/home/agi-<name>``).
     3. System data dir — last resort.
     """
@@ -69,7 +70,7 @@ def _agent_home(agent_name: str) -> str:
             return str(row[0])
     except Exception:
         pass
-    return f"/var/lib/versa-agi/{agent_name}"
+    return agent_paths.state_dir(agent_name)
 
 
 def _resolve_output_dir(

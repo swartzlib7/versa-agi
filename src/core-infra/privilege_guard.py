@@ -9,6 +9,8 @@ from __future__ import annotations
 import os
 import re
 
+import system_accounts
+
 BLOCKED_PATTERNS = (
     "sudo ",
     "sudo\t",
@@ -63,19 +65,15 @@ def _ini_value(section: str, key: str, ini_path: str = SETUP_INI) -> str:
 
 
 def _coa_os_user() -> str:
-    env_u = (os.environ.get("VERSA_COA_USER") or "").strip().lower()
-    if env_u:
-        return env_u
-    ini_u = _ini_value("users", "coa").lower()
-    return ini_u or "coa"
+    return system_accounts.coa_user()
 
 
 def _is_coa_caller(src: dict) -> bool:
-    coa = _coa_os_user()
-    aliases = {"coa", coa}
+    # COA is the agent named `coa`; its account can have another name. A further
+    # agent whose name is the same as COA's account name is not COA.
     name = (src.get("VERSA_AGENT_NAME") or "").strip().lower()
     stamp = (src.get("AGICTL_AGENT_USER") or "").strip().lower()
-    return name in aliases or stamp in aliases
+    return name == "coa" or stamp == _coa_os_user()
 
 
 def grant_landed_on_disk(

@@ -128,6 +128,19 @@ class TestNotes(unittest.TestCase):
         _write(self.dir, "3.9.0.md", NOTE)
         self.assertTrue(update_notes.message_text(update_notes.list_notes(self.dir)[0]).endswith(closing))
 
+    def test_a_note_with_nothing_for_the_primary_user_is_closed_without_a_message_to_them(self):
+        quiet = ("# Folders moved\n\n## Maintenance after this update\n\n"
+                 "1. **A.**\n   - Check: look.\n   - If it is wrong: fix it.\n")
+        self.assertEqual(update_notes.note_problem(quiet), "")
+        _write(self.dir, "3.9.0.md", quiet)
+        text = update_notes.message_text(update_notes.list_notes(self.dir)[0])
+        self.assertIn("Do not message them about this update", text)
+        self.assertIn("a check whose result says to tell them", text)
+        self.assertIn("A clean result goes in the record below, not to them", text)
+        self.assertNotIn("send them those points once", text)
+        self.assertNotIn("the Primary User has your short result", text)
+        self.assertIn("agictl memory system set update_note_3.9.0", text)
+
     def test_shipped_notes_ask_for_nothing_open_ended(self):
         for note in update_notes.list_notes():
             lower = note["text"].lower()

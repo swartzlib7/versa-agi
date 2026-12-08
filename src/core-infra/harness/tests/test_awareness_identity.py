@@ -35,7 +35,7 @@ WRAPPER = os.path.join(CORE_INFRA, "bin", "agictl-wrapper")
 class TestExecIdentityForward(unittest.TestCase):
     def test_forward_pairs_include_identity(self):
         env = {
-            "AGICTL_CONFIG": "/etc/versa-agi/web-dev_config.json",
+            "AGICTL_CONFIG": "/etc/versa-agi/agents/web-dev_config.json",
             "VERSA_AGENT_NAME": "web-dev",
             "AGICTL_AGENT_USER": "agi-web-dev",
             "AGICTL_TASKS_DB": "/tmp/tasks.db",
@@ -44,7 +44,7 @@ class TestExecIdentityForward(unittest.TestCase):
         with patch.dict(os.environ, env, clear=False):
             pairs = agictl_cli._exec_forward_env_pairs()
         joined = " ".join(pairs)
-        self.assertIn("AGICTL_CONFIG=/etc/versa-agi/web-dev_config.json", joined)
+        self.assertIn("AGICTL_CONFIG=/etc/versa-agi/agents/web-dev_config.json", joined)
         self.assertIn("VERSA_AGENT_NAME=web-dev", joined)
         self.assertIn("AGICTL_AGENT_USER=agi-web-dev", joined)
         self.assertIn("AGICTL_TASKS_DB=/tmp/tasks.db", joined)
@@ -54,14 +54,14 @@ class TestExecIdentityForward(unittest.TestCase):
             "AGICTL_AGENT_USER": "agi-web-dev",
             "USER": "watchdog",
             "VERSA_AGENT_NAME": "web-dev",
-            "AGICTL_CONFIG": "/etc/versa-agi/web-dev_config.json",
+            "AGICTL_CONFIG": "/etc/versa-agi/agents/web-dev_config.json",
         }
         with patch.dict(os.environ, env, clear=False):
             cmd = agictl_cli._get_exec_cmd("bash", "/tmp/script.sh")
         self.assertEqual(cmd[0:3], ["sudo", "-u", "agi-web-dev"])
         self.assertEqual(cmd[3], "env")
         self.assertIn("VERSA_AGENT_NAME=web-dev", cmd)
-        self.assertIn("AGICTL_CONFIG=/etc/versa-agi/web-dev_config.json", cmd)
+        self.assertIn("AGICTL_CONFIG=/etc/versa-agi/agents/web-dev_config.json", cmd)
         self.assertEqual(cmd[-2:], ["bash", "/tmp/script.sh"])
 
 

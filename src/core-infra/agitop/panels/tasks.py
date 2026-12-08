@@ -7,6 +7,7 @@ if _CORE_INFRA not in sys.path:
     sys.path.insert(0, _CORE_INFRA)
 import db_connect  # noqa: E402
 import local_time  # noqa: E402
+import system_accounts  # noqa: E402
 
 import json
 import os
@@ -271,7 +272,7 @@ def _fetch_utility_model_options() -> list[tuple[str, str]]:
     options: list[tuple[str, str]] = [("-- Select --", _SELECT_NONE)]
     try:
         proc = subprocess.run(
-            ["sudo", "-u", "watchdog", "/usr/local/lib/versa-agi/agictl",
+            [*system_accounts.agictl_as_watchdog(),
              "utility", "model", "list", "--enabled-only"],
             capture_output=True, text=True, timeout=20,
         )

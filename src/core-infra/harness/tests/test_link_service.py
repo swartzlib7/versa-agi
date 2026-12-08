@@ -125,16 +125,24 @@ class TestAddressAndRetry(unittest.TestCase):
 class TestAgents(unittest.TestCase):
     def test_only_agents_with_an_account_and_a_token(self):
         with tempfile.TemporaryDirectory() as tmp:
-            def config(name, value):
-                with open(os.path.join(tmp, f"{name}_config.json"), "w") as handle:
+            os.mkdir(os.path.join(tmp, "agents"))
+
+            def config(name, value, folder="agents"):
+                with open(os.path.join(tmp, folder, f"{name}_config.json"), "w") as handle:
                     json.dump(value, handle)
-            config("coa", {"versavoice": {"sub_account_id": "sub-coa", "api_token": "tok"}})
+            config("coa", {"versavoice": {"sub_account_id": "sub-coa", "api_token": "tok"}}, folder="")
             config("amy", {"versavoice": {"sub_account_id": "", "api_token": "tok"}})
+            config("cy", {"versavoice": {"sub_account_id": "sub-cy", "api_token": "tok"}})
             config("watchdog", {"versavoice": {"sub_account_id": "sub-w", "api_token": "tok"}})
+            # A config beside the system's files is not a further agent's: it is not read.
+            config("dee", {"versavoice": {"sub_account_id": "sub-dee", "api_token": "tok"}}, folder="")
             listing = "coa|agi-coa|/home/agi-coa/env|model|30\namy|agi-amy|/home/agi-amy/env|m|30\n" \
-                      "ben|agi-ben|/home/agi-ben/env|m|30\nwatchdog|watchdog|/home/watchdog|m|30\n\n"
+                      "ben|agi-ben|/home/agi-ben/env|m|30\ncy|agi-cy|/home/agi-cy/env|m|30\n" \
+                      "dee|agi-dee|/home/agi-dee/env|m|30\n../x|agi-x|/home/agi-x|m|30\n" \
+                      "watchdog|watchdog|/home/watchdog|m|30\n\n"
             agents = link.parse_active_agents(listing, config_dir=tmp)
-        self.assertEqual(agents, [link.Agent("coa", "agi-coa", "/home/agi-coa/env", "sub-coa", "tok")])
+        self.assertEqual(agents, [link.Agent("coa", "agi-coa", "/home/agi-coa/env", "sub-coa", "tok"),
+                                  link.Agent("cy", "agi-cy", "/home/agi-cy/env", "sub-cy", "tok")])
 
     def test_live_link_is_off_unless_switched_on(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -431,7 +439,10 @@ class TestLinkStateAndLifeline(unittest.TestCase):
             self.assertIn("usage: lifeline.sh", done.stderr)
 
     def test_the_harness_is_told_where_its_mail_signal_is(self):
-        self.assertIn("export VERSA_MAIL_SIGNAL_FILE='/var/lib/versa-agi/${AGENT_NAME}/mail_signal'", _read(LIFELINE))
+        lifeline = _read(LIFELINE)
+        self.assertIn("export VERSA_MAIL_SIGNAL_FILE='${AGENT_STATE_DIR}/mail_signal'", lifeline)
+        # The folder is the one the link service writes into: both ask agent_paths.
+        self.assertIn('AGENT_STATE_DIR="$(agent_state_dir "${AGENT_NAME}")"', lifeline)
         self.assertEqual(link.MAIL_SIGNAL_NAME, "mail_signal")
         harness = _read(os.path.join(CORE_INFRA, "harness", "agent_harness.py"))
         self.assertIn('MailSignal(os.environ.get("VERSA_MAIL_SIGNAL_FILE"))', harness)
@@ -458,6 +469,16 @@ class TestMailSignal(unittest.TestCase):
             time.sleep(0.01)
             link.touch_mail_signal(COA, state_dir=tmp)
             self.assertTrue(signal.raised())
+
+    def test_a_further_agents_signal_and_draft_are_in_its_own_folder(self):
+        cy = link.Agent("cy", "agi-cy", "/home/agi-cy/env", "sub-cy", "tok")
+        with tempfile.TemporaryDirectory() as tmp:
+            os.makedirs(os.path.join(tmp, "agents", "cy"))
+            link.touch_mail_signal(cy, state_dir=tmp)
+            self.assertTrue(os.path.isfile(os.path.join(tmp, "agents", "cy", "mail_signal")))
+            self.assertEqual(link.draft_path(cy, tmp),
+                             os.path.join(tmp, "agents", "cy", "cycles", "reply_draft"))
+            self.assertFalse(os.path.exists(os.path.join(tmp, "cy")))
 
     def test_no_file_and_no_path_never_raise(self):
         self.assertFalse(MailSignal(None).raised())

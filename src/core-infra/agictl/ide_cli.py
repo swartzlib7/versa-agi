@@ -24,6 +24,7 @@ from pathlib import Path
 import click
 
 import local_time
+import system_accounts
 from agictl import ide_loop
 from agictl.platform_guard import detect_host_class, write_ssh_config_locally
 
@@ -42,14 +43,14 @@ KEY_DIR = Path("/etc/versa-agi/ide_ssh")
 KEY_PRIV = KEY_DIR / "id_ed25519"
 KEY_PUB = KEY_DIR / "id_ed25519.pub"
 HOST_ALIAS = "versa-coa"
-SSH_USER = "coa"
+SSH_USER = system_accounts.coa_user()
 SSH_HOST = "127.0.0.1"
 SSH_PORT = 22
-LIFELINE = Path("/home/watchdog/core-infra/lifeline.sh")
-COA_ENV = Path("/home/coa/coa-env")
+LIFELINE = Path(system_accounts.core_infra()) / "lifeline.sh"
+COA_ENV = Path(system_accounts.coa_env())
 IDE_FILE = COA_ENV / ".agent" / IDE_FILE_NAME
 AGENTS_DOOR = COA_ENV / "AGENTS.md"
-AGENTS_STRAY = Path("/home/coa/AGENTS.md")
+AGENTS_STRAY = Path(system_accounts.coa_home()) / "AGENTS.md"
 AGENTS_TEMPLATE = Path("/etc/versa-agi/poise/AGENTS.md")
 
 SSH_CONFIG_BLOCK = """Host {alias}
@@ -459,7 +460,7 @@ def _agents_template_path() -> Path | None:
     """Shipped door text. Live workspace copy exists only while the mode is on."""
     for candidate in (
         AGENTS_TEMPLATE,
-        Path("/home/watchdog/core-infra/config/AGENTS.md"),
+        Path(system_accounts.core_infra()) / "config" / "AGENTS.md",
     ):
         if candidate.is_file() and candidate.stat().st_size > 80:
             return candidate
@@ -786,7 +787,7 @@ def _run_lifeline_generate(name, banner):
     try:
         proc = subprocess.run(
             [
-                "sudo", "-u", "watchdog",
+                *system_accounts.as_watchdog(),
                 "env",
                 f"VERSA_IDE_GAP_BANNER={banner}",
                 f"PATH={env.get('PATH', '/usr/local/bin:/usr/bin:/bin')}",

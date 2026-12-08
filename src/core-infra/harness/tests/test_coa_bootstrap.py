@@ -78,6 +78,7 @@ class RecommendedMap(unittest.TestCase):
                 "openai/gpt-5.6-sol",
                 "z-ai/glm-5.3-flash",
                 "deepseek/deepseek-v4-flash-0731",
+                "deepseek/deepseek-v4.1-flash-1017",
                 "openai/gpt-5.6-luna",
                 "google/gemini-4-neon",
                 "google/gemini-4-argon",

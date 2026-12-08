@@ -6,6 +6,7 @@ _CORE_INFRA_DIR = _os.path.dirname(_os.path.dirname(_os.path.dirname(_os.path.ab
 if _CORE_INFRA_DIR not in _sys.path:
     _sys.path.insert(0, _CORE_INFRA_DIR)
 import local_time  # noqa: E402
+import system_accounts  # noqa: E402
 
 from agitop.data import AgentReader
 
@@ -194,7 +195,7 @@ def _fetch_cycle_routing_summary(cycle_id: str) -> str:
         return ""
     try:
         proc = subprocess.run(
-            ["sudo", "-u", "watchdog", "/usr/local/lib/versa-agi/agictl", "cycle", "get", cycle_id],
+            [*system_accounts.agictl_as_watchdog(), "cycle", "get", cycle_id],
             capture_output=True, text=True, timeout=10,
         )
         if not proc.stdout:

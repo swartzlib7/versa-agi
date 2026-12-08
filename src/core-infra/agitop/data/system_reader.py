@@ -8,6 +8,7 @@ _CORE_INFRA = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__
 if _CORE_INFRA not in sys.path:
     sys.path.insert(0, _CORE_INFRA)
 import db_connect  # noqa: E402
+import system_accounts  # noqa: E402
 
 import glob
 import os
@@ -118,9 +119,9 @@ class SystemReader:
     # Canonical Lifeline OFF flag — lifeline.sh / File Monitor honor this.
     LIFELINE_DISABLED_FLAG = "/var/lib/versa-agi/lifeline.disabled"
 
-    def __init__(self, coa_user: str = "coa", watchdog_user: str = "watchdog"):
-        self.coa_user = coa_user
-        self.watchdog_user = watchdog_user
+    def __init__(self, coa_user: str = "", watchdog_user: str = ""):
+        self.coa_user = coa_user or system_accounts.coa_user()
+        self.watchdog_user = watchdog_user or system_accounts.watchdog_user()
 
     def _lifeline_flag_path(self) -> str:
         return self.LIFELINE_DISABLED_FLAG
@@ -408,7 +409,7 @@ class SystemReader:
         self,
         *,
         near_tick_seconds: int = 5,
-        lifeline_path: str = "/home/watchdog/core-infra/lifeline.sh",
+        lifeline_path: str = "",
     ) -> tuple[bool, str]:
         """Start lifeline.sh --force if safe.
 
@@ -424,6 +425,7 @@ class SystemReader:
             return False, (
                 f"CRON tick in {remaining}s — wait for the scheduled run."
             )
+        lifeline_path = lifeline_path or os.path.join(system_accounts.core_infra(), "lifeline.sh")
         if not os.path.isfile(lifeline_path):
             return False, f"Lifeline script not found: {lifeline_path}"
         try:

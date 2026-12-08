@@ -75,6 +75,7 @@ EXPECTED = {
     "anthropic/claude-sonnet-5.5": ("", "", False, 0, True, BOUND, OR, True, "high"),
     "anthropic/claude-sonnet-5":   ("", "", False, 0, True, "", OR, True, "high"),
     "deepseek/deepseek-v4-flash-0731": ("", "", True, 0, False, "", "", False, "high"),
+    "deepseek/deepseek-v4.1-flash-1017": ("", "", True, 0, False, "", "", False, "high"),
     "z-ai/glm-5.3-flash": ("", "", True, 0, False, "", "", True, "max"),
 }
 

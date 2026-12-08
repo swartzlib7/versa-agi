@@ -30,7 +30,9 @@ log "Watchdog stub invoked — full implementation pending Phase 2"
 # It should NEVER be executing unauthorized models natively.
 # For now, just log active LangGraph Harness processes for the coa user
 # (In a fully hardened system, >1 could trigger an auto-kill if unexpected)
-COA_USER="${VERSA_COA_USER:-coa}"
+# shellcheck source=scripts/system_accounts.sh
+source "${SCRIPT_DIR}/scripts/system_accounts.sh"
+COA_USER="$(system_coa_user)"
 GEMINI_PROCS=$(pgrep -c -u "${COA_USER}" -f "harness.agent_harness" 2>/dev/null | tr -d '[:space:]' || echo "0")
 log "Active LangGraph Harness processes (${COA_USER}): ${GEMINI_PROCS}"
 

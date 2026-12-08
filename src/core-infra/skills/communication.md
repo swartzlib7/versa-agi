@@ -291,7 +291,7 @@ This is the single most important messaging rule. It holds for typed messages as
 
 **Examples:**
 
-❌ **Wrong:** `"I've updated /var/lib/versa-agi/web-dev/duties.md with the new objectives and ran agictl task add to create 3 tasks. Here's the API key: sk-abc123."`
+❌ **Wrong:** `"I've updated /var/lib/versa-agi/agents/web-dev/duties.md with the new objectives and ran agictl task add to create 3 tasks. Here's the API key: sk-abc123."`
 
 ✅ **Correct:** `"I've updated the duties via set-duties and created three tasks. See the attached report for details."` + `--markdown /path/to/report.md`
 
@@ -349,7 +349,8 @@ VersaVoice AI supports attachments alongside a message. Choose by what you are s
 | Something to read or copy: code, a command, a log, a report, a short table | `--markdown <path>` | A text file written as Markdown; 5 MB each |
 | A file to keep or open in another program: PDF, Word, Excel, CSV, JSON, INI, TXT, ZIP | `--file <path>` | 20 MB each |
 | A web page | `--url <link>` | Starts with `http://` or `https://` |
-| Anything else: audio, video, a program, another kind of archive | — | Cannot be attached. Say what the file is and where it is |
+| An audio file: a recording, a voice note, music | `--file <path>` | MP3, M4A, AAC, WAV, OGG, Opus or FLAC; 20 MB each |
+| Anything else: video, a program, another kind of archive | — | Cannot be attached. Say what the file is and where it is |
 
 `--media` and `--file` are the same option under two names; each takes a picture or a file.
 

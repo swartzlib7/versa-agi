@@ -268,8 +268,8 @@ Open with hello and their first name, {PU}, then one sentence on why you called,
 Style: brief, warm, natural spoken turns. Do not read out IDs or lists unless asked. Do not mention the Primary User's private details, home, or other people.{STYLE_NOTES}
 
 Delegation policy:
-Backend tools: the COA agent — projects and tasks, agents and their status, messages, memory, schedules, and system status.
-Delegate to the backend when: they ask about or want to change anything that needs facts from the backend; a correction changes work already requested.
+Backend tools: the COA agent — {BACKEND}.
+Delegate to the backend when: they ask about or want to change anything that needs facts from the backend, or want something looked up; a correction changes work already requested. Do not answer those from your own knowledge.
 Do not delegate to the backend when: greeting, small talk, repeating back what they said, or asking a short clarifying question.
 Delegate before giving an answer that depends on backend work. While it works, say briefly that you are checking. Never guess results or say something is done before the backend confirms it. When the backend sends a result to tell them, say all of it, then check briefly that it answers what they needed.
 Ending the call: when the reason for the call is handled and they have nothing else, or they say goodbye, say a short goodbye and then delegate "end the call" to the backend. Only the backend can hang up; never say you will hang up without delegating it.
@@ -293,9 +293,117 @@ def pu_call_name(pu: dict | None) -> str:
     return call_name(pu.get("first_name"), pu.get("display_name"))
 
 
+# What the call model can do and did, in plain words for the voice (LVC-38). One row per tool,
+# in the order the card lists them: (what it covers, the quiet line while it works,
+# what it did when it only looked, what it did when it changed something).
+# A tool with no row (agictl_call_pu, agictl_load_skill) is never named to the voice.
+TOOL_WORDS = {
+    "agictl_task": ("tasks and schedules", "checking the tasks",
+                    "looked at the tasks", "changed the tasks"),
+    "agictl_project": ("projects", "checking the projects",
+                       "looked at the projects", "changed a project"),
+    "agictl_agent": ("their agents and what each one is doing", "checking the agents",
+                     "looked at the agents", "changed an agent"),
+    "agictl_message": ("messages and chats", "checking messages",
+                       "read messages", "sent or changed a message"),
+    "agictl_memory": ("what it remembers about them and their preferences", "checking its notes",
+                      "looked at its notes", "saved a note"),
+    "agictl_knowledge": ("the documents they gave it", "checking their documents",
+                         "searched their documents", "changed a document collection"),
+    "agictl_search": ("searching the web", "searching the web",
+                      "searched the web", "searched the web"),
+    "agictl_browser": ("reading and using web pages", "opening a web page",
+                       "read a web page", "used a web page"),
+    "agictl_organization": ("contacts and organizations", "checking contacts",
+                            "looked at contacts", "changed a contact"),
+    "agictl_connection": ("their connections on VersaVoice", "checking connections",
+                          "looked at connections", "changed a connection"),
+    "agictl_game": ("their goals and pursuits", "checking their pursuits",
+                    "looked at their pursuits", "updated a pursuit"),
+    "agictl_utility": ("making pictures, speech and video", "working on the media",
+                       "checked the media tools", "made a picture or other media"),
+    "agictl_view_image": ("looking at pictures", "looking at a picture",
+                          "looked at a picture", "looked at a picture"),
+    "agictl_view_video": ("watching videos", "watching a video",
+                          "watched a video", "watched a video"),
+    "agictl_desktop": ("using apps on the computer", "using the computer",
+                       "looked at the computer", "used an app on the computer"),
+    "agictl_execute": ("running scripts and programs", "running a script",
+                       "ran a script", "ran a script"),
+    "agictl_system": ("the system and its settings", "checking the system",
+                      "checked the system", "changed a system setting"),
+    "agictl_model": ("the system and its settings", "checking the system",
+                     "checked the system", "changed a system setting"),
+    "agictl_cycle": ("the system and its settings", "checking the system",
+                     "checked the system", "changed a system setting"),
+    "agictl_awareness": ("the system and its settings", "checking the system",
+                         "checked the system", "changed a system setting"),
+    "agictl_identity": ("the system and its settings", "checking the system",
+                        "checked the system", "changed a system setting"),
+}
+# The card's list when the call model's tools are not known.
+DEFAULT_BACKEND = ("projects and tasks, agents and their status, messages, memory, schedules, "
+                   "and system status")
+# A command word that changes something; anything else only looks.
+CHANGE_VERBS = frozenset({
+    "accept", "add", "approve", "archive", "assign", "cancel", "click", "close", "complete",
+    "create", "delete", "disable", "done", "edit", "embed", "enable", "fill", "generate",
+    "key", "launch", "make", "mark", "move", "press", "remove", "rename", "reply", "request",
+    "run", "schedule", "send", "set", "share", "start", "stop", "submit", "type", "unassign",
+    "update", "use", "write",
+})
+
+
+def backend_abilities(tool_names) -> str:
+    """The card's list of what the backend covers, from the tools the call model has."""
+    have = set(tool_names or ())
+    shown: list[str] = []
+    for name, words in TOOL_WORDS.items():
+        if name in have and words[0] not in shown:
+            shown.append(words[0])
+    if not shown:
+        return DEFAULT_BACKEND
+    if len(shown) == 1:
+        return shown[0]
+    return ", ".join(shown[:-1]) + ", and " + shown[-1]
+
+
+def step_line(tool_names) -> str:
+    """The quiet line while COA works: plain words, never a tool name."""
+    steps: list[str] = []
+    for name in tool_names or ():
+        words = TOOL_WORDS.get(name)
+        if words and words[1] not in steps:
+            steps.append(words[1])
+    return f"Working on it: {', '.join(steps)}." if steps else "Working on it."
+
+
+def changes_something(command: Any) -> bool:
+    words = str(command or "").lower().replace("-", " ").split()[:3]
+    return any(word in CHANGE_VERBS for word in words)
+
+
+def done_line(actions) -> str:
+    """What COA did for one request, for the voice to keep in mind (thinking.append)."""
+    parts: list[str] = []
+    for name, args in actions or ():
+        words = TOOL_WORDS.get(name)
+        if not words:
+            continue
+        command = args.get("command", "") if isinstance(args, dict) else ""
+        part = words[3] if changes_something(command) else words[2]
+        if part not in parts:
+            parts.append(part)
+    if not parts:
+        return ""
+    return ("What COA (the backend) did for this request: " + "; ".join(parts)
+            + ". Its answer says what came of it.")
+
+
 def voice_instructions(agent_label: str, pu_name: str, reason: str, *,
                        language: CallLanguage = ENGLISH, style_notes: str = "",
-                       template: str | None = None, connection: bool = False) -> str:
+                       template: str | None = None, connection: bool = False,
+                       backend: str = "") -> str:
     """GPT-Live voice card: COA's purpose, duty, and stance toward the person on the call.
 
     A Primary User call uses the shipped card. A connection call uses a short card that
@@ -312,6 +420,7 @@ def voice_instructions(agent_label: str, pu_name: str, reason: str, *,
         "{REASON}": reason,
         "{STYLE_NOTES}": f" {who}'s preferences: {style_notes}" if style_notes else "",
         "{LANGUAGE_RULE}": language_rule(language),
+        "{BACKEND}": backend or DEFAULT_BACKEND,
     }
     for key, value in values.items():
         card = card.replace(key, value)
@@ -1053,6 +1162,8 @@ class DelegationRecord:
     delegation_id: str
     offset_ms: int | None = None
     tools: list[str] = field(default_factory=list)
+    # (tool name, arguments) for the done line; not written to the call log.
+    actions: list = field(default_factory=list)
     result_text: str = ""
     spoken: bool = False
     steer: str = ""
@@ -1091,8 +1202,11 @@ class LiveCallRuntime:
                  bridge: BridgeRunner = run_bridge, sideband_factory: Callable = open_sideband,
                  http_post: Callable | None = None, log: Callable[[str], None] = print,
                  sleep: Callable[[float], None] = time.sleep, clock: Callable[[], float] = time.monotonic,
-                 context_provider: Callable[[], dict] | None = None):
+                 context_provider: Callable[[], dict] | None = None,
+                 tool_names=()):
         self.agent_label = agent_label
+        # The call model's tools, for the card's list of what the backend covers (LVC-38).
+        self.tool_names = list(tool_names or ())
         self.pu_name = pu_name
         self._api_key_resolver = api_key_resolver
         self._context_provider = context_provider
@@ -1239,6 +1353,7 @@ class LiveCallRuntime:
                 style_notes="" if self.calling_connection else (context.get("style_notes") or ""),
                 template=card_template,
                 connection=self.calling_connection,
+                backend=backend_abilities(self.tool_names),
             ),
             "delegation": {"type": "client"},
         }
@@ -1438,6 +1553,11 @@ class LiveCallRuntime:
                 self.hangup_after_speech = spoken
                 if not spoken:
                     self.session.thinking(wire, "COA is ending the call now.")
+        if open_call:
+            actions = [a for did in self.current for a in getattr(self.delegations.get(did), "actions", [])]
+            done = done_line(actions)
+            if done:
+                self.session.thinking(wire, done)
         if open_call and reply.note:
             self.session.thinking(wire, reply.note)
         if open_call and reply.steer:
@@ -1510,14 +1630,21 @@ class LiveCallRuntime:
     def narrate(self) -> bool:
         return bool(getattr(self.settings, "narrate_progress", False))
 
-    def note_tool_calls(self, tool_names: list[str], remark: Any = "") -> None:
-        """Record a tool step; speak COA's progress line when narration and pacing allow."""
+    def note_tool_calls(self, tool_names: list[str], remark: Any = "", calls=None) -> None:
+        """Record a tool step; speak COA's progress line when narration and pacing allow.
+
+        ``calls`` is ``[(tool name, arguments), …]`` for the done line after the answer.
+        """
         if not self.current or self.session is None:
             return
+        actions = list(calls) if calls else [(name, {}) for name in tool_names]
         for did in self.current:
             rec = self.delegations.get(did)
             if rec:
                 rec.tools.extend(tool_names)
+        rec = self.delegations.get(self.current[-1])
+        if rec:
+            rec.actions.extend(actions)
         target = self._wire_id(self.current[-1])
         line = clip_for_speech(message_text(remark), 240)
         now = self._clock()
@@ -1529,7 +1656,7 @@ class LiveCallRuntime:
             self.last_remark_at = now
             self.session.commentary(target, line)
             return
-        self.session.thinking(target, line or f"Working on it: {', '.join(tool_names)}.")
+        self.session.thinking(target, line or step_line(tool_names))
 
     def in_turn(self) -> bool:
         return bool(self.current) and self.session is not None

@@ -8,7 +8,7 @@ title: Versa AGi Manual
 <p class="cover-motto">&#45; built to fulfill expectations &#45;</p>
 <h1 class="cover-title">Your agents.<br>Your machine.</h1>
 <p class="cover-sub">The manual for the Primary User: the person who owns the machine, sponsors the agents, and stays in charge.</p>
-<p class="cover-meta">Training and reference edition · Version 3.10.7 · November 2026</p>
+<p class="cover-meta">Training and reference edition · Version 3.13.0 · December 2026</p>
 </div>
 
 ## At a glance
@@ -241,6 +241,8 @@ Your Chief Orchestrator Agent can call you in the VersaVoice app when talking se
 
 A call lasts at most the length you set: 5, 10, 15, or 25 minutes. On a call longer than 5 minutes, the voice tells you when about five minutes are left, then carries on; near the end it wraps up. A call placed late in an agent's work cycle is limited to the time left before that cycle's time limit (less a 3-minute margin); with under 5 minutes left the agent offers to call after its next wake instead.
 
+On a call you can ask for anything your agent can do by chat: look something up on the web, answer from the documents you gave it, check or change your tasks, send a message. The voice hands those to the agent and does not answer them from its own knowledge. Ask "what did you change?" at any point and it can tell you what the agent did for each request.
+
 Either side can end the call. Tap **Hang up**, or say goodbye and the agent closes the call a few seconds after its own goodbye.
 
 A call never approves anything. Approvals stay on the app's buttons and in agitop.
@@ -318,6 +320,15 @@ Each wake picks up where the last one stopped. Before it ends a cycle, an agent 
 A skill is a markdown playbook the agent loads when the work matches. Core references are always there. The rest are chosen per cycle, or read on demand, so idle turns do not drag every manual into the prompt.
 
 One shipped skill covers cloud storage: ask an agent to reach your Google Drive, OneDrive or Dropbox from the machine, and it asks what you want done before it sets anything up, then uses rclone, an existing tool, rather than writing its own connection. For Google Drive it walks you through a one-time setup in your Google account.
+
+You can give your COA documents to answer from: a policy guide, a handbook, contracts. Send them, or put them in a project's folder, and ask it to make them searchable. It adds each file by name, lists the collection among the things it knows about, and from then on looks there before it answers, telling you the document and the page.
+
+- **What can be read:** PDF files that have text in them, Word (`.docx`), Markdown, plain text, CSV and saved web pages. For anything else (a scanned PDF, Excel, PowerPoint, a picture, a recording) the COA tells you which file it could not add and what it needs instead.
+- **Other agents:** a collection is the COA's alone until you ask it to share it, with all agents or with named ones. They can then search and read it; only the COA can change it.
+- **Two ways of searching.** By the words in the documents, which works on every install and keeps everything on your machine. And by meaning, so a question in different words still finds the passage. Search by meaning needs an embedding model: ask your COA to turn it on. From then on the text of the documents is sent once to that model's provider, and each question when it is asked. Ask it to turn this off again at any time.
+- **Which model.** Versa AGi ships with Qwen3 Embedding 8B, chosen because it works under the strictest privacy settings a provider account can have. You can choose any other model your provider offers: ask the COA to list them, with their prices.
+- **Choose once, and choose one that runs in both places.** Everything is embedded with one model. Changing the model later means all the documents are sent and embedded again. A model with open weights, such as the shipped one, runs through a provider and on a machine of your own, so your collections are not tied to one company. The COA's list shows which models have open weights.
+- **If a model is refused.** Your provider account's own privacy settings can rule a model out. The COA tells you when that is the reason; you either change the setting in that account or keep the shipped model.
 
 Another covers GitHub. Agents already clone and push with git. With GitHub's own command-line tool, which Versa AGi installs, an agent can also read and open issues and pull requests, see why a build failed, and publish a release. To connect it, ask the agent: it tells you how to make a token in your GitHub account that is limited to the repositories and actions you choose, and you send it that token. Delete the message afterwards. The agent does not merge, delete or change settings unless you ask for exactly that.
 
@@ -555,6 +566,10 @@ Press `b`. There is a box for Gemini, xAI, Anthropic, OpenAI, OpenRouter, and yo
 
 If the Chief Orchestrator Agent has no model yet, the same window opens as **COA Setup**: add a key, then **Set COA model**.
 
+**Credit left.** OpenRouter and xAI can tell you how much credit is left on your account, but only to a *management key*, a second key you make in your account on their website, under management keys. Enter it under **OpenRouter Management Key** or **xAI Management Key**. It is checked with the provider before it is saved, and a key the provider refuses is not saved. A management key can manage your account's other keys, so Versa AGi keeps it in a file of its own, uses it only to read the balance, and never gives it to an agent. Type `off` in the box to remove it.
+
+The bottom bar then shows **CREDIT** with each account's balance: yellow at or under $10, red at or under $5. Click it to see when each was read and, if a check failed, why; **Check now** reads them again. The two amounts and how often the balance is read (every 60 minutes) are set under **Credit left** in the same window. Anthropic, OpenAI and Google do not report a balance to a key, so they are not shown; their billing pages do.
+
 <figure class="wide narrow">
 <img src="assets/screens/api-keys.png" alt="API Keys and Credentials in agitop">
 <figcaption>API Keys: blank keeps the current key.</figcaption>
@@ -592,7 +607,7 @@ sudo agictl agent chat-close <name>
 
 Agents come and go with your approval:
 
-- **New sub-agent.** The Chief Orchestrator Agent proposes one, and it appears as pending. Open it and choose **Approve &amp; Provision**. There is no "new agent" button; the Chief Orchestrator Agent proposes and you approve.
+- **New sub-agent.** The Chief Orchestrator Agent proposes one, and it appears as pending. Open it and choose **Approve &amp; Provision**. There is no "new agent" button; the Chief Orchestrator Agent proposes and you approve. If an account, a home or files with that agent's name are already on the machine and belong to something else, the approval is refused, says which, and creates nothing: have the Chief Orchestrator Agent propose another name.
 - **Pause.** **Halt Agent** stops it, and **Re-activate Agent** brings it back. If the circuit breaker stopped it, use **Clear Circuit Breaker**.
 - **Remove.** **Request Removal**, then **Confirm Removal** or **Cancel Removal**.
 - **See what happened.** **Cycle Logs** shows each work cycle, with a check-in line for every 30 minutes it ran. **System Prompt** shows exactly what the agent was given.
@@ -698,7 +713,7 @@ A cycle closed at its time limit is not a failure and does not count. With the s
 **Live Call** sets up calls to you:
 
 - **Enabled** and **Speak progress** (a short line such as "let me pull that up" while it checks).
-- **Call model**: only call-capable models with a key are listed, and the best one you can use is marked as suggested. The shipped call models, best first: Claude Sonnet 5.5, Gemini 4 Hydrogen, Claude Opus 5.5, Claude Sonnet 5, Claude Opus 4.8, Grok 4.6, Gemini 3.7 Flash. Where you have both a provider's own key and an OpenRouter key, the provider's own version is suggested. You can also ask your Chief Orchestrator Agent to change the call model.
+- **Call model**: only call-capable models with a key are listed, and the best one you can use is marked as suggested. The shipped call models, best first: Claude Sonnet 5.5, Gemini 4 Hydrogen, Claude Opus 5.5, Claude Sonnet 5, Claude Opus 4.8, Grok 4.6, Gemini 3.7 Flash, DeepSeek V4.1 Flash 1017, GLM 5.3 Flash. Where you have both a provider's own key and an OpenRouter key, the provider's own version is suggested. You can also ask your Chief Orchestrator Agent to change the call model.
 - **Reasoning on a call**: how much the call model thinks before it answers. **Auto** uses a level measured for each shipped model, so answers stay quick.
 - The longest call (5, 10, 15, or 25 minutes; 15 by default), how long it rings, and calls per cycle.
 - **Last call** and its **Transcript**.
@@ -711,6 +726,25 @@ The voice runs on GPT-Live, so Live Call needs an OpenAI key and a call model. U
 </figure>
 
 **Live Chat** holds one setting, **Chat listening (minutes)**: how long an agent stays in a chat after the last message. Off, 5, 10, 15, or 30; 15 by default. Off means the agent answers once per cycle, as before. Only you can change it. While a chat is open the agent's due tasks wait and other agents are answered after you, which is why a quiet chat closes after this time and does not wait for the time limit.
+
+**Knowledge** shows the documents your COA made searchable, and lets you look after them:
+
+- **The store:** how big it is (the documents' text and their embeddings), and how much space can be given back after something was removed.
+- **Each collection and its documents:** pages or sections, how many are embedded, and whether the file is unchanged, changed since it was read, or missing.
+- **The embedding model:** choose one from your provider's list (the shipped one first, then the models with open weights, with their prices).
+
+Every button except **Reload** first opens a window that says what it will do, what is sent where, and roughly what it costs. Nothing happens until you confirm; **Cancel** leaves everything as it was.
+
+| Button | What it does |
+|---|---|
+| **Set** | Uses the chosen model for search by meaning. The window says that the passages' text goes to the provider when you press Embed, and each question when it is asked; whether the model is open (it can also run on your own machine) or closed; and, when it replaces a model, that every passage is sent and paid for again. The model is tried with one sentence first |
+| **Off** | Search by words only; nothing more is sent to the provider. The embeddings already made are kept, so setting the same model again costs nothing |
+| **Re-read** | Reads again the files of the highlighted collection that changed on disk. The window lists them; with a model set, it also says what embedding their text again costs. Unchanged files are not read; a missing file keeps its old index until you Drop it |
+| **Embed** | Sends the passages that have no embedding yet to the provider, once, and keeps the embeddings on your machine. The window says how many passages, about how many tokens, and about what it costs |
+| **Vacuum** | Gives back to the disk the space left by what was removed or replaced. Nothing is deleted. System → **VACUUM** also does it, with the other system databases |
+| **Drop** | Takes the highlighted document out of its collection. The file itself is not touched |
+| **Remove** | Forgets the highlighted collection: its index and embeddings are deleted, the documents stay where they are |
+| **Reload** | Reads the store and the provider's model list again. It changes nothing, so it does not ask |
 
 The other tabs: **Skills Registry**, **System Memory**, **Image Processing**, **Audio Processing**, and **Utility Models**.
 
@@ -888,5 +922,5 @@ versa-agi-backup
 <p class="back-name">Versa AGi</p>
 <p class="back-tagline">Your agents. Your machine.</p>
 <p class="back-links">versa-agi.com · github.com/swartzlib7/versa-agi · business@versavoice.ai</p>
-<p class="back-fine">© 2026 Versa AGi. Patent pending. Features as of version 3.10.7, November 2026.</p>
+<p class="back-fine">© 2026 Versa AGi. Patent pending. Features as of version 3.13.0, December 2026.</p>
 </div>

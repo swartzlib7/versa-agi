@@ -12,7 +12,9 @@ import re
 import sqlite3
 from typing import Iterable, Optional, Set
 
-COA_WORKSPACE_BASE = "/home/coa/coa-env/workspace"
+import system_accounts
+
+COA_WORKSPACE_BASE = os.path.join(system_accounts.coa_env(), "workspace")
 
 # Shared / shipped system projects — name and on-disk directory must stay fixed.
 # AGi-Tools is fleet-shared (SHARED_SYSTEM_PROJECTS).

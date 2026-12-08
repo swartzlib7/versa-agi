@@ -29,6 +29,7 @@ Strict separation between the **agent**, the **monitoring layer** (Watchdog), an
 | Read or change another agent's files | Each agent's home is closed to the other agents. The lead agent can enter, because it governs the team. The shared workspace (AGi-Tools and shared projects) is open to every agent by design |
 | Read another agent's prompt | A cycle's prompt, context and environment files are in that agent's own data folder and removed when the cycle ends |
 | Modify the monitoring layer | POSIX ownership |
+| Take a system folder or key file by its name | A sub-agent's files are in `agents/` folders apart from the system's. Adding or approving an agent is refused when its account, home or files already exist and belong to something else, and removing an agent deletes only what is that agent's |
 | Modify Poise templates | Read-only `/etc/versa-agi/poise/` — behavior is composed at spawn from DB + role + system vars |
 | Read raw cycle stdout/stderr | Archives owned by `watchdog`. Structured memory/awareness via `agictl` is allowed |
 | Modify system skills | Deployed read-only |

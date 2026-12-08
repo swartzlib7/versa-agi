@@ -172,7 +172,7 @@ class TestLifelineSendCommands(unittest.TestCase):
 
     def test_an_unsent_breaker_notice_is_marked_and_tried_again_before_the_hold(self):
         source = _source()
-        mark = 'CB_NOTICE_PENDING="/var/lib/versa-agi/${AGENT_NAME}/breaker_notice_pending"'
+        mark = 'CB_NOTICE_PENDING="${AGENT_STATE_DIR}/breaker_notice_pending"'
         retry = 'notify_primary_user "Circuit breaker (${AGENT_NAME}), sent late"'
         hold = "skipping spawn (assign a model or run 'agictl agent activate ${AGENT_NAME}')"
         trip = ': > "${CB_NOTICE_PENDING}"'

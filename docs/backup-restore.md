@@ -30,6 +30,8 @@ sudo rsync -a /var/backups/versa-agi/update-<date and time>/core-infra/ /home/wa
 sudo rsync -a /var/backups/versa-agi/update-<date and time>/homes/coa/coa-env/ /home/coa/coa-env/
 ```
 
+**An update to 3.13.0 from an earlier version is different.** It moves each sub-agent's folder, key file, config and poise into `agents/` folders, and code from before 3.13.0 does not look there. Putting only the code back leaves the sub-agents unable to run. To go back across that update, restore the whole backup (code, `data/` and `etc/`) with `restore.sh`.
+
 Putting `data/` back is your decision: an update can change how the databases are laid out, so data from before the update belongs with the code from before it.
 
 ## Restore

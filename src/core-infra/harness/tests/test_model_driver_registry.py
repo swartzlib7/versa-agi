@@ -94,6 +94,8 @@ EXPECTED_INPUT_BINDINGS = {
     "x-ai/grok-4.7": "openrouter",
     # DR-CM-12
     "z-ai/glm-5.3-flash": "openrouter",
+    # DR-CM-18
+    "deepseek/deepseek-v4.1-flash-1017": "openrouter",
     # DR-LOC-01
     "qwen3.6:35b": "llamacpp",
     "qwen3.8:27b": "llamacpp",
@@ -197,6 +199,7 @@ class RegistryTestCase(unittest.TestCase):
                 "gpt-6-sol", "openai/gpt-6-sol", "gpt-6.1-sol", "openai/gpt-6.1-sol",
                 "gemini-4-neon", "gemini-4-argon", "google/gemini-4-neon", "google/gemini-4-argon",
                 "gpt-6.2-astra", "openai/gpt-6.2-astra",
+                "deepseek/deepseek-v4.1-flash-1017",
             ):
                 if key in cls.catalog or not cfg.has_option("catalog_library", key):
                     continue

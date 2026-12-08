@@ -89,7 +89,7 @@ class TestWiring(unittest.TestCase):
             setup = handle.read()
         self.assertIn('chown -R "${WATCHDOG_USER}:${WATCHDOG_USER}" /var/lib/versa-agi/search-cache && chmod 700', setup)
         with open(os.path.join(src, "audit_permissions.sh"), encoding="utf-8") as handle:
-            self.assertIn('"/var/lib/versa-agi/search-cache"   "watchdog:watchdog"  "700"', handle.read())
+            self.assertIn('"/var/lib/versa-agi/search-cache"   "${WD_USER}:${WD_USER}"  "700"', handle.read())
 
     def test_the_stock_setting_is_ten_minutes(self):
         import configparser

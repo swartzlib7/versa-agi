@@ -7,6 +7,27 @@
 
 set -euo pipefail
 
+# Where an agent's files are (state_agent_folders.md): beside this script once
+# installed, under core-infra/scripts in the repo.
+_SELF_DIR="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
+for _paths_lib in "${_SELF_DIR}/agent_paths.sh" "${_SELF_DIR}/core-infra/scripts/agent_paths.sh" \
+                  "/usr/local/lib/versa-agi/agent_paths.sh"; do
+  if [ -f "${_paths_lib}" ]; then
+    # shellcheck source=core-infra/scripts/agent_paths.sh
+    source "${_paths_lib}"
+    break
+  fi
+done
+declare -F agent_state_dir >/dev/null || { echo "agent_paths.sh not found: run setup.sh --update" >&2; exit 1; }
+# The two system accounts, as setup.ini [users] names them (system_accounts.sh, beside agent_paths.sh).
+if [ -f "$(dirname "${_paths_lib}")/system_accounts.sh" ]; then
+  # shellcheck source=core-infra/scripts/system_accounts.sh
+  source "$(dirname "${_paths_lib}")/system_accounts.sh"
+fi
+declare -F system_watchdog_user >/dev/null || { echo "system_accounts.sh not found: run setup.sh --update" >&2; exit 1; }
+WD_USER="$(system_watchdog_user)"
+COA_USER="$(system_coa_user)"
+
 RED='\033[0;31m'
 GREEN='\033[0;32m'
 YELLOW='\033[1;33m'
@@ -71,54 +92,57 @@ echo ""
 # §IX.2 — /etc/versa-agi/
 # ──────────────────────────────────────────────────────
 echo -e "${BOLD}── /etc/versa-agi/ — Configuration & Security ──${NC}"
-check "/etc/versa-agi"                      "watchdog:watchdog"  "751"  "Config root dir"
-check "/etc/versa-agi/coa_config.json"      "watchdog:watchdog"  "600"  "COA runtime config (holds the VersaVoice API token)"
-check "/etc/versa-agi/paths.env"            "watchdog:coa"       "644"  "System paths"
-check "/etc/versa-agi/setup.ini"            "watchdog:watchdog"  "600"  "Setup config (holds keys: no agent account reads it)"
-check "/etc/versa-agi/models.ini"           "watchdog:agi_agents"  "640"  "Model catalog"
-check "/etc/versa-agi/install-acceptance.json" "watchdog:watchdog" "640" "Install acceptance"
-check "/etc/versa-agi/registration.conf"    "watchdog:watchdog"  "640"  "Registration infra"
-check "/etc/versa-agi/provider_keys.env"    "watchdog:watchdog"  "600"  "Provider API keys"
+check "/etc/versa-agi"                      "${WD_USER}:${WD_USER}"  "751"  "Config root dir"
+check "/etc/versa-agi/coa_config.json"      "${WD_USER}:${WD_USER}"  "600"  "COA runtime config (holds the VersaVoice API token)"
+check "/etc/versa-agi/paths.env"            "${WD_USER}:${COA_USER}"       "644"  "System paths"
+check "/etc/versa-agi/setup.ini"            "${WD_USER}:${WD_USER}"  "600"  "Setup config (holds keys: no agent account reads it)"
+check "/etc/versa-agi/models.ini"           "${WD_USER}:agi_agents"  "640"  "Model catalog"
+check "/etc/versa-agi/install-acceptance.json" "${WD_USER}:${WD_USER}" "640" "Install acceptance"
+check "/etc/versa-agi/registration.conf"    "${WD_USER}:${WD_USER}"  "640"  "Registration infra"
+check "/etc/versa-agi/provider_keys.env"    "${WD_USER}:${WD_USER}"  "600"  "Provider API keys"
+[ -f "/etc/versa-agi/balance_keys.env" ] && check "/etc/versa-agi/balance_keys.env" "${WD_USER}:${WD_USER}" "600" "Management keys (balance only)"
 
-# Agent .env files (watchdog alone, 600) — exclude paths.env and provider_keys.env
-for envf in /etc/versa-agi/*.env; do
-  [ -f "${envf}" ] || continue
-  case "$(basename "${envf}")" in
-    paths.env|provider_keys.env|inference_endpoint.env|coa.env) continue ;;
-  esac
-  agent_name=$(basename "${envf}" .env)
-  check "${envf}" "watchdog:watchdog" "600" "Agent env: ${agent_name}"
-done
-check "/etc/versa-agi/coa.env"              "watchdog:watchdog"  "600"  "COA env vars"
+# The folders that hold further agents' key files, configs and poise: watchdog alone.
+check "$(agent_etc_agents_dir)"             "${WD_USER}:${WD_USER}"  "750"  "Further agents' key files and configs"
+check "$(agent_poise_agents_dir)"           "${WD_USER}:${WD_USER}"  "750"  "Further agents' poise"
+# Files of no agent that the 3.13 move found in the old place. There only when it found some.
+[ -d "$(agent_etc_root)/unknown" ] && check "$(agent_etc_root)/unknown" "${WD_USER}:${WD_USER}"  "700"  "Files of no agent, set aside by the 3.13 move"
+# Further agents' key files (watchdog alone, 600)
+while IFS= read -r envf; do
+  [ "${envf}" = "/etc/versa-agi/coa.env" ] && continue
+  check "${envf}" "${WD_USER}:${WD_USER}" "600" "Agent env: $(basename "${envf%.env}")"
+done < <(agent_env_files)
+check "/etc/versa-agi/coa.env"              "${WD_USER}:${WD_USER}"  "600"  "COA env vars"
 
 # Topology configs (not per-agent registry entries)
-check "/etc/versa-agi/server_config.json" "watchdog:watchdog" "640" "Server topology config"
-check "/etc/versa-agi/client_config.json" "watchdog:watchdog" "640" "Client topology config"
+check "/etc/versa-agi/server_config.json" "${WD_USER}:${WD_USER}" "640" "Server topology config"
+check "/etc/versa-agi/client_config.json" "${WD_USER}:${WD_USER}" "640" "Client topology config"
 
 # Sub-agent configs: watchdog alone, 600. Each holds the VersaVoice API token.
 AGENTS_DB="/var/lib/versa-agi/agents.db"
 if [ -f "${AGENTS_DB}" ]; then
   while IFS='|' read -r agent_name os_user; do
     [ -n "${agent_name}" ] || continue
-    cfg="/etc/versa-agi/${agent_name}_config.json"
-    check "${cfg}" "watchdog:watchdog" "600" "Sub-agent ${agent_name} config"
+    cfg="$(agent_config_file "${agent_name}")" || continue
+    check "${cfg}" "${WD_USER}:${WD_USER}" "600" "Sub-agent ${agent_name} config"
+    [ -f "$(agent_poise_file "${agent_name}")" ] && check "$(agent_poise_file "${agent_name}")" "${WD_USER}:${WD_USER}" "640" "Sub-agent ${agent_name} poise"
   done < <(sqlite3 "${AGENTS_DB}" "SELECT name, os_user FROM agents WHERE name NOT IN ('watchdog','coa') AND status != 'removed';" 2>/dev/null || true)
 fi
 
-check "/etc/versa-agi/poise"              "watchdog:watchdog"  "750"  "Poise dir"
-check "/etc/versa-agi/poise/coa.md"       "watchdog:watchdog"  "640"  "COA poise"
-check "/etc/versa-agi/poise/task_protocol.md" "watchdog:watchdog" "640" "Task protocol"
-check "/etc/versa-agi/vault"              "watchdog:coa"       "750"  "Vault dir"
+check "/etc/versa-agi/poise"              "${WD_USER}:${WD_USER}"  "750"  "Poise dir"
+check "/etc/versa-agi/poise/coa.md"       "${WD_USER}:${WD_USER}"  "640"  "COA poise"
+check "/etc/versa-agi/poise/task_protocol.md" "${WD_USER}:${WD_USER}" "640" "Task protocol"
+check "/etc/versa-agi/vault"              "${WD_USER}:${COA_USER}"       "750"  "Vault dir"
 
 # Poise roles
 if [ -d "/etc/versa-agi/poise/roles" ]; then
-  check "/etc/versa-agi/poise/roles"      "watchdog:coa"       "750"  "Roles dir"
+  check "/etc/versa-agi/poise/roles"      "${WD_USER}:${COA_USER}"       "750"  "Roles dir"
   for role_dir in /etc/versa-agi/poise/roles/*/; do
     [ -d "${role_dir}" ] || continue
     role_name=$(basename "${role_dir}")
-    check "${role_dir}" "watchdog:coa" "750" "Role dir: ${role_name}"
-    check "${role_dir}poise.md" "watchdog:coa" "440" "Role poise: ${role_name}"
-    check "${role_dir}role.ini" "watchdog:coa" "440" "Role ini: ${role_name}"
+    check "${role_dir}" "${WD_USER}:${COA_USER}" "750" "Role dir: ${role_name}"
+    check "${role_dir}poise.md" "${WD_USER}:${COA_USER}" "440" "Role poise: ${role_name}"
+    check "${role_dir}role.ini" "${WD_USER}:${COA_USER}" "440" "Role ini: ${role_name}"
   done
 fi
 
@@ -128,20 +152,22 @@ echo ""
 # §IX.2 — /var/lib/versa-agi/
 # ──────────────────────────────────────────────────────
 echo -e "${BOLD}── /var/lib/versa-agi/ — Persistent Data ──${NC}"
-check "/var/lib/versa-agi"                "watchdog:watchdog"  "755"  "Data root"
-check "/var/lib/versa-agi/agents.db"      "watchdog:coa"       "640"  "Agent registry"
-check "/var/lib/versa-agi/messages.db"    "watchdog:coa"       "640"  "Messages DB"
-check "/var/lib/versa-agi/coa/tasks.db"   "watchdog:coa"       "640"  "Tasks DB"
-check "/var/lib/versa-agi/coa/cycles.db"  "watchdog:coa"       "640"  "Cycles DB"
-check "/var/lib/versa-agi/organization.db" "watchdog:coa"      "640"  "Organization DB"
-check "/var/lib/versa-agi/coa"            "watchdog:coa"       "750"  "COA data dir"
-check "/var/lib/versa-agi/search-cache"   "watchdog:watchdog"  "700"  "Web search answers kept for a few minutes"
-check "/var/lib/versa-agi/coa/cycles"     "coa:coa"            "755"  "COA cycles dir"
-check "/var/lib/versa-agi/coa/run"        "watchdog:agi_agents" "2750" "COA per-cycle files (setgid: files take agi_agents)"
-check "/var/lib/versa-agi/coa/status.json" "watchdog:coa"      "640"  "COA status (§IX.2)"
-check "/var/lib/versa-agi/coa/last_prompt.txt" "watchdog:coa"  "660"  "Last prompt (§IX.2 — group-write for harness)"
-check "/var/lib/versa-agi/archive"           "watchdog:watchdog"  "700"  "Archive dir (removed agents' homes)"
-check "/var/lib/versa-agi/registration-status.json" "watchdog:watchdog" "640" "Registration status cache"
+check "/var/lib/versa-agi"                "${WD_USER}:${WD_USER}"  "755"  "Data root"
+check "$(agent_state_agents_dir)"         "${WD_USER}:agi_agents" "710" "Further agents' data folders (agents pass through, cannot list)"
+check "/var/lib/versa-agi/agents.db"      "${WD_USER}:${COA_USER}"       "640"  "Agent registry"
+check "/var/lib/versa-agi/messages.db"    "${WD_USER}:${COA_USER}"       "640"  "Messages DB"
+check "/var/lib/versa-agi/coa/tasks.db"   "${WD_USER}:${COA_USER}"       "640"  "Tasks DB"
+check "/var/lib/versa-agi/coa/cycles.db"  "${WD_USER}:${COA_USER}"       "640"  "Cycles DB"
+check "/var/lib/versa-agi/organization.db" "${WD_USER}:${COA_USER}"      "640"  "Organization DB"
+check "/var/lib/versa-agi/coa"            "${WD_USER}:${COA_USER}"       "750"  "COA data dir"
+check "/var/lib/versa-agi/search-cache"   "${WD_USER}:${WD_USER}"  "700"  "Web search answers kept for a few minutes"
+check "/var/lib/versa-agi/knowledge"      "${WD_USER}:${WD_USER}"  "700"  "Knowledge collections: the index of documents COA was given"
+check "/var/lib/versa-agi/coa/cycles"     "${COA_USER}:${COA_USER}"            "755"  "COA cycles dir"
+check "/var/lib/versa-agi/coa/run"        "${WD_USER}:agi_agents" "2750" "COA per-cycle files (setgid: files take agi_agents)"
+check "/var/lib/versa-agi/coa/status.json" "${WD_USER}:${COA_USER}"      "640"  "COA status (§IX.2)"
+check "/var/lib/versa-agi/coa/last_prompt.txt" "${WD_USER}:${COA_USER}"  "660"  "Last prompt (§IX.2 — group-write for harness)"
+check "/var/lib/versa-agi/archive"           "${WD_USER}:${WD_USER}"  "700"  "Archive dir (removed agents' homes)"
+check "/var/lib/versa-agi/registration-status.json" "${WD_USER}:${WD_USER}" "640" "Registration status cache"
 
 echo ""
 
@@ -149,7 +175,7 @@ echo ""
 # §IX.2 — /var/log/
 # ──────────────────────────────────────────────────────
 echo -e "${BOLD}── /var/log/ — Logs ──${NC}"
-check "/var/log/versa-agi-lifeline.log"   "watchdog:watchdog"  "644"  "Lifeline log"
+check "/var/log/versa-agi-lifeline.log"   "${WD_USER}:${WD_USER}"  "644"  "Lifeline log"
 echo ""
 
 # ──────────────────────────────────────────────────────
@@ -168,32 +194,32 @@ echo ""
 # ──────────────────────────────────────────────────────
 # §IX.3 — Core Infrastructure
 # ──────────────────────────────────────────────────────
-echo -e "${BOLD}── /home/watchdog/core-infra/ — Core Infrastructure ──${NC}"
-CI="/home/watchdog/core-infra"
-check "${CI}"                              "watchdog:watchdog"  "755"  "Core infra root"
-check "${CI}/lifeline.sh"                  "watchdog:watchdog"  "755"  "Lifeline script"
-check "${CI}/watchdog.sh"                  "watchdog:watchdog"  "755"  "Watchdog script"
-check "${CI}/config/coa_poise.md"          "watchdog:watchdog"  "640"  "Poise source"
-check "${CI}/config/task_protocol.md"      "watchdog:watchdog"  "640"  "Task protocol source"
-check "${CI}/bin/agictl"                   "watchdog:watchdog"  "755"  "agictl source"
-check "${CI}/bin/agictl-wrapper"           "watchdog:watchdog"  "755"  "agictl wrapper source"
+echo -e "${BOLD}── /home/${WD_USER}/core-infra/ — Core Infrastructure ──${NC}"
+CI="$(system_core_infra)"
+check "${CI}"                              "${WD_USER}:${WD_USER}"  "755"  "Core infra root"
+check "${CI}/lifeline.sh"                  "${WD_USER}:${WD_USER}"  "755"  "Lifeline script"
+check "${CI}/watchdog.sh"                  "${WD_USER}:${WD_USER}"  "755"  "Watchdog script"
+check "${CI}/config/coa_poise.md"          "${WD_USER}:${WD_USER}"  "640"  "Poise source"
+check "${CI}/config/task_protocol.md"      "${WD_USER}:${WD_USER}"  "640"  "Task protocol source"
+check "${CI}/bin/agictl"                   "${WD_USER}:${WD_USER}"  "755"  "agictl source"
+check "${CI}/bin/agictl-wrapper"           "${WD_USER}:${WD_USER}"  "755"  "agictl wrapper source"
 echo ""
 
 # ──────────────────────────────────────────────────────
 # §IX.4 — COA Environment
 # ──────────────────────────────────────────────────────
-echo -e "${BOLD}── /home/coa/coa-env/ — COA Environment ──${NC}"
-COA="/home/coa/coa-env"
+echo -e "${BOLD}── /home/${COA_USER}/coa-env/ — COA Environment ──${NC}"
+COA="$(system_coa_env)"
 # Traversal chain: sub-agents must be able to reach workspace/ via symlinks
-check "/home/coa"                          "coa:coa"            "755"  "COA home (traversable by agi_agents)"
-check "${COA}"                             "coa:coa"            "755"  "COA env (traversable by agi_agents)"
-check "${COA}/.agent"                      "coa:coa"            "770"  ".agent dir (closed to the other agents)"
-check "${COA}/.agent/poise.md"             "watchdog:coa"       "640"  ".agent/poise.md (copied by Lifeline)"
-check "${COA}/.agent/docs"                 "coa:agi_agents"     "755"  "COA docs dir"
-check "${COA}/.agent/docs/versa_agi_readme.md" "watchdog:agi_agents" "440" "Product README (COA consult)"
-check "${COA}/.agent/skills"               "coa:agi_agents"     "775"  "Skills dir"
-check "${COA}/workspace"                   "coa:agi_agents"     "2770"  "Workspace dir (setgid for cross-agent collaboration §3.6)"
-check "${COA}/attachments"                "coa:agi_agents"     "2770" "Attachments dir (setgid, matches workspace/)"
+check "/home/${COA_USER}"                          "${COA_USER}:${COA_USER}"            "755"  "COA home (traversable by agi_agents)"
+check "${COA}"                             "${COA_USER}:${COA_USER}"            "755"  "COA env (traversable by agi_agents)"
+check "${COA}/.agent"                      "${COA_USER}:${COA_USER}"            "770"  ".agent dir (closed to the other agents)"
+check "${COA}/.agent/poise.md"             "${WD_USER}:${COA_USER}"       "640"  ".agent/poise.md (copied by Lifeline)"
+check "${COA}/.agent/docs"                 "${COA_USER}:agi_agents"     "755"  "COA docs dir"
+check "${COA}/.agent/docs/versa_agi_readme.md" "${WD_USER}:agi_agents" "440" "Product README (COA consult)"
+check "${COA}/.agent/skills"               "${COA_USER}:agi_agents"     "775"  "Skills dir"
+check "${COA}/workspace"                   "${COA_USER}:agi_agents"     "2770"  "Workspace dir (setgid for cross-agent collaboration §3.6)"
+check "${COA}/attachments"                "${COA_USER}:agi_agents"     "2770" "Attachments dir (setgid, matches workspace/)"
 echo ""
 
 # ──────────────────────────────────────────────────────
@@ -213,13 +239,14 @@ if [ -f "${AGENTS_DB:-/var/lib/versa-agi/agents.db}" ]; then
     check "${AHOME}/.agent"                 "${os_user}:agi_agents"   "770"  ".agent dir"
     check "${AHOME}/.agent/skills"          "${os_user}:agi_agents"   "775"  "Skills dir"
     check "${AHOME}/workspace"              "${os_user}:agi_agents"   "2770" "Workspace dir (setgid)"
-    # §IX.2 /var/lib/versa-agi/{name}/ — agent data directory
-    check "/var/lib/versa-agi/${agent}"              "watchdog:${os_user}"   "750" "Data dir"
-    check "/var/lib/versa-agi/${agent}/cycles"        "${os_user}:${os_user}"   "755" "Cycles dir"
-    check "/var/lib/versa-agi/${agent}/run"           "watchdog:agi_agents"     "2750" "Per-cycle files (setgid: files take agi_agents)"
-    check "/var/lib/versa-agi/${agent}/last_prompt.txt" "watchdog:${os_user}" "660" "Last prompt (group-write for harness)"
-    check "/var/lib/versa-agi/${agent}/poise.md"      "watchdog:${os_user}"   "640" "Poise template"
-    check "/var/lib/versa-agi/${agent}/duties.md"     "watchdog:${os_user}"   "640" "Duties file"
+    # §IX.2 the agent's data folder (under agents/, apart from the system's folders)
+    VDATA="$(agent_state_dir "${agent}")" || continue
+    check "${VDATA}"                 "${WD_USER}:${os_user}"     "750"  "Data dir"
+    check "${VDATA}/cycles"          "${os_user}:${os_user}"   "755"  "Cycles dir"
+    check "${VDATA}/run"             "${WD_USER}:agi_agents"     "2750" "Per-cycle files (setgid: files take agi_agents)"
+    check "${VDATA}/last_prompt.txt" "${WD_USER}:${os_user}"     "660"  "Last prompt (group-write for harness)"
+    check "${VDATA}/poise.md"        "${WD_USER}:${os_user}"     "640"  "Poise template"
+    check "${VDATA}/duties.md"       "${WD_USER}:${os_user}"     "640"  "Duties file"
     # §IX.4 Sub-agent files — git identity, SSH keypair
     check "${AHOME}/README.md"              "${os_user}:agi_agents"   "664"  "README"
     check "${AHOME}/.gitconfig"             "${os_user}:agi_agents"   "644"  "Git config"
@@ -252,7 +279,7 @@ echo ""
 echo -e "${BOLD}── agi_agents Group Membership ──${NC}"
 AGI_MEMBERS=$(getent group agi_agents 2>/dev/null | cut -d: -f4 || true)
 echo -e "  Members: ${AGI_MEMBERS:-<none>}"
-for expected in coa watchdog; do
+for expected in "${COA_USER}" "${WD_USER}"; do
   if echo ",${AGI_MEMBERS}," | grep -q ",${expected},"; then
     echo -e "  ${GREEN}PASS${NC}  ${expected} is in agi_agents"
     PASS=$((PASS + 1))
@@ -290,7 +317,7 @@ echo ""
 echo -e "${BOLD}── agi_govern Group Membership ──${NC}"
 GOVERN_MEMBERS=$(getent group agi_govern 2>/dev/null | cut -d: -f4 || true)
 echo -e "  Members: ${GOVERN_MEMBERS:-<none>}"
-for _must in coa watchdog; do
+for _must in "${COA_USER}" "${WD_USER}"; do
   if echo ",${GOVERN_MEMBERS}," | grep -q ",${_must},"; then
     echo -e "  ${GREEN}PASS${NC}  ${_must} is in agi_govern"
     PASS=$((PASS + 1))
@@ -311,18 +338,18 @@ done
 # watchdog's own group opens its home, the poise folder and config files: no
 # agent account may be a member.
 echo ""
-echo -e "${BOLD}── watchdog Group Membership ──${NC}"
-WD_MEMBERS=$(getent group watchdog 2>/dev/null | cut -d: -f4 || true)
+echo -e "${BOLD}── ${WD_USER} Group Membership ──${NC}"
+WD_MEMBERS=$(getent group "${WD_USER}" 2>/dev/null | cut -d: -f4 || true)
 echo -e "  Members: ${WD_MEMBERS:-<none>}"
 _wd_bad=""
 for _member in ${WD_MEMBERS//,/ }; do
-  case "${_member}" in coa|agi-*) _wd_bad="${_wd_bad} ${_member}" ;; esac
+  case "${_member}" in "${COA_USER}"|agi-*) _wd_bad="${_wd_bad} ${_member}" ;; esac
 done
 if [ -z "${_wd_bad}" ]; then
-  echo -e "  ${GREEN}PASS${NC}  no agent account is in group watchdog"
+  echo -e "  ${GREEN}PASS${NC}  no agent account is in group ${WD_USER}"
   PASS=$((PASS + 1))
 else
-  echo -e "  ${RED}FAIL${NC}  agent account(s) in group watchdog:${_wd_bad}"
+  echo -e "  ${RED}FAIL${NC}  agent account(s) in group ${WD_USER}:${_wd_bad}"
   FAIL=$((FAIL + 1))
 fi
 
@@ -331,7 +358,7 @@ echo ""
 echo -e "${BOLD}── agi_spawn Group Membership ──${NC}"
 SPAWN_MEMBERS=$(getent group agi_spawn 2>/dev/null | cut -d: -f4 || true)
 echo -e "  Members: ${SPAWN_MEMBERS:-<none>}"
-for _must in coa $(for agent_row in ${SUB_AGENTS:-}; do echo "${agent_row##*|}"; done); do
+for _must in "${COA_USER}" $(for agent_row in ${SUB_AGENTS:-}; do echo "${agent_row##*|}"; done); do
   if echo ",${SPAWN_MEMBERS}," | grep -q ",${_must},"; then
     echo -e "  ${GREEN}PASS${NC}  ${_must} is in agi_spawn"
     PASS=$((PASS + 1))
@@ -342,7 +369,7 @@ for _must in coa $(for agent_row in ${SUB_AGENTS:-}; do echo "${agent_row##*|}";
 done
 for _member in ${SPAWN_MEMBERS//,/ }; do
   case "${_member}" in
-    coa|agi-*) ;;
+    "${COA_USER}"|agi-*) ;;
     *)
       echo -e "  ${RED}FAIL${NC}  ${_member} is in agi_spawn and is not an agent (watchdog can run commands as it)"
       FAIL=$((FAIL + 1))

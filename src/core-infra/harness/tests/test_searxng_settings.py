@@ -258,3 +258,5 @@ class TestRefreshOnUpdate(unittest.TestCase):
         self.assertEqual(self.setup[guard:call].count("\n"), 1)   # the call sits directly under the update guard
         # The provider scripts are in place before the refresh runs them.
         self.assertLess(self.setup.index('cp "${SCRIPT_DIR}/providers/${provider_script}"'), call)
+        # And before the scheduler is resumed: no agent is searching while the container is recreated.
+        self.assertLess(call, self.setup.index('section "Update — Resume CRON"'))

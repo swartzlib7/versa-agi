@@ -6,6 +6,8 @@ import sys
 _CORE_INFRA = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 if _CORE_INFRA not in sys.path:
     sys.path.insert(0, _CORE_INFRA)
+import agent_paths  # noqa: E402
+import system_accounts  # noqa: E402
 import db_connect  # noqa: E402
 import local_time  # noqa: E402
 import re
@@ -130,8 +132,8 @@ class AgentPromptMenu(ModalScreen):
             model_kwargs["value"] = current_model
         triage_model_options, triage_kwargs = _triage_model_kwargs(panel, self.agent_name)
 
-        poise_path = f"/etc/versa-agi/poise/{self.agent_name}.md"
-        prompt_path = f"/var/lib/versa-agi/{self.agent_name}/last_prompt.txt"
+        poise_path = agent_paths.poise_file(self.agent_name)
+        prompt_path = os.path.join(agent_paths.state_dir(self.agent_name), "last_prompt.txt")
         poise_content = _read_file(poise_path)
         prompt_content = _read_file(prompt_path)
 
@@ -409,7 +411,7 @@ class AgentPromptMenu(ModalScreen):
                 with TabPane("Threads", id="agent-threads-tab"):
                     with Vertical(id="agent-threads-pane"):
                         yield Static("", classes="modal-tab-spacer")
-                        db_path = f"/var/lib/versa-agi/{self.agent_name}/cycles/checkpoints.db"
+                        db_path = os.path.join(agent_paths.state_dir(self.agent_name), "cycles", "checkpoints.db")
                         yield Static(f"[bold cyan]Threads[/]  [dim]{db_path}[/]")
                         with VerticalScroll(id="agent-threads-scroll"):
                             yield DataTable(id="agent-thread-table", cursor_type="row")
@@ -471,7 +473,7 @@ class AgentPromptMenu(ModalScreen):
                                         "[cyan]sudo versa-agi-ide[/]).\n"
                                         "[dim] 2.[/] In your IDE: [cyan]Remote-SSH: Connect "
                                         "to Host[/] → [cyan]versa-coa[/]\n"
-                                        "[dim] 3.[/] Open folder [cyan]/home/coa/coa-env[/] "
+                                        f"[dim] 3.[/] Open folder [cyan]{system_accounts.coa_env()}[/] "
                                         "in that remote window.\n"
                                         "[dim] 4.[/] Start a chat. [cyan]AGENTS.md[/] is "
                                         "picked up automatically — you do not have to "

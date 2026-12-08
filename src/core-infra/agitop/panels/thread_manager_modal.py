@@ -5,7 +5,12 @@ import sys
 _CORE_INFRA = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 if _CORE_INFRA not in sys.path:
     sys.path.insert(0, _CORE_INFRA)
+import agent_paths  # noqa: E402
 import db_connect  # noqa: E402
+
+
+def _checkpoints_db(agent_name: str) -> str:
+    return os.path.join(agent_paths.state_dir(agent_name), "cycles", "checkpoints.db")
 
 import os
 import sqlite3
@@ -33,7 +38,7 @@ def _query_checkpoint_db(db_path: str, sql: str, params: tuple = ()) -> list[dic
 
 def _get_thread_data(agent_name: str) -> list[dict]:
     """Get thread info from an agent's checkpoints.db."""
-    db_path = f"/var/lib/versa-agi/{agent_name}/cycles/checkpoints.db"
+    db_path = _checkpoints_db(agent_name)
     if not os.path.exists(db_path):
         return []
 
@@ -93,7 +98,7 @@ def _resolve_project_name(thread_id: str) -> str:
 
 def _drain_thread(agent_name: str, thread_id: str) -> bool:
     """Delete all checkpoint data for a specific thread."""
-    db_path = f"/var/lib/versa-agi/{agent_name}/cycles/checkpoints.db"
+    db_path = _checkpoints_db(agent_name)
     try:
         conn = db_connect.connect_compat(db_path, timeout=5)
         conn.execute("DELETE FROM checkpoints WHERE thread_id = ?", (thread_id,))
@@ -122,7 +127,7 @@ def _drain_thread(agent_name: str, thread_id: str) -> bool:
 
 def _drain_all_threads(agent_name: str) -> bool:
     """Delete ALL checkpoint data for an agent."""
-    db_path = f"/var/lib/versa-agi/{agent_name}/cycles/checkpoints.db"
+    db_path = _checkpoints_db(agent_name)
     try:
         conn = db_connect.connect_compat(db_path, timeout=5)
         conn.execute("DELETE FROM checkpoints")
@@ -310,7 +315,7 @@ class ThreadManagerModal(ModalScreen):
     def __init__(self, agent_name: str, **kwargs):
         super().__init__(**kwargs)
         self.agent_name = agent_name
-        self.db_path = f"/var/lib/versa-agi/{agent_name}/cycles/checkpoints.db"
+        self.db_path = _checkpoints_db(agent_name)
         self.selected_thread_id: Optional[str] = None
 
     def compose(self) -> ComposeResult:

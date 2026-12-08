@@ -11,7 +11,7 @@
 #
 # Uses inotifywait (inotify-tools) to watch:
 #   - .agent/inbox/inbox.json   (MCP inbound messages)
-#   - agent_memory.db           (SQLite: tasks, approvals)
+#   - messages.db, coa/tasks.db (SQLite: messages, tasks)
 #
 # NOTE: outbox.json is NOT watched (race condition loses data).
 #       CRON handles outbox sync every 60s.

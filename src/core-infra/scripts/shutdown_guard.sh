@@ -8,7 +8,7 @@
 # VersaVoice, before the network and the model servers go down.
 #
 # Installed to /usr/local/lib/versa-agi/shutdown_guard.sh by
-# scripts/shutdown_guard_service.sh.
+# scripts/shutdown_guard_service.sh, with agent_paths.sh beside it.
 #
 # The VERSA_* variables below exist for the tests.
 # ─────────────────────────────────────────────────────
@@ -16,6 +16,11 @@
 set -u
 
 STATE_DIR="${VERSA_STATE_DIR:-/var/lib/versa-agi}"
+# Where an agent's folder is (state_agent_folders.md). Without it the guard
+# still asks the agents to hand off; it only cannot see Lifeline's end reports.
+# shellcheck source=agent_paths.sh
+source "$(dirname "${BASH_SOURCE[0]}")/agent_paths.sh" 2>/dev/null \
+  || agent_state_dir() { return 1; }
 SETUP_INI="${VERSA_SETUP_INI:-/etc/versa-agi/setup.ini}"
 LOG_FILE="${VERSA_LIFELINE_LOG:-/var/log/versa-agi-lifeline.log}"
 AGICTL_BIN="${VERSA_AGICTL_BIN:-/usr/local/bin/agictl}"
@@ -112,7 +117,8 @@ END_DEADLINE=$(( $(clock) + END_WAIT_SECONDS ))
 while true; do
   OWED=""
   for agent in ${AGENTS}; do
-    [ -e "${STATE_DIR}/${agent}/activity_open" ] && OWED="${OWED}${agent} "
+    agent_folder="$(agent_state_dir "${agent}")" || continue
+    [ -e "${agent_folder}/activity_open" ] && OWED="${OWED}${agent} "
   done
   [ -z "${OWED}" ] && break
   [ "$(clock)" -ge "${END_DEADLINE}" ] && break

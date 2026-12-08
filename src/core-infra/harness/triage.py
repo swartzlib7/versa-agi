@@ -195,7 +195,8 @@ _FALLBACK_SKILLS_CATALOG = """- "communication.md" — Message crafting and resp
 - "system_packages.md" — Requesting and installing system packages (apt)
 - "cloud_storage.md" — Cloud storage — connect a person's Google Drive, OneDrive, Dropbox or other cloud files to this machine
 - "versa_agi_operations_guide.md" — PU-facing Versa AGi product/ops guidance (COA only; how the system works, agitop, troubleshooting, how long a chat or a cycle can last and changing it)
-- "live_call.md" — Live Call — when and how to call the Primary User (COA only)"""
+- "live_call.md" — Live Call — when and how to call the Primary User (COA only)
+- "knowledge_search.md" — Knowledge collections — make documents searchable (PDF, Word, text), manage embeddings, share them with agents (COA only)"""
 
 _SKILLS_CATALOG_PATH = "/var/lib/versa-agi/skills_catalog.md"
 

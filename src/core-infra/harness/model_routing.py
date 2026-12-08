@@ -17,14 +17,13 @@ def _ensure_model_catalog_on_path() -> None:
     `model_catalog.py` ships in the core-infra root. The harness package, however,
     may be deployed under /usr/local/lib/versa-agi/harness/ where model_catalog is
     NOT copied, while the canonical copy lives in the deployed core-infra tree
-    (VERSA_CORE_INFRA / /home/watchdog/core-infra) or the dev source tree. Probe
+    (VERSA_CORE_INFRA) or the dev source tree. Probe
     the known locations and prepend the first that actually contains the module.
     """
     here = os.path.dirname(os.path.abspath(__file__))
     candidates = [
         os.path.dirname(here),                 # parent of harness/ (dev + lib layouts)
         os.environ.get("VERSA_CORE_INFRA", ""),
-        "/home/watchdog/core-infra",
         "/usr/local/lib/versa-agi",
     ]
     for cand in candidates:

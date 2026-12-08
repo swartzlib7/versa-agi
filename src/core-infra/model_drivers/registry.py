@@ -202,6 +202,8 @@ _MODEL_DRIVER_ROWS: tuple[ModelDriver, ...] = (
         modality="video",
         adapter_id=chat_video_in_content_parts.ADAPTER_ID,
     ),
+    # DR-CM-18 — OpenRouter DeepSeek V4.1 Flash 1017 image input.
+    _binding("deepseek/deepseek-v4.1-flash-1017"),
     # DR-CM-13 — OpenRouter Gemini 3.7 Flash image + video_url.
     _binding("google/gemini-3.7-flash"),
     _binding(

@@ -50,7 +50,6 @@ SIZE_GATE_MB=200
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 UI_LIB="${SCRIPT_DIR}/core-infra/ui_lib.sh"
 # Fallback: deployed location (when running from /usr/local/bin/)
-[ ! -f "${UI_LIB}" ] && UI_LIB="/home/watchdog/core-infra/ui_lib.sh"
 [ ! -f "${UI_LIB}" ] && UI_LIB="/usr/local/lib/versa-agi/ui_lib.sh"
 if [ -f "${UI_LIB}" ]; then
   source "${UI_LIB}"

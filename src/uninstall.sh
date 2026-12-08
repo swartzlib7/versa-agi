@@ -366,7 +366,8 @@ echo ""
 # ─── Step 4b: Remove Sudoers Entry ──────────────────
 section "Step 4b — Sudoers"
 
-SUDOERS_FILE="/etc/sudoers.d/versa_agi_${WATCHDOG_USER}"
+# The file has this name whatever the watchdog account is called (setup.sh SUDOERS_WATCHDOG).
+SUDOERS_FILE="/etc/sudoers.d/versa_agi_watchdog"
 if [ -f "${SUDOERS_FILE}" ]; then
   rm -f "${SUDOERS_FILE}"
   ok "Removed ${SUDOERS_FILE}"
@@ -401,9 +402,9 @@ if [ -f /etc/ssh/sshd_config.d/versa-agi-ide.conf ]; then
   ok "Removed sshd IDE drop-in"
 fi
 rm -rf /etc/ssh/versa-agi-ide /etc/versa-agi/ide_ssh 2>/dev/null || true
-rm -f /home/coa/coa-env/.agent/versa-agi_ide.md \
-      /home/coa/coa-env/AGENTS.md \
-      /home/coa/AGENTS.md \
+rm -f "/home/${COA_USER}/coa-env/.agent/versa-agi_ide.md" \
+      "/home/${COA_USER}/coa-env/AGENTS.md" \
+      "/home/${COA_USER}/AGENTS.md" \
       /var/lib/versa-agi/coa/ide_state.json 2>/dev/null || true
 # Legacy: remove versa-agi-patch if still present
 if [ -f /usr/local/bin/versa-agi-patch ] || [ -L /usr/local/bin/versa-agi-patch ]; then
@@ -420,7 +421,7 @@ if [ -d /usr/local/lib/versa-agi ]; then
   ok "Removed /usr/local/lib/versa-agi/"
 fi
 # Sudoers
-for _sudoers in versa_agi_agictl versa_agi_watchdog versa_agi_watchdog_root versa_agi_pkg_installer; do
+for _sudoers in versa_agi_agictl versa_agi_watchdog versa_agi_watchdog_root versa_agi_pkg_installer versa_agi_coa_autonomous; do
   if [ -f "/etc/sudoers.d/${_sudoers}" ]; then
     rm -f "/etc/sudoers.d/${_sudoers}"
     ok "Removed sudoers entry ${_sudoers}"

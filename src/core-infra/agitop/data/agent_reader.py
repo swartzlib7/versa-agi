@@ -8,6 +8,7 @@ import sys
 _CORE_INFRA = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 if _CORE_INFRA not in sys.path:
     sys.path.insert(0, _CORE_INFRA)
+import agent_paths  # noqa: E402
 import db_connect  # noqa: E402
 
 import sqlite3
@@ -84,7 +85,10 @@ class AgentReader:
 
     def _get_sub_account_id(self, agent_name: str) -> str:
         import os, json
-        path = f"/etc/versa-agi/{agent_name}_config.json"
+        try:
+            path = agent_paths.config_file(agent_name)
+        except ValueError:
+            return ""
         if os.path.exists(path):
             try:
                 with open(path, 'r') as f:

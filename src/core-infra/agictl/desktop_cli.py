@@ -22,6 +22,8 @@ import sys
 
 import click
 
+import system_accounts
+
 SOCKET_PATH = os.environ.get("HETEROSPHERE_SOCKET", "/tmp/heterosphere/observe.sock")
 SOCKET_GROUP = "coa"
 # HeteroSphere's alert closes after 30 s; leave room for the reply.
@@ -185,7 +187,7 @@ def register(cli, *, json_response, get_config):
 
     def only_coa(doing: str) -> None:
         # AGICTL_AGENT_USER is the wrapper-set OS caller; only COA may use the desktop.
-        if os.environ.get("AGICTL_AGENT_USER", "") != "coa":
+        if os.environ.get("AGICTL_AGENT_USER", "") != system_accounts.coa_user():
             json_response(False, error=f"Permission denied: only COA can {doing} the Primary User's desktop")
             sys.exit(1)
 

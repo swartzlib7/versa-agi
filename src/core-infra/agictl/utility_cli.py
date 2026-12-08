@@ -1,6 +1,7 @@
 """agictl utility + model modality-map command groups (TD-UTIL-001)."""
 from __future__ import annotations
 
+import agent_paths
 import db_connect
 import local_time
 
@@ -39,8 +40,13 @@ def _queue_utility_spawn_wake(spawn_agent: str, result: dict) -> None:
     agent = (spawn_agent or "").strip()
     if not agent:
         return
-    wake_dir = f"/var/lib/versa-agi/{agent}"
-    os.makedirs(wake_dir, exist_ok=True)
+    try:
+        wake_dir = agent_paths.state_dir(agent)
+    except ValueError:
+        return
+    # The agent's folder is made when it is approved; one that is not there is not made here.
+    if not os.path.isdir(wake_dir):
+        return
     wake_path = os.path.join(wake_dir, "utility_wake.json")
     payload = {
         "task_id": result.get("task_id"),

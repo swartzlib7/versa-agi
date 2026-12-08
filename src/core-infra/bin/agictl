@@ -23,7 +23,7 @@ PATHS_ENV="/etc/versa-agi/paths.env"
 if [ -f "${PATHS_ENV}" ]; then
   source "${PATHS_ENV}"
 fi
-CORE_INFRA="${VERSA_CORE_INFRA:-/home/watchdog/core-infra}"
+CORE_INFRA="${VERSA_CORE_INFRA:-/home/${VERSA_WATCHDOG_USER:-watchdog}/core-infra}"
 
 for _arg in "$@"; do
   case "${_arg}" in
@@ -33,7 +33,7 @@ for _arg in "$@"; do
         _ver=""
         for _vf in \
             "${CORE_INFRA}/VERSION" \
-            "/home/watchdog/core-infra/VERSION" \
+            "/home/${VERSA_WATCHDOG_USER:-watchdog}/core-infra/VERSION" \
             "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/VERSION"; do
           if [ -f "${_vf}" ]; then
             _ver="$(tr -d '[:space:]' < "${_vf}")"

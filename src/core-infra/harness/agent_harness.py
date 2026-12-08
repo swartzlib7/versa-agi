@@ -1,4 +1,5 @@
 
+import agent_paths
 import db_connect
 import hashlib
 import os
@@ -1025,6 +1026,51 @@ if _is_browser_enabled():
 
 
 # ═══════════════════════════════════════════════════════
+# Knowledge collections (state_knowledge_search.md)
+# Every agent searches the collections shared with it; COA manages them.
+# ═══════════════════════════════════════════════════════
+
+class KnowledgeInput(BaseModel):
+    command: str = Field(description=(
+        "The full agictl knowledge subcommand to run. "
+        "Examples: 'knowledge search \"parental leave\" --collection policies', "
+        "'knowledge page policies handbook.pdf 12-13', 'knowledge list'."
+    ))
+
+
+@tool("agictl_knowledge", args_schema=KnowledgeInput)
+def agictl_knowledge(command: str) -> str:
+    """Search and read collections of documents (PDF, Word, text, Markdown, web pages saved as files).
+    Use it before answering a question that a collection in KNOWLEDGE COLLECTIONS covers.
+    Every agent:
+      - 'knowledge search "<question or words>"' — the passages that fit, with collection, document and page
+      - 'knowledge search "<words>" --collection <name> --limit 10' — one collection
+      - 'knowledge page <name> <document> 12' or '12-15' — read whole pages before you answer
+      - 'knowledge page <name> <document> 12 --image' — also save the PDF page as a picture (a chart, a table); view it with agictl_view_image
+      - 'knowledge list' · 'knowledge files <name>' — what there is
+    COA only (load knowledge_search.md first):
+      - 'knowledge formats' — which kinds of file can be a document
+      - 'knowledge create <name> --about "<what it holds and when to look in it>" --share none|all|<agents>'
+      - 'knowledge add <name> "<file>" ["<file>" …]' — one file at a time, never a folder; each refused file is named with its reason
+      - 'knowledge drop <name> <document>' · 'knowledge refresh <name>' · 'knowledge update <name> --about "…" --share …' · 'knowledge remove <name>'
+      - 'knowledge embedding status' · 'knowledge embedding set <model>' · 'knowledge embedding off' · 'knowledge embed [<name>]'
+    """
+    return _run_agictl(command)
+
+
+def _is_knowledge_enabled():
+    import configparser
+    config = configparser.ConfigParser()
+    config.read(_setup_ini_path())
+    return config.get("knowledge", "enabled", fallback="true").lower() == "true"
+
+
+_KNOWLEDGE_ON = _is_knowledge_enabled()
+if _KNOWLEDGE_ON:
+    ALL_TOOLS.append(agictl_knowledge)
+
+
+# ═══════════════════════════════════════════════════════
 # ORGANIZATION — Business records (feature-gated, TEAM-2 / D27)
 # ═══════════════════════════════════════════════════════
 
@@ -1113,6 +1159,9 @@ def agictl_call_pu(reason: str, brief: str = "", last_call_summary: str = "",
     are already a contact. Use when talking settles something faster than chat, or when they
     asked you to call. Rings their phone and returns when they join, decline, miss it, or have
     no device (up to about a minute).
+    brief: about 120 words of plain language the voice starts the call with — what you need
+    decided or want to tell them, the facts that matter, the options, and what you recommend.
+    The voice knows only this and the reason until you answer it; no IDs or system terms.
     Connected: end your turn. Each request they make arrives as a new message; your final reply to it is spoken.
     Not connected: send a chat message to that person instead. Calls per cycle are limited by the Live Call setting.
     Approvals are never given by voice.
@@ -1603,9 +1652,7 @@ def usage_totals(messages: list) -> tuple[int, int, int]:
 
 
 def telemetry_path(agent_name: str) -> str:
-    if agent_name == "coa":
-        return "/var/lib/versa-agi/coa/cycles/cycle_telemetry.json"
-    return f"/var/lib/versa-agi/{agent_name}/cycles/cycle_telemetry.json"
+    return os.path.join(agent_paths.state_dir(agent_name), "cycles", "cycle_telemetry.json")
 
 
 def write_running_telemetry(agent_name: str, messages: list, telemetry_file: str | None = None) -> None:
@@ -2037,7 +2084,7 @@ def main():
     if args.thread_id:
         try:
             from langgraph.checkpoint.sqlite import SqliteSaver
-            checkpoint_path = f"/var/lib/versa-agi/{args.agent}/cycles/checkpoints.db"
+            checkpoint_path = os.path.join(agent_paths.state_dir(args.agent), "cycles", "checkpoints.db")
             os.makedirs(os.path.dirname(checkpoint_path), exist_ok=True)
             db_conn = db_connect.connect_compat(checkpoint_path, check_same_thread=False)
             checkpointer = SqliteSaver(db_conn)
@@ -2226,6 +2273,18 @@ def main():
                                                coa=args.agent == "coa", minutes=args.listen_minutes)
         tlog(f"LISTEN: {args.listen_minutes} min window granted; conversations block added")
 
+    # ── Knowledge collections this agent can use (feature on) — dynamic tail, cache-safe ──
+    if _KNOWLEDGE_ON:
+        try:
+            from harness.knowledge_block import block as knowledge_block, collections_from
+            _collections = collections_from(_run_agictl("knowledge list", limit=60_000))
+            _kblock = knowledge_block(_collections)
+            if _kblock:
+                enhanced_prompt += _kblock
+                tlog(f"KNOWLEDGE: {len(_collections)} collection(s) listed in the prompt")
+        except Exception as e:
+            tlog(f"KNOWLEDGE: collections block skipped — {e}")
+
     # ── Live Call status + last call (COA, feature on) — dynamic tail, cache-safe ──
     if _LIVE_CALL_GATE is not None and _LIVE_CALL_GATE.settings and _LIVE_CALL_GATE.settings.enabled:
         try:
@@ -2267,7 +2326,7 @@ def main():
     # Persist the effective prompt (post always-inject + triage skill payload + wake)
     # so agitop's System Prompt tab matches what the model receives. Lifeline wrote
     # a pre-harness snapshot to the same path before spawn; overwrite here.
-    last_prompt_path = f"/var/lib/versa-agi/{args.agent}/last_prompt.txt"
+    last_prompt_path = os.path.join(agent_paths.state_dir(args.agent), "last_prompt.txt")
     try:
         with open(last_prompt_path, "w", encoding="utf-8") as f:
             f.write(enhanced_prompt)
@@ -2661,6 +2720,7 @@ def main():
                     api_key_resolver=lambda: resolve_provider_api_key("openai"),
                     log=tlog,
                     context_provider=_live_call_context,
+                    tool_names=[t.name for t in ALL_TOOLS],
                 )
                 _LIVE_CALL_RUNTIME = live_runtime
                 tlog(f"LIVE CALL: ready — call model {call_model}, reasoning "
@@ -3096,6 +3156,8 @@ def main():
                                 if _in_call_turn():
                                     live_runtime.note_tool_calls(
                                         [tc.get("name", "?") for tc in msg.tool_calls], msg.content,
+                                        calls=[(tc.get("name", "?"), tc.get("args") or {})
+                                               for tc in msg.tool_calls],
                                     )
                                 else:
                                     tlog(f"[STEP {step_count}/{max_steps}] AGENT → tool call: {tool_names}")

@@ -6,11 +6,85 @@ All notable changes to this project are documented here. This changelog follows 
 
 From 3.5.24 on, each heading is the Versa AGi product version, the same number `agictl --version` and the installer show. Entries up to 0.15.0 used a separate milestone number.
 
-## [Unreleased]
+## [3.13.0] — 2026-12-07
+
+### Agents
+
+#### Changed
+- **Each agent's files are in their own folders** — A further agent's data folder, key file, settings file and poise now live in `agents/` folders, apart from the system's own files. Your COA's files stay where they were. An agent can no longer share a folder or a key file with the system because of its name. The update moves an existing install's files for you: it waits for running cycles, moves each agent's files in one step, and can be run again if it is interrupted.
+- **Any name for an agent** — The list of refused agent names is gone, because an agent's files are no longer beside the system's. One name is refused: `agents`.
+- **A new agent starts with nothing of anyone else's** — Adding or approving an agent is refused, with nothing created, when an account, a home, a data folder, a key file, a settings file or a poise of that name is already there. The message says which.
+
+#### Fixed
+- **Removing an agent removes all of its files** — Its key file and its poise were left behind before. Removal only deletes inside the agents' folders, and only what is that agent's. What an earlier removal left behind is not deleted by the update: it is moved to `/etc/versa-agi/unknown/` and the update names each file, for you to look at.
+- **The agent's settings follow a change of Primary User sign-in** — After signing in with another account, a further agent's new VersaVoice binding was written to a second file and the agent kept the old one. The update folds such a file into the agent's settings and deletes it.
+
+### Install and update
+
+#### Changed
+- **One place for the two system account names** — The names of the account that runs the system and the account that runs your COA are set once, in `setup.ini` under `[users]`, when the system is installed. Every program now reads them from there. Before, many places assumed the default names.
+- **Web search is refreshed before agents start again** — An update refreshes the search service (its settings and its image) before it asks to resume the scheduler. It used to do this afterwards, when an agent could already be searching.
+- **No message after an update that changes nothing for you** — Your COA used to message you after every update with the result of its checks. It now stays quiet when a release has nothing for you, and writes to you only when a check finds something you need to know.
+- **Going back to an earlier version** — Restore the backup the update made. Putting the old code back on its own does not work after this update, because the old version does not know the new folders.
+
+#### Fixed
+- **Uninstall leaves no permission file behind** — The file that lets the COA account act as administrator while it is armed was not removed by `uninstall.sh`.
+- **Restore keeps agents' folders reachable** — After a restore, a further agent could not reach its own data folder until setup had run again.
+- **A file nothing used is removed** — `agent_memory.db`, each agent's database from early versions, is deleted by the update where it still exists.
+
+## [3.12.0] — 2026-12-06
+
+### Models
+
+#### Added
+- **DeepSeek V4.1 Flash 1017** — Shipped through OpenRouter, after DeepSeek V4 Flash 0731. It takes images, has a 1M context, and its reasoning can be turned off (`none`, `low`, `high` by default, `max`).
+- **Two more Live Call models** — DeepSeek V4.1 Flash 1017 and GLM 5.3 Flash, through OpenRouter, at the end of the list. Both run at low reasoning on Auto until they are timed.
+
+### Live Call
+
+#### Changed
+- **The voice knows what your agent can do** — It is told, in plain words, everything the agent can do on a call: look things up on the web, read web pages, answer from the documents you gave it, contacts, pictures, tasks, messages and more. It hands those requests over instead of answering from its own knowledge. The list follows the agent's tools, so a new ability is included without a change to the voice's instructions.
+- **The voice knows what your agent did** — After each answer, the voice is told what the agent did for that request (looked at the tasks, changed the tasks, searched the web), so "what did you change?" gets a true answer. While the agent works, its quiet progress lines are plain words, never a tool name.
+
+## [3.11.0] — 2026-12-05
+
+### Knowledge collections
+
+#### Added
+- **Give your COA documents to answer from** — The COA makes a collection and adds documents to it one file at a time, by name: PDF files with text in them, Word (`.docx`), Markdown, plain text, CSV and saved web pages. A file it cannot read is refused by name with what is needed instead; a folder is never added, so nothing is indexed by accident. A search returns the passages that fit with their document and page; the COA can read whole pages, or save a PDF page as a picture to look at a chart or a table. Every collection is listed in the prompt with a line saying what it is for, so it is known in a later cycle that the documents are there. The index is kept on your machine.
+- **Search by meaning** — With an embedding model set, a question in different words still finds the passage, and the results by words and by meaning are merged. Versa AGi ships with Qwen3 Embedding 8B, which works under a provider account's strictest privacy settings; any other embedding model the provider offers can be chosen (`agictl knowledge embedding models`, which marks the models with open weights: they also run on your own machine, so your collections are not tied to one provider). The COA sets the model, makes the vectors and can turn it off again (`agictl knowledge embedding …`, `agictl knowledge embed`). The first provider is OpenRouter. Off by default: until a model is set, nothing leaves your machine. If the provider fails, the documents stay searchable by their words.
+- **agitop → Settings → Knowledge** — See how big the knowledge store is, every collection and document, and whether each document's file changed or went missing since it was read. Choose the embedding model from your provider's list (models with open weights are marked: they also run on your own machine), make missing embeddings, read changed files again, give back unused space (**Vacuum**), and drop a document or remove a collection. Every button except Reload first says what it will do, what is sent to the provider and roughly what it costs, and waits for you to confirm. New commands `agictl knowledge status` and `agictl knowledge vacuum`; agitop → System → **VACUUM** now covers the knowledge store too.
+- **Shared with other agents** — A collection is the COA's alone until it shares it with all agents or with named ones. They can search and read it; only the COA can change it.
+
+### Provider balances
+
+#### Added
+- **Credit left in the bottom bar** — Enter an OpenRouter or xAI management key in agitop → API Keys, and the bar shows each account's credit left: yellow at or under $10, red at or under $5, read once an hour. All three are settings in the same window. Click it for when each was read and why a check failed. The management key is checked before it is saved, kept apart from the agents' keys and never given to an agent. COA can answer "how much credit is left?" with `agictl provider balance`. Anthropic, OpenAI and Google report no balance to a key.
+
+### Agents
+
+#### Fixed
+- **Agent names are checked** — `agictl agent add` accepts lower-case letters, digits, `-` and `_`, up to 28 characters, and refuses the names of the system's own data folders and key files (`knowledge`, `archive`, `cache`, `provider_keys`, `balance_keys` and others), so a new agent never shares a folder with the system or is given the system's keys.
+
+### agitop
+
+#### Changed
+- **Settings → Live Chat has its own colour** — blue, so it no longer looks like Live Call.
+
+### Messages
+
+#### Added
+- **Agents can send audio files** — MP3, M4A, AAC, WAV, OGG, Opus and FLAC can be attached with `--file`, as the VersaVoice app and server already allow.
 
 ### Versa Desktop
 
 #### Added
+- **Super+A shows the apps** — Hold Super and press A, from anywhere: Apps opens in the sphere with your apps under it. An app that is open is minimized and keeps running. With apps side by side in a layout, the Super overlay opens instead, with the apps along its bottom.
+- **Lock screen and Sleep on the Computer** — The Computer has two more things to do, first in its row: Lock screen, which does what Settings' Lock now and Super+L do, and Sleep, which locks and then puts the computer to sleep, so it wakes to the lock. Neither asks for confirmation. While an agent is working, Sleep waits and the lock says for whom. Both also run from a second screen.
+- **Battery, or power supply** — The Computer has a new part. On a laptop it is Battery: the level, whether it is charging, the power going in or coming out with its last minute as a line, the time left or the time until it is charged, what a full charge holds against when it was new, and the charge limit when the computer has one. A small battery with the percent sits on the top bar at the left of the CPU graph, amber under 20% and red under 10%; a click opens the box. On battery the top bar says so at 15%, and at 7% it says to plug the charger in, with a sound. On a computer with no battery the part is Power supply and says Mains power.
+- **Temperature, with an alarm** — The Computer has a Temperature part that lists every temperature the computer reports by a plain name, in the order of the names and in two columns, with the hardware's own limit where it gives one, and the fan's speed. A reading within 10 °C of its limit is amber, and red at it. Two alarms, each with its switch and its number: one for when the lid is shut with no other screen attached (70 °C to begin with), as in a bag, and one for any time (100 °C). The alarm is a loud repeating sound, also when the sound is muted, with the reading on the screen and on the lock screen; a key or the pointer quiets it. With the lid shut and no answer, the computer is put to sleep after the minutes you set (1 to 5; 2 to begin with), also while a program is holding sleep back; that has its own switch. "Hear the alarm" plays it for five seconds, as loud as it will be. "Show on the top bar" puts the temperature beside the battery.
+- **A calendar from the date and time** — Click the date and time at the right end of the top bar and a Calendar box opens: today in full, and the month with today marked, the days to come bright and the days gone dim. Two arrows step to other months; click the month's name to come back. With an app showing, the box floats over it. Click a day and then another day to mark a range; with the box expanded, a table gives the range's days and hours, and what 1 to 10 times a day comes to in hours over it, at an hour, 45, 30 and 15 minutes each time. Tick "Omit weekends from range" to leave the weekends out, and hold Control and click a day to leave that day out. A line under the days says how to mark a range, and the "Hours table" button expands the box to show the table.
+- **Snap apps can be added** — Add an app now lists apps installed as snaps (ONLYOFFICE, for one). An added snap opens in its own box, and can draw through Wayland as other apps do, or through X when that is all it has.
 - **Running apps from the bottom edge** — While an app is running, a thin line shows at the bottom centre of the primary screen, under the app's box. Rest the pointer on it and the running apps come up; click one to show it, or drag it to another screen. Move the pointer away and they go. There is no line while an app is at full screen.
 - **The lid, as a setting** — Settings has "When the lid closes" and "When the lid closes with another screen attached": Sleep, Lock or Nothing for each. They start as Ubuntu has them (Sleep, and Nothing with another screen). Sleep locks the session first, so the computer wakes to the lock.
 - **A program can hold sleep back, and the lock says so** — When a program has asked the system not to sleep, a lid set to Sleep and "Sleep after locked for" wait for it. The lock screen shows "Sleep is waiting for" and the program's name and reason, and the computer sleeps once the hold ends.
@@ -20,6 +94,13 @@ From 3.5.24 on, each heading is the Versa AGi product version, the same number `
 - **The Super button is in the top left corner** — The running-apps button is now a round symbol at the far left of the top bar. Push the pointer into the corner and click to open the overlay. The keyboard, mouse, screen and sound symbols are centred in the room it left.
 - **Settings is easier to read** — Each group is in a box of its own with a symbol and a larger name. "Lock now" is a filled button with a lock symbol on the first line of "Screen, lock and sleep".
 - **An app with several windows shows the one you had before** — When the window an app's box shows is closed, the box goes back to the window shown before it, not to the last one in the row.
+
+#### Fixed
+- **The Computer's and the User's symbol off centre** — With the Computer or the User in the sphere, its symbol stood a little above the sphere's centre. It is now on the centre, as Apps' symbol is.
+- **The pointer under the Kill question** — When asking to kill an app, the question and its Kill button were drawn over the mouse pointer where they lay over an app's window. The pointer is now on top.
+- **Add/remove an app behind a layout** — With apps placed in a layout's columns, Add/remove an app opened behind their windows. It now opens over them.
+- **The Super overlay over a floating box** — With a box floating over an app (the Calendar, or Keyboard, Mouse, Screen, Sound), the overlay's row of apps at the bottom was drawn behind it. The box now steps out of the way while the overlay is open and is back when it closes.
+- **A window joining the wrong app** — A window of a program that is not one of your apps (a spreadsheet opened in ONLYOFFICE from Files) could become a tab of whichever app was started last, such as Terminal or Slack. It no longer joins another app: it is listed under Popups at the top of the screen, and once the program is added it opens in its own box.
 
 ## [3.10.7] — 2026-11-27
 
@@ -92,6 +173,11 @@ From 3.5.24 on, each heading is the Versa AGi product version, the same number `
 ### Versa Business Admin
 
 #### Changed
+- **Agents record an organization as a customer and a vendor at once** — From VBA 1.0.53 an organization is in every list it is ticked for (Branch, Customer, Partner, Vendor) in place of having one type. The agent now ticks the lists, and relies on VBA to tick the right one when it invoices an organization or enters a bill from it.
+- **Agents make a repeating event once** — From VBA 1.0.52 an Event that is put on a Schedule happens at each of the Schedule's times. The agent now makes one Event and joins it to a Schedule instead of making an Event for every date, and records which organizations host or attend it.
+- **Agents join a Location to every organization that uses it** — From VBA 1.0.51 one Location can be used by several organizations (a building a customer and a vendor share), and each organization has one Primary address. The agent now joins a Location to its organizations instead of filling in one Organization field, which VBA no longer accepts.
+- **Agents send pick list values Versa Business Admin accepts** — From VBA 1.0.49 a record is refused when a pick list field is set to a text its list does not have. The agent now sends the list's own values, and reads VBA's message when one is refused.
+- **Agents check the version before upgrading Versa Business Admin** — An install must be on VBA 1.0.43 or newer to take the newest version. The agent now reads the installed version first; an older install is upgraded to 1.0.43 and started once, and then to the newest. When VBA refuses an upgrade because the install is too old, the agent follows VBA's instructions and does not work around the refusal. A new install takes the newest version directly.
 - **Agents design VBA changes from VBA's own design documents** — When you ask an agent to plan something new for Versa Business Admin, it now reads the design decisions that ship with VBA, and the parts VBA already has, before it writes the plan. Where its plan disagrees with a decision, it says so and asks you.
 - **Agents follow Versa Business Admin 1.0.20** — Scripts that feed statistics use an access token (email and password sign-in for scripts was removed). When you ask for a public VBA install, the agent uses the reverse-proxy templates that ship with VBA.
 

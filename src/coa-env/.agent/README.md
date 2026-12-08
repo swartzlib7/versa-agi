@@ -56,7 +56,7 @@ The following are managed by the system infrastructure and are **not in your wor
 
 | Item | Location | Access |
 |---|---|---|
-| `agent_memory.db` | `/var/lib/versa-agi/<agent>/` | Via `agictl` commands only |
+| Databases (messages, tasks, cycles) | `/var/lib/versa-agi/` | Via `agictl` commands only |
 | `poise.md` | `/etc/versa-agi/poise/` | Read-only, injected into `system.md` by Lifeline |
 | `.env` / credentials | `/etc/versa-agi/` | Injected as env vars by Lifeline |
 

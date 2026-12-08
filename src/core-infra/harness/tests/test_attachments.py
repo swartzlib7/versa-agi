@@ -68,7 +68,9 @@ class TestWhatMayBeAttached(_Files):
         self.assertEqual(rules.media_mime("settings.ini"), "text/x-ini")
         self.assertEqual(rules.media_mime("sales.XLSX"),
                          "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
-        self.assertEqual(rules.media_mime("song.mp3"), "")
+        self.assertEqual(rules.media_mime("song.mp3"), "audio/mpeg")
+        self.assertEqual(rules.media_mime("memo.OPUS"), "audio/ogg")
+        self.assertEqual(rules.media_mime("clip.mp4"), "")
 
     def test_the_files_the_app_can_send_pass(self):
         names = ("contract.pdf", "letter.doc", "letter.docx", "old.xls", "sales.xlsx", "notes.txt",
@@ -81,13 +83,18 @@ class TestWhatMayBeAttached(_Files):
         self.assertEqual(len(found), 1)
         self.assertIn("there is no file at this path", found[0])
 
-    def test_audio_cannot_be_attached_and_the_agent_is_told_what_to_do(self):
-        for name in ("call.mp3", "clip.mp4", "setup.exe", "backup.tar.gz"):
+    def test_the_audio_files_the_app_can_send_pass(self):
+        names = ("call.mp3", "memo.m4a", "clip.aac", "take.wav", "note.ogg", "voice.opus", "song.flac")
+        self.assertEqual(rules.problems([self.file(name) for name in names], [], []), [])
+
+    def test_video_and_programs_cannot_be_attached_and_the_agent_is_told_what_to_do(self):
+        for name in ("clip.mp4", "movie.mov", "setup.exe", "backup.tar.gz"):
             found = rules.problems([self.file(name)], [], [])
             self.assertEqual(len(found), 1, name)
             self.assertIn(f"{name}: this kind of file cannot be attached.", found[0])
-            self.assertIn("A picture (JPEG, PNG, GIF, WebP or HEIC) or a file "
-                          "(PDF, Word, Excel, CSV, JSON, INI, TXT, Markdown or ZIP) can be attached.", found[0])
+            self.assertIn("A picture (JPEG, PNG, GIF, WebP or HEIC), a file "
+                          "(PDF, Word, Excel, CSV, JSON, INI, TXT, Markdown or ZIP) or an audio file "
+                          "(MP3, M4A, AAC, WAV, OGG, Opus or FLAC) can be attached.", found[0])
             self.assertIn("Tell the person what the file is and where it is", found[0])
 
     def test_a_script_or_log_is_pointed_to_markdown(self):
@@ -144,7 +151,7 @@ class TestWhatMayBeAttached(_Files):
         self.assertIn("11 attachments: a message carries at most 10", found[0])
 
     def test_every_problem_is_reported_at_once(self):
-        found = rules.problems([self.file("a.mp3")], [self.missing("b.md")], ["nope"])
+        found = rules.problems([self.file("a.mp4")], [self.missing("b.md")], ["nope"])
         self.assertEqual(len(found), 3)
 
     def test_refusal_says_nothing_was_sent_first(self):
@@ -180,12 +187,17 @@ class TestSkillsSayTheSame(unittest.TestCase):
             self.assertIn("| `--markdown <path>` | A text file written as Markdown; 5 MB each |", text, name)
             self.assertIn("| A file to keep or open in another program: PDF, Word, Excel, CSV, JSON, INI, TXT, ZIP "
                           "| `--file <path>` | 20 MB each |", text, name)
-            self.assertIn("| Anything else: audio, video, a program, another kind of archive | — | Cannot be attached",
+            self.assertIn(f"| An audio file: a recording, a voice note, music | `--file <path>` | {rules.AUDIO_KINDS}; "
+                          "20 MB each |", text, name)
+            self.assertIn("| Anything else: video, a program, another kind of archive | — | Cannot be attached",
                           text, name)
 
     def test_every_kind_the_table_names_is_accepted(self):
         for extension in ("pdf", "doc", "docx", "xls", "xlsx", "csv", "json", "ini", "txt", "md", "zip"):
             self.assertIn(extension, rules.FILE_TYPES)
+        for extension in ("mp3", "m4a", "aac", "wav", "ogg", "opus", "flac"):
+            self.assertIn(extension, rules.AUDIO_TYPES)
+            self.assertTrue(rules.media_mime(f"note.{extension}").startswith("audio/"))
 
     def test_limits_in_the_table_are_the_limits_checked(self):
         self.assertEqual(rules.MEDIA_MAX_BYTES, 20 * 1024 * 1024)
@@ -226,14 +238,14 @@ class TestSameListAsTheServerAndTheApp(unittest.TestCase):
         start = source.index("async function handleUploadMedia(")
         block = source[source.index("const OOXML =", start):source.index("];", source.index("const ALLOWED_MIMES = [", start))]
         ooxml = re.search(r'const OOXML = "([^"]+)"', block).group(1)
-        types = set(re.findall(r'"((?:image|application|text)/[\w.+-]+)"', block))
+        types = set(re.findall(r'"((?:image|application|text|audio)/[\w.+-]+)"', block))
         types |= {ooxml + tail for tail in re.findall(r'OOXML \+ "([\w.]+)"', block)}
         return types - {ooxml}
 
     def app_types(self) -> set[str]:
         source = _read(APP)
         types = set()
-        for name in ("imageMimeTypes", "fileMimeTypes"):
+        for name in ("imageMimeTypes", "fileMimeTypes", "audioMimeTypes"):
             start = source.index(f"static const Set<String> {name} = {{")
             types |= set(re.findall(r"'([\w.+/-]+)'", source[start:source.index("};", start)]))
         return types
@@ -305,7 +317,7 @@ class TestSendRefuses(_Files):
         return json.loads(result.output[result.output.index("{"):])
 
     def test_wrong_kind_is_refused_before_anything_is_sent(self):
-        result, sent, _, request = self.send("--file", self.file("call.mp3"))
+        result, sent, _, request = self.send("--file", self.file("clip.mp4"))
         self.assertEqual(result.exit_code, 1)
         answer = self.answer(result)
         self.assertFalse(answer["success"])

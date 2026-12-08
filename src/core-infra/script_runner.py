@@ -43,7 +43,7 @@ def resolve_agitools_path(tasks_db: str) -> str | None:
     """Resolve the physical AGi-Tools workspace path from the projects table.
 
     The path is **dynamic** — never hardcoded. Today it deploys to
-    ``/home/coa/coa-env/workspace/AGi-Tools`` but it is always read from the DB
+    ``workspace/AGi-Tools`` in COA's workspace but it is always read from the DB
     so a relocated COA home still resolves correctly. Read-only connect: the
     Script Task path runs as the sub-agent (``sudo -u``); a best-effort read is
     fine because the AGi-Tools record is shared and group-readable.

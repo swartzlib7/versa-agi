@@ -3,6 +3,11 @@
 import json
 import os
 import subprocess
+import sys
+_CORE_INFRA = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+if _CORE_INFRA not in sys.path:
+    sys.path.insert(0, _CORE_INFRA)
+import system_accounts  # noqa: E402
 
 from textual import on
 from textual.app import ComposeResult
@@ -51,12 +56,12 @@ def _prompt_cli_args(um_id: str, prompt: str) -> list[str]:
         import grp
         import pwd
 
-        wd = pwd.getpwnam("watchdog").pw_uid
-        coa = grp.getgrnam("coa").gr_gid
+        wd = pwd.getpwnam(system_accounts.watchdog_user()).pw_uid
+        coa = grp.getgrnam(system_accounts.coa_user()).gr_gid
         os.chown(path, wd, coa)
         os.chmod(path, 0o660)
     except (ImportError, KeyError, OSError, PermissionError):
-        subprocess.run(["chown", "watchdog:coa", path], check=False)
+        subprocess.run(["chown", system_accounts.owned_by_watchdog(system_accounts.coa_user()), path], check=False)
         subprocess.run(["chmod", "660", path], check=False)
     return ["--system-prompt-file", path]
 
@@ -64,7 +69,7 @@ def _prompt_cli_args(um_id: str, prompt: str) -> list[str]:
 def _run_agictl(args, timeout=30):
     try:
         proc = subprocess.run(
-            ["sudo", "-u", "watchdog", "/usr/local/lib/versa-agi/agictl"] + args,
+            system_accounts.agictl_as_watchdog() + args,
             capture_output=True, text=True, timeout=timeout,
         )
     except Exception as e:

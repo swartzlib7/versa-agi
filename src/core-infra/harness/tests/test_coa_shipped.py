@@ -48,6 +48,7 @@ class CoaShippedMap(unittest.TestCase):
                 "openai/gpt-5.6-sol",
                 "z-ai/glm-5.3-flash",
                 "deepseek/deepseek-v4-flash-0731",
+                "deepseek/deepseek-v4.1-flash-1017",
                 "openai/gpt-5.6-luna",
                 "google/gemini-4-neon",
                 "google/gemini-4-argon",
@@ -85,6 +86,7 @@ class CoaShippedMap(unittest.TestCase):
                 "GPT-5.6 Sol",
                 "GLM 5.3 Flash",
                 "DeepSeek V4Flash0731",
+                "DeepSeek V4.1 Flash 1017",
                 "GPT-5.6 Luna",
                 "Gemini 4 Neon",
                 "Gemini 4 Argon",
@@ -113,6 +115,7 @@ class CoaShippedMap(unittest.TestCase):
                 "gpt-5.6-sol",
                 "glm-5.3-flash",
                 "deepseek-v4-flash-0731",
+                "deepseek-v4.1-flash-1017",
                 "gpt-5.6-luna",
                 "gemini-4-neon",
                 "gemini-4-argon",
@@ -205,6 +208,7 @@ class StockLayerParity(unittest.TestCase):
             "google/gemini-4-hydrogen": 1_048_576,
             "google/gemini-4-carbon": 1_048_576,
             "deepseek/deepseek-v4-flash-0731": 1_310_720,
+            "deepseek/deepseek-v4.1-flash-1017": 1_048_576,
             "z-ai/glm-5.3-flash": 1_048_576,
         }
         for key, context in expected.items():
@@ -260,6 +264,9 @@ class StockLayerParity(unittest.TestCase):
             "gemini-4-carbon": ("high", ["low", "medium", "high"]),
             "google/gemini-4-hydrogen": ("high", ["low", "medium", "high", "xhigh"]),
             "deepseek/deepseek-v4-flash-0731": (
+                "high", ["none", "low", "high", "max"]
+            ),
+            "deepseek/deepseek-v4.1-flash-1017": (
                 "high", ["none", "low", "high", "max"]
             ),
             "z-ai/glm-5.3-flash": ("max", ["low", "high", "max"]),

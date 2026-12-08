@@ -361,6 +361,18 @@ echo ""
 # ─── Step 5: Fix Permissions ──────────────────────
 section "Step 5 — Permissions"
 
+# Where an agent's files are (state_agent_folders.md), from the code this
+# backup holds. A backup made before 3.13.0 has no such file and keeps every
+# agent's files beside the system's: setup.sh, run at the end of this restore,
+# moves them into the agents/ folders and sets their owners and modes.
+AGENT_PATHS_LIB="/home/${WATCHDOG_USER}/core-infra/scripts/agent_paths.sh"
+HAVE_AGENT_PATHS=false
+if [ -f "${AGENT_PATHS_LIB}" ]; then
+  # shellcheck source=core-infra/scripts/agent_paths.sh
+  source "${AGENT_PATHS_LIB}"
+  HAVE_AGENT_PATHS=true
+fi
+
 if [ "${DRY_RUN}" = true ]; then
   info "Would fix file ownership and permissions across all restored paths"
 else
@@ -381,13 +393,18 @@ else
     chown "${WATCHDOG_USER}:${WATCHDOG_USER}" /etc/versa-agi/coa.env
     chmod 600 /etc/versa-agi/coa.env
   fi
-  for cfg in /etc/versa-agi/*_config.json; do
-    if [ -f "${cfg}" ]; then
-      # Each agent's config holds the VersaVoice API token: watchdog only.
+  if [ "${HAVE_AGENT_PATHS}" = true ]; then
+    for _agents_dir in "$(agent_etc_agents_dir)" "$(agent_poise_agents_dir)"; do
+      [ -d "${_agents_dir}" ] && chown "${WATCHDOG_USER}:${WATCHDOG_USER}" "${_agents_dir}" && chmod 750 "${_agents_dir}"
+    done
+    # Each agent's config holds the VersaVoice API token, each key file its keys: watchdog only.
+    while IFS= read -r cfg; do
       chown "${WATCHDOG_USER}:${WATCHDOG_USER}" "${cfg}"
       chmod 600 "${cfg}"
-    fi
-  done
+    done < <(agent_config_files; agent_env_files)
+  else
+    info "Backup from before 3.13.0: setup.sh moves the further agents' configs and sets their permissions"
+  fi
   ok "Config permissions set (/etc/versa-agi/)"
 
   # Topology state files (server_config.json, client_config.json)
@@ -400,9 +417,10 @@ else
 
   # /var/lib/versa-agi/ — databases (per System Design §IX.2)
   if [ -d "/var/lib/versa-agi" ]; then
-    # Parent directory and root-level DBs: watchdog:coa
-    chown "${WATCHDOG_USER}:${COA_USER}" /var/lib/versa-agi
-    chmod 750 /var/lib/versa-agi
+    # Data root: watchdog's, open to pass through (every agent's folder is under it),
+    # as setup.sh and audit_permissions.sh have it. Root-level DBs: watchdog:COA account.
+    chown "${WATCHDOG_USER}:${WATCHDOG_USER}" /var/lib/versa-agi
+    chmod 755 /var/lib/versa-agi
     for db in /var/lib/versa-agi/*.db; do
       if [ -f "${db}" ]; then
         chown "${WATCHDOG_USER}:${COA_USER}" "${db}"
@@ -430,13 +448,15 @@ else
     # cycles/: agent-writable (lifeline spawns harness as agent user).
     # poise + duties: watchdog-readable (lifeline cat's poise for system.md generation).
     # Resolve os_user from manifest for each sub-agent data dir
-    for agent_dir in /var/lib/versa-agi/*/; do
+    if [ "${HAVE_AGENT_PATHS}" = true ] && [ -d "$(agent_state_agents_dir)" ]; then
+      chown "${WATCHDOG_USER}:agi_agents" "$(agent_state_agents_dir)" && chmod 710 "$(agent_state_agents_dir)"
+    fi
+    while IFS= read -r agent_dir; do
       [ -d "${agent_dir}" ] || continue
       _dir_name=$(basename "${agent_dir}")
-      # Skip coa/ (handled above) and non-agent dirs
+      agent_dir="${agent_dir}/"
+      # Skip coa/ (handled above)
       [ "${_dir_name}" = "coa" ] && continue
-      [ "${_dir_name}" = "archive" ] && continue
-      [ "${_dir_name}" = "config" ] && continue
       # Resolve os_user from manifest (name → os_user)
       _resolved_os_user=$(jq -r --arg name "${_dir_name}" '.agents[] | select(.name == $name) | .os_user // empty' "${MANIFEST}")
       [ -z "${_resolved_os_user}" ] && continue
@@ -451,7 +471,7 @@ else
         [ -f "${agent_dir}poise.md" ]  && chown "${WATCHDOG_USER}:${_resolved_os_user}" "${agent_dir}poise.md"  && chmod 640 "${agent_dir}poise.md"
         [ -f "${agent_dir}duties.md" ] && chown "${WATCHDOG_USER}:${_resolved_os_user}" "${agent_dir}duties.md" && chmod 640 "${agent_dir}duties.md"
       fi
-    done
+    done < <([ "${HAVE_AGENT_PATHS}" = true ] && agent_state_dirs)
 
     # Fix archive/ dir (may be s7-owned from restore)
     if [ -d "/var/lib/versa-agi/archive" ]; then
@@ -459,8 +479,19 @@ else
       chmod 700 /var/lib/versa-agi/archive
       find /var/lib/versa-agi/archive -type f -exec chmod 600 {} + 2>/dev/null || true
     fi
+    # knowledge/ (documents' text and their index) and search-cache/: watchdog only.
+    # setup.sh sets the same when restore runs it; this covers a restore without it.
+    for _wd_only in /var/lib/versa-agi/knowledge /var/lib/versa-agi/search-cache; do
+      if [ -d "${_wd_only}" ]; then
+        chown -R "${WATCHDOG_USER}:${WATCHDOG_USER}" "${_wd_only}"
+        chmod 700 "${_wd_only}"
+        find "${_wd_only}" -type f -exec chmod 600 {} + 2>/dev/null || true
+      fi
+    done
     [ -f "/var/lib/versa-agi/registration-status.json" ] && chown "${WATCHDOG_USER}:${WATCHDOG_USER}" /var/lib/versa-agi/registration-status.json && chmod 640 /var/lib/versa-agi/registration-status.json
     [ -f "/etc/versa-agi/provider_keys.env" ] && chown "${WATCHDOG_USER}:${WATCHDOG_USER}" /etc/versa-agi/provider_keys.env && chmod 600 /etc/versa-agi/provider_keys.env
+    [ -f "/etc/versa-agi/balance_keys.env" ] && chown "${WATCHDOG_USER}:${WATCHDOG_USER}" /etc/versa-agi/balance_keys.env && chmod 600 /etc/versa-agi/balance_keys.env
+    [ -f "/var/lib/versa-agi/provider-balances.json" ] && chown "${WATCHDOG_USER}:${WATCHDOG_USER}" /var/lib/versa-agi/provider-balances.json && chmod 600 /var/lib/versa-agi/provider-balances.json
     [ -f "/etc/versa-agi/install-acceptance.json" ] && chown "${WATCHDOG_USER}:${WATCHDOG_USER}" /etc/versa-agi/install-acceptance.json && chmod 640 /etc/versa-agi/install-acceptance.json
     [ -f "/etc/versa-agi/registration.conf" ] && chown "${WATCHDOG_USER}:${WATCHDOG_USER}" /etc/versa-agi/registration.conf && chmod 640 /etc/versa-agi/registration.conf
 

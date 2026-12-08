@@ -1049,6 +1049,14 @@ OrganizationModal {
     color: $text;
 }
 
+#footer-credit-link {
+    width: auto;
+}
+
+#footer-credit-link:hover {
+    text-style: underline;
+}
+
 #footer-reset-link {
     width: auto;
     color: $warning;
@@ -1767,6 +1775,69 @@ SystemSettingsModal {
     text-style: bold;
 }
 
+#settings-tabs #--content-tab-settings-knowledge-tab {
+    border-top: heavy #c026d3;
+}
+
+#settings-tabs #--content-tab-settings-knowledge-tab.-active {
+    background: #c026d3 25%;
+    color: #f5d0fe;
+    border: heavy #c026d3;
+    text-style: bold;
+}
+
+#settings-knowledge-pane {
+    height: 100%;
+    layout: vertical;
+}
+
+#settings-knowledge-pane Static {
+    height: auto;
+}
+
+#kn-model-row {
+    height: auto;
+    margin-top: 1;
+}
+
+#kn-model-label {
+    width: 18;
+    padding-top: 1;
+}
+
+#kn-model-select {
+    width: 1fr;
+}
+
+#kn-model-row Button {
+    width: 10;
+    min-width: 0;
+    margin: 0 0 0 1;
+}
+
+#kn-scroll {
+    height: 1fr;
+    min-height: 0;
+}
+
+#kn-collections {
+    height: auto;
+    max-height: 9;
+    margin-top: 1;
+    border: round #c026d3 60%;
+}
+
+#kn-documents {
+    height: auto;
+    max-height: 16;
+    border: round #c026d3 60%;
+}
+
+#kn-message {
+    height: auto;
+    min-height: 1;
+}
+
 #live-call-transcript {
     height: 14;
     border: round #dc2626 60%;
@@ -1780,6 +1851,17 @@ SystemSettingsModal {
     background: #dc2626 25%;
     color: #fca5a5;
     border: heavy #dc2626;
+    text-style: bold;
+}
+
+#settings-tabs #--content-tab-settings-live-chat-tab {
+    border-top: heavy #2563eb;
+}
+
+#settings-tabs #--content-tab-settings-live-chat-tab.-active {
+    background: #2563eb 25%;
+    color: #bfdbfe;
+    border: heavy #2563eb;
     text-style: bold;
 }
 
@@ -2754,6 +2836,22 @@ ApiKeysModal {
 
 #api-keys-dialog .api-keys-col > Static {
     margin-top: 1;
+}
+
+#api-keys-balance-note {
+    margin-top: 1;
+    height: auto;
+}
+
+#api-keys-balance-row {
+    height: auto;
+    margin-top: 1;
+}
+
+.api-keys-balance-col {
+    width: 1fr;
+    height: auto;
+    margin-right: 2;
 }
 
 #api-keys-feedback {

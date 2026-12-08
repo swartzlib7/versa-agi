@@ -6,6 +6,7 @@ _CORE_INFRA_DIR = _os.path.dirname(_os.path.dirname(_os.path.dirname(_os.path.ab
 if _CORE_INFRA_DIR not in _sys.path:
     _sys.path.insert(0, _CORE_INFRA_DIR)
 import local_time  # noqa: E402
+import system_accounts  # noqa: E402
 
 import calendar
 import json
@@ -1164,7 +1165,7 @@ class SyclActivationModal(ModalScreen):
                     sr = agents_panel.system_reader
                     tunnel_host = sr.get_tunnel_host() if sr else ""
                     ssh_key = sr.get_watchdog_ssh_key() if sr else ""
-                    wd_user = sr.watchdog_user if sr else "watchdog"
+                    wd_user = sr.watchdog_user if sr else system_accounts.watchdog_user()
 
                     if not tunnel_host:
                         self.app.call_from_thread(
@@ -1284,7 +1285,7 @@ class SyclActivationModal(ModalScreen):
                     # ── Client topology: SSH to server, activate remotely ──
                     tunnel_host = system_reader.get_tunnel_host() if system_reader else ""
                     ssh_key = system_reader.get_watchdog_ssh_key() if system_reader else ""
-                    wd_user = system_reader.watchdog_user if system_reader else "watchdog"
+                    wd_user = system_reader.watchdog_user if system_reader else system_accounts.watchdog_user()
 
                     if not tunnel_host:
                         self.app.call_from_thread(self._on_activation_failed,

@@ -20,6 +20,7 @@ Run `agictl agent list-roles` to see the deployed role registry. Each role inclu
 ## Provisioning Flow
 
 1. **Register the agent:** Run `agictl agent add <name> --role <role_id>`. This creates a **database record only** (inactive, pending approval). No OS user or directories are created yet. **You (COA) can run this command.**
+   - **The name:** lower-case letters, digits, `-` and `_`, at most 28 characters. An agent's files are in `agents/` folders apart from the system's (`/var/lib/versa-agi/agents/<name>/`), so nearly every name is free. `add` refuses the name `agents`, and a name whose account, home or files already exist and belong to something else. When `add` refuses a name, choose another and tell the Primary User why.
 
 2. **Notify Primary User:** Send a message explaining:
    - Agent name and role
@@ -33,21 +34,21 @@ Run `agictl agent list-roles` to see the deployed role registry. Each role inclu
      ```bash
      sudo agictl agent set-duties <name> /path/to/duties.md
      ```
-     That command is the **only** supported writer of live duties. It copies to `/var/lib/versa-agi/<name>/duties.md`, which Lifeline injects at spawn.
+     That command is the **only** supported writer of live duties. It copies to `/var/lib/versa-agi/agents/<name>/duties.md`, which Lifeline injects at spawn.
      - **Do not** create or edit `/home/agi-<name>/.agent/duties.md` (or any home-tree `duties.md`) and treat that as done — that path is **not** injected.
-     - **Do not** hand-edit `/var/lib/versa-agi/<name>/duties.md` — always use `set-duties`.
+     - **Do not** hand-edit `/var/lib/versa-agi/agents/<name>/duties.md` — always use `set-duties`.
    - **Skills:** Skills are automatically deployed to sub-agents by Lifeline via the DB-driven sync pipeline (`rsync --delete`). Use `agictl skill new` to create custom skills and `agictl skill status` to distribute them. Use `sudo agictl agent deploy-skills <name>` to force an immediate sync.
    - **SSH key:** The agent's SSH keypair was auto-generated at provisioning. For the first git project, deliver the public key to the Primary User (see `git_operations.md`)
    - **Assign to project:** Use `agictl project assign <id> --agent <name>` if applicable (resolve `<id>` via `project list`)
    - **Send welcome message:** Brief the new agent with orientation context
 
-5. **Verify:** `agictl agent list --all` — the agent should show as active. Lifeline begins spawning on its next tick. After `set-duties`, confirm the live file is not the stock template (ask Primary User / root to inspect `/var/lib/versa-agi/<name>/duties.md` if needed).
+5. **Verify:** `agictl agent list --all` — the agent should show as active. Lifeline begins spawning on its next tick. After `set-duties`, confirm the live file is not the stock template (ask Primary User / root to inspect `/var/lib/versa-agi/agents/<name>/duties.md` if needed).
 
 > **CRITICAL:** Sub-agents get their own OS user at `/home/agi-{name}/` — **NEVER** under `workspace/` (which is for project repos).
 
 ## What You Can Manage
 
-- **Duties (via `agictl` only)** — mutable assignment brief. Author the markdown, then `sudo agictl agent set-duties <name> <file>`. Live path: `/var/lib/versa-agi/<name>/duties.md`.
+- **Duties (via `agictl` only)** — mutable assignment brief. Author the markdown, then `sudo agictl agent set-duties <name> <file>`. Live path: `/var/lib/versa-agi/agents/<name>/duties.md`.
 - **Skills** — Use `agictl skill new`, `agictl skill override`, and `agictl skill status` to manage skills. See the `skill_authoring` skill for full details.
 
 ## What You Cannot Do

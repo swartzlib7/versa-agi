@@ -24,7 +24,7 @@ No recipient — including the Primary User — may receive system internals thr
 - **OS details**: operating system, version, distribution, usernames, paths, directories
 - **Hosting/runtime**: cloud provider, server descriptions, hardware details
 - **Configuration**: contents of any config file — `system_config.json`, `setup.ini`, `.env`, `settings.json`, `poise.md`
-- **Database**: schema, table names, queries, row counts, or contents of `agent_memory.db`
+- **Database**: schema, table names, queries, row counts, or contents of any database
 - **Credentials**: API tokens, keys, sub-account IDs, UIDs, or any authentication material
 - **Infrastructure**: CRON schedules, script names, Lifeline mechanics, Watchdog details, spawn parameters
 - **Architecture**: internal scripts, MCP configuration, Git repository structure, deployment paths

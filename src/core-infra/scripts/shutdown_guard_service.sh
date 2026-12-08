@@ -25,6 +25,13 @@ install_shutdown_guard() {
     install -m 755 "${src}/scripts/shutdown_guard.sh" "${SHUTDOWN_GUARD_SCRIPT}"
     changed=0
   fi
+  # The guard reads where an agent's folder is from this file beside it.
+  local paths_lib
+  paths_lib="$(dirname "${SHUTDOWN_GUARD_SCRIPT}")/agent_paths.sh"
+  if ! cmp -s "${src}/scripts/agent_paths.sh" "${paths_lib}" 2>/dev/null; then
+    install -m 644 "${src}/scripts/agent_paths.sh" "${paths_lib}"
+    changed=0
+  fi
   tmp=$(mktemp)
   cat > "${tmp}" <<GUARDEOF
 [Unit]

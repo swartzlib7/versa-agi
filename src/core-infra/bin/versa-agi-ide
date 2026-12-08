@@ -90,11 +90,11 @@ else:
 probe = data.get("ssh_probe") or ""
 if probe.startswith("failed"):
     print()
-    print("WARNING: loopback SSH login as coa did not succeed —", probe)
+    print("WARNING: loopback SSH login as", data.get("ssh_user"), "did not succeed —", probe)
     print("Remote-SSH will not connect until this is fixed.")
     print("Check: sudo sshd -t && sudo systemctl status ssh")
 print()
-print("In the IDE: Remote-SSH to versa-coa, open /home/coa/coa-env,")
+print("In the IDE: Remote-SSH to versa-coa, open", str(data.get("workspace")) + ",")
 print("start a chat. AGENTS.md is picked up automatically.")
 warn = data.get("warn")
 if warn:

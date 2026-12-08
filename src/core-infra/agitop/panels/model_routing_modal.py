@@ -15,6 +15,7 @@ from agitop.panels.system_settings_modal import (
     _read_ini_value,
     _write_ini_value_err,
 )
+import system_accounts  # noqa: E402  (system_settings_modal puts core-infra on the path)
 
 _WORK_MODALITIES = ("fast", "balanced", "reasoning", "code", "local")
 _WORK_MODALITY_LABELS = {
@@ -35,7 +36,7 @@ _OUTPUT_LABELS = {
 def _catalog_list() -> list[dict]:
     try:
         proc = subprocess.run(
-            ["sudo", "-u", "watchdog", "/usr/local/lib/versa-agi/agictl", "model", "catalog", "list"],
+            [*system_accounts.agictl_as_watchdog(), "model", "catalog", "list"],
             capture_output=True, text=True, timeout=15,
         )
         if not proc.stdout:

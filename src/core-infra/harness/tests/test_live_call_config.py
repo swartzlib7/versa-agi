@@ -267,7 +267,11 @@ class TestShippedStock(unittest.TestCase):
         "claude-opus-4-8", "anthropic/claude-opus-4.8",
         "grok-4.6", "x-ai/grok-4.6",
         "gemini-3.7-flash", "google/gemini-3.7-flash",
+        # No API of their own here: the OpenRouter key alone (2026-12-06).
+        "deepseek/deepseek-v4.1-flash-1017",
+        "z-ai/glm-5.3-flash",
     ]
+    OPENROUTER_ONLY = ("deepseek/deepseek-v4.1-flash-1017", "z-ai/glm-5.3-flash")
 
     def test_stock_call_models_in_order_of_preference(self):
         self.assertEqual(lcc.call_order(self.STOCK), self.ORDER)
@@ -280,7 +284,10 @@ class TestShippedStock(unittest.TestCase):
 
     def test_every_stock_call_model_is_a_stock_catalog_model_with_its_own_key_first(self):
         library = lcc._read_raw_section(self.STOCK, "catalog_library")
-        for own, alias in zip(self.ORDER[0::2], self.ORDER[1::2]):
+        paired = [key for key in self.ORDER if key not in self.OPENROUTER_ONLY]
+        for key in self.OPENROUTER_ONLY:
+            self.assertEqual(library[key].split("|")[1], "openrouter", key)
+        for own, alias in zip(paired[0::2], paired[1::2]):
             self.assertIn(own, library)
             self.assertIn(alias, library)
             self.assertNotEqual(library[own].split("|")[1], "openrouter", own)
@@ -310,6 +317,8 @@ class TestShippedStock(unittest.TestCase):
         "claude-opus-4-8": "medium", "anthropic/claude-opus-4.8": "medium",
         "grok-4.6": "low", "x-ai/grok-4.6": "low",
         "gemini-3.7-flash": "low", "google/gemini-3.7-flash": "low",
+        # Not timed yet: their lowest level with reasoning on (LVC-37).
+        "deepseek/deepseek-v4.1-flash-1017": "low", "z-ai/glm-5.3-flash": "low",
     }
 
     def test_every_stock_call_model_has_a_measured_level_it_can_run_at(self):

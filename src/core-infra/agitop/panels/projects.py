@@ -34,7 +34,8 @@ try:
         slugify_project_dir,
     )
 except ImportError:
-    COA_WORKSPACE_BASE = "/home/coa/coa-env/workspace"
+    import system_accounts
+    COA_WORKSPACE_BASE = os.path.join(system_accounts.coa_env(), "workspace")
     RESERVED = {"AGi-Tools", "Versa-BusinessAdmin"}
 
     def is_reserved_system_project(name: str) -> bool:

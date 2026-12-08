@@ -32,6 +32,14 @@ import urllib.request
 from dataclasses import dataclass
 from typing import Callable
 
+# agent_paths.py is beside this file once installed, one folder up in the repo.
+_HERE = os.path.dirname(os.path.abspath(__file__))
+for _folder in (os.path.dirname(_HERE), _HERE):
+    if _folder not in sys.path:
+        sys.path.insert(0, _folder)
+import agent_paths  # noqa: E402
+import system_accounts  # noqa: E402
+
 # The one cloud address, the same as agictl/comms.py VV_API_BASE (a test compares them).
 API_BASE = "https://us-central1-versavoice-s777.cloudfunctions.net/api/v1"
 
@@ -113,7 +121,7 @@ def parse_active_agents(text: str, config_dir: str = CONFIG_DIR, skip: tuple[str
             continue
         name, os_user, path = parts[0], parts[1], parts[2]
         try:
-            with open(os.path.join(config_dir, f"{name}_config.json"), encoding="utf-8") as handle:
+            with open(agent_paths.config_file(name, config_dir), encoding="utf-8") as handle:
                 versavoice = (json.load(handle) or {}).get("versavoice") or {}
         except (OSError, ValueError):
             continue
@@ -177,7 +185,7 @@ def sync_agent(agent: Agent) -> None:
 
 def touch_mail_signal(agent: Agent, state_dir: str = STATE_DIR) -> None:
     """Rewrite the agent's mail signal file; the listening harness watches its time."""
-    path = os.path.join(state_dir, agent.name, MAIL_SIGNAL_NAME)
+    path = os.path.join(agent_paths.state_dir(agent.name, state_dir), MAIL_SIGNAL_NAME)
     with open(path, "w", encoding="utf-8") as handle:
         handle.write(f"{time.time_ns()}\n")
     os.chmod(path, 0o644)
@@ -370,7 +378,7 @@ def drafts_enabled(setup_ini: str = SETUP_INI) -> bool:
 
 
 def draft_path(agent: Agent, state_dir: str = STATE_DIR) -> str:
-    return os.path.join(state_dir, agent.name, "cycles", "reply_draft")
+    return os.path.join(agent_paths.state_dir(agent.name, state_dir), "cycles", "reply_draft")
 
 
 def read_draft(path: str) -> dict | None:
@@ -562,7 +570,7 @@ def run(lifeline: str, *, stop: threading.Event | None = None,
 
 
 def main() -> int:
-    core_infra = os.environ.get("VERSA_CORE_INFRA") or "/home/watchdog/core-infra"
+    core_infra = os.environ.get("VERSA_CORE_INFRA") or system_accounts.core_infra()
     lifeline = os.path.join(core_infra, "lifeline.sh")
     stop = threading.Event()
 

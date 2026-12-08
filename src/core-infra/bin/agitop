@@ -30,7 +30,7 @@ _print_version() {
     ver=""
     for vf in \
         "${CORE_INFRA}/VERSION" \
-        "/home/watchdog/core-infra/VERSION" \
+        "/home/${VERSA_WATCHDOG_USER:-watchdog}/core-infra/VERSION" \
         "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/VERSION"; do
       if [ -f "${vf}" ]; then
         ver="$(tr -d '[:space:]' < "${vf}")"
@@ -42,7 +42,7 @@ _print_version() {
   exit 0
 }
 
-CORE_INFRA="${VERSA_CORE_INFRA:-/home/watchdog/core-infra}"
+CORE_INFRA="${VERSA_CORE_INFRA:-/home/${VERSA_WATCHDOG_USER:-watchdog}/core-infra}"
 for _arg in "$@"; do
   case "${_arg}" in
     --version|-V) _print_version ;;

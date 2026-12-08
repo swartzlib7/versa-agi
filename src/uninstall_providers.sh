@@ -68,6 +68,11 @@ if [ -f "${PROVIDER_ENV}" ]; then
   sed -i '/^OR_APP_NAME=/d' "${PROVIDER_ENV}"
   ok "Provider API keys removed from ${PROVIDER_ENV}"
 fi
+# Management keys (balance only) and the last balance read
+if [ -f "/etc/versa-agi/balance_keys.env" ]; then
+  rm -f /etc/versa-agi/balance_keys.env /var/lib/versa-agi/provider-balances.json
+  ok "Management keys removed (/etc/versa-agi/balance_keys.env)"
+fi
 # Legacy env file (pre-rename)
 LEGACY_ENV="/etc/versa-agi/inference_endpoint.env"
 if [ -f "${LEGACY_ENV}" ]; then

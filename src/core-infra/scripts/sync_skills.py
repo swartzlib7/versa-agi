@@ -26,6 +26,7 @@ _CORE_INFRA = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _CORE_INFRA not in sys.path:
     sys.path.insert(0, _CORE_INFRA)
 import db_connect  # noqa: E402
+import system_accounts  # noqa: E402
 
 
 def sync():
@@ -33,13 +34,7 @@ def sync():
         print("sync_skills requires root privileges.")
         sys.exit(1)
 
-    core_infra = "/home/watchdog/core-infra"
-    paths_env = "/etc/versa-agi/paths.env"
-    if os.path.isfile(paths_env):
-        with open(paths_env, "r") as f:
-            for line in f:
-                if line.startswith("VERSA_CORE_INFRA="):
-                    core_infra = line.strip().split("=")[1].strip('"')
+    core_infra = system_accounts.core_infra()
 
     if not os.path.isdir(core_infra):
         print(f"Core infra not found at {core_infra}")
@@ -52,8 +47,8 @@ def sync():
         setup_ini_path = os.path.join(os.path.dirname(core_infra), "setup.ini")
 
     ini.read(setup_ini_path)
-    watchdog_user = ini.get("users", "watchdog", fallback="watchdog")
-    coa_user = ini.get("users", "coa", fallback="coa")
+    watchdog_user = ini.get("users", "watchdog", fallback="") or system_accounts.watchdog_user()
+    coa_user = ini.get("users", "coa", fallback="") or system_accounts.coa_user()
 
     results = {
         "skills_deployed_to": [],

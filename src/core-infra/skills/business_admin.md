@@ -83,6 +83,8 @@ COA does **not** run `agictl project add versa-business-admin` (or any other nam
 
 Ask the Primary User first. Do not clone, configure, or deploy until they agree.
 
+A new install takes the newest version on `main` directly. It does not step through earlier versions: on an empty database `npm run db:migrate` applies every migration in one run. The rule "on 1.0.43 or newer" is for upgrading an install that already holds data (Operate, step 3).
+
 1. Clone if needed (HTTPS is the setup URL; SSH is fine when keys already work):
    ```bash
    git clone https://github.com/swartzlib7/versa-business-admin.git Versa-BusinessAdmin
@@ -133,7 +135,7 @@ VBA is a standalone product. Talk to it over HTTP (or Script Tasks), never by sh
 
 1. Health: `curl -s localhost:<port>/api/health` in its own call.
 2. Restart: manual §3.5 — exact PID from `ss -tlnp`, rebuild when switching SHAs, verify health separately.
-3. Backups: manual §3.7 — `npm run backup` (database dump, settings, uploads folder; `--no-uploads` to skip uploads). Uploaded files live on disk (`VBA_UPLOADS_DIR`, default `.data`), not in Postgres. Upgrades: manual §5.2 — every upgrade runs `npm run db:migrate`; skip straight to the newest version in one upgrade, then read each skipped version's §5.2.x notes.
+3. Backups: manual §3.7 — `npm run backup` (database dump, settings, uploads folder; `--no-uploads` to skip uploads). Uploaded files live on disk (`VBA_UPLOADS_DIR`, default `.data`), not in Postgres. Upgrades: manual §5.2 — every upgrade runs `npm run db:migrate`. The install must be on VBA 1.0.43 or newer to take the newest version (since VBA 1.0.45): from there, skip straight to the newest in one upgrade, then read each skipped version's §5.2.x notes. An older install upgrades to 1.0.43 first and is started once (manual §5.2.43); `db:migrate` refuses it otherwise and changes nothing. Full steps: skill `business_admin_operate`, Operate step 3.
 4. Stale UI / local enhance: `docs/ops/WORKING_WITH_VBA.md` (forms, listings, Spatial Twin, rebuild + restart).
 5. First install on a new host (Orient said not installed, PU agreed): manual §2.8 — provision → deploy artifact → env + empty durable store → migrations + **system seed** → first admin human + COA agent → smoke → change both passwords.
 6. Host Organization migrate: `scripts/migrate_agi_org.mjs` requires `--primary-source-org-id` to apply; extra own Wave businesses become Orgs (not Branch); it copies credential configuration (never prints it). Do **not** disable the built-in AGi Org module unless the Primary User has asked, after VBA is the system of record. The script **refuses** `--disable-host-org` unless the PU has asked. If both sides have production data, the agent team must merge after apply.

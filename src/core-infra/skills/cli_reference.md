@@ -60,7 +60,7 @@ agictl system security blacklist add|remove|list [uid] # (STUB: does nothing yet
 agictl system sync-profiles                           # Refresh PU + connection profiles from VersaVoice (Lifeline, per [versavoice] profile_sync: daily / weekly / monthly)
 agictl system sync-instance --status                  # Last-fired + Sync to VV interval (no API). Check before any full run.
 agictl system sync-instance                           # Push instance mirror; pull PU package + sudo decisions. Automatic — do not loop.
-agictl system vacuum                                  # Compact all system databases (VACUUM) — safe anytime
+agictl system vacuum                                  # VACUUM agents, messages, tasks, cycles, knowledge and checkpoint databases — safe anytime
 ```
 
 **Instance sync** is automatic: Lifeline runs it after inbox retrieval and on the PU **Sync to VV** schedule (agitop **Retrieve Messages & Sync** / `--force` also). COA-only for a **rare** full run: if the PU just approved a package in VersaVoice and `--status` `lastSyncedAt` is still before that approval — run once, then stop. Sub-agents do not run it. Do not use `system config get` with no key (dumps the API token).
@@ -116,7 +116,7 @@ agictl agent ensure-protected                         # Self-heal: prevent coa/w
 agictl agent toggle-comms <name>                      # Toggle external comms gate (Primary User only)
 agictl agent deploy-skills <name>                     # Re-deploy system skills to sub-agent (root)
 agictl agent share-skill <skill.md> [--agent NAME]    # Share custom skill to sub-agents (root)
-agictl agent set-duties <name> <file>                 # Copy duties → /var/lib/versa-agi/<name>/duties.md (root; only writer)
+agictl agent set-duties <name> <file>                 # Copy duties → /var/lib/versa-agi/agents/<name>/duties.md (root; only writer)
 agictl agent get-active                               # Pipe format for Lifeline (22 fields — see below)
 ```
 
@@ -140,7 +140,7 @@ Empty temperature/reasoning fields mean inherit from model/provider/system layer
 2. `agictl agent list-roles` → pick role
 3. `agictl agent add <name> --role <id>` → creates DB record (inactive, pending)
 4. Notify Primary User → they approve via **agitop dashboard** (Approve & Provision button)
-5. Post-approval: COA authors duties markdown → `sudo agictl agent set-duties <name> <file>` → writes `/var/lib/versa-agi/<name>/duties.md` (Lifeline injects this; home `/.agent/duties.md` is not live)
+5. Post-approval: COA authors duties markdown → `sudo agictl agent set-duties <name> <file>` → writes `/var/lib/versa-agi/agents/<name>/duties.md` (Lifeline injects this; home `/.agent/duties.md` is not live)
 
 > **Idempotent Repair**: If a sub-agent's local environment becomes corrupted or missing directories, you (or the Primary User) can run `sudo agictl agent approve <name> --force` to retroactively repair missing OS scaffold directories, securely apply `chown`/`chmod` permissions, and repair SSH keys without resetting their database state.
 
@@ -284,7 +284,7 @@ agictl message conversation-context <sub_account_uid> [sponsor_uid]  # Build con
 | Flag | Type | Accepts | Behavior |
 |---|---|---|---|
 | `--media` | File path | Repeatable | A picture: JPEG, PNG, GIF, WebP or HEIC, 20 MB each. Uploaded, then attached |
-| `--file` | File path | Repeatable | A file to keep or open elsewhere: PDF, Word, Excel, CSV, JSON, INI, TXT, Markdown or ZIP, 20 MB each. The same option as `--media` |
+| `--file` | File path | Repeatable | A file to keep or open elsewhere: PDF, Word, Excel, CSV, JSON, INI, TXT, Markdown or ZIP, 20 MB each; or an audio file: MP3, M4A, AAC, WAV, OGG, Opus or FLAC, 20 MB each. The same option as `--media` |
 | `--markdown` | File path | Repeatable | A text file written as Markdown, 5 MB each. Its text is sent with the message; the file name is the title shown |
 | `--url` | Web address | Repeatable | Starts with `http://` or `https://` |
 
@@ -495,6 +495,31 @@ agictl search set-key brave off                       # Remove a key (also: exa 
 
 **Harness Integration**: The harness conditionally registers the `agictl_search` tool at startup based on `_is_search_enabled()`. When `enabled=false`, agents cannot use search.
 
+### Knowledge collections (documents you were given)
+
+Load `knowledge_search.md` before adding a document or changing anything about embeddings. In a work cycle the tool is `agictl_knowledge`. You manage; other agents search and read what you share with them.
+
+```bash
+agictl knowledge formats                              # Which kinds of file can be a document
+agictl knowledge create <name> --about "<text>" --share none   # An empty collection (share: none, all, or agent names)
+agictl knowledge add <name> "<file>" "<file>"         # Add documents by file name, never a folder; refused files are named
+agictl knowledge search "<question>" --collection <name>  # Passages that fit, with document and page
+agictl knowledge page <name> <document> 12-13         # Read whole pages; add --image for a picture of a PDF page
+agictl knowledge list                                 # The collections
+agictl knowledge files <name>                         # The documents of one
+agictl knowledge refresh <name>                       # Read again the documents whose file changed
+agictl knowledge drop <name> <document>               # Take one document out (the file stays)
+agictl knowledge update <name> --about "<text>" --share all   # Change the description or who may search it
+agictl knowledge remove <name>                        # Forget a collection (the files stay)
+agictl knowledge status                               # The store: size, collections, documents, files unchanged/changed/missing, embeddings
+agictl knowledge vacuum                               # Give back the space left by what was removed (VACUUM)
+agictl knowledge embedding status                     # The embedding model and how much is embedded
+agictl knowledge embedding models                     # The provider's models: shipped first, then open weights (run locally too)
+agictl knowledge embedding set [<model>]              # Choose it; no name = the shipped model (ask the Primary User first: text goes to the provider)
+agictl knowledge embed                                # Make the vectors that are missing
+agictl knowledge embedding off                        # Back to search by words only
+```
+
 ## 12. execute — Code Execution
 
 ```bash
@@ -633,6 +658,7 @@ Shipped call-capable keys live in `models.ini [catalog_live_call]`, best first: 
 
 ```bash
 agictl provider list [--table]                        # Providers + enabled state
+agictl provider balance [--refresh]                   # Credit left on OpenRouter / xAI (only with a management key the PU entered); PU and COA
 agictl provider add <slug> --label "<name>" --class <ChatX> [--enable|--disable]
 agictl provider update <slug> [--label] [--class <ChatX>] [--enable|--disable]
 agictl provider enable <slug>                         # Its models become routable (once a key is present)

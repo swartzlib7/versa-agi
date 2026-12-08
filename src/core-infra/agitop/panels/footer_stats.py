@@ -289,8 +289,10 @@ class FooterStatsPanel(Static):
         self.tasks_reader = tasks_reader
 
     def compose(self) -> ComposeResult:
+        from agitop.panels.balances import CreditLink
         with Horizontal(id="footer-row"):
             yield FooterStatsLabel(id="footer-label")
+            yield CreditLink("", id="footer-credit-link")
             yield ResetLink(self.agent_reader, id="footer-reset-link")
             yield SessionLink(self.agent_reader, id="footer-session-link")
 
@@ -330,6 +332,18 @@ class FooterStatsPanel(Static):
             f"GAMES: [bold]{games_count}[/]    │    "
             f"AWARE: [bold]{awareness_count}[/]"
         )
+
+        # Credit left on OpenRouter and xAI (state_provider_balances.md): the last check, and a new
+        # one started in the background when it is older than [balances] check_minutes.
+        credit = ""
+        try:
+            from agitop.panels import balances
+            keys, settings, view = balances.snapshot()
+            balances.start_check_if_due(keys, settings)
+            credit = balances.credit_text(view)
+        except Exception:  # noqa: BLE001 — the rest of the footer must still show
+            credit = ""
+        self.query_one("#footer-credit-link").update(credit)
 
         # Reset link text
         self.query_one("#footer-reset-link").update("  │  [bold u]Reset[/]")

@@ -26,7 +26,8 @@ agictl message send <RECIPIENT_UID> "The script is ready. I attached it with the
 | Something to read or copy: code, a command, a log, a report, a short table | `--markdown <path>` | A text file written as Markdown; 5 MB each |
 | A file to keep or open in another program: PDF, Word, Excel, CSV, JSON, INI, TXT, ZIP | `--file <path>` | 20 MB each |
 | A web page | `--url <link>` | Starts with `http://` or `https://` |
-| Anything else: audio, video, a program, another kind of archive | — | Cannot be attached. Say what the file is and where it is |
+| An audio file: a recording, a voice note, music | `--file <path>` | MP3, M4A, AAC, WAV, OGG, Opus or FLAC; 20 MB each |
+| Anything else: video, a program, another kind of archive | — | Cannot be attached. Say what the file is and where it is |
 
 - **Write the Markdown file as Markdown:** code inside a fenced code block, data as a table, headings for sections. To send a script or a log, put its content in a `.md` file this way; a raw script cannot be attached.
 - **Read here or open elsewhere?** What the person reads in the chat goes in `--markdown`. What they keep or open in another program (a PDF to sign, a spreadsheet, a ZIP) goes in `--file`.

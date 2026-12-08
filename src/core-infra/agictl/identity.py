@@ -1,4 +1,6 @@
 
+import agent_paths
+import system_accounts
 import db_connect
 import hashlib
 import os
@@ -281,7 +283,9 @@ def provision_identity(
     norm_email = _normalize_install_email(install_email)
 
     # ── Config-Level Duplicate Guard ─────────────────────
-    config_file = f"/etc/versa-agi/{agent_user}_config.json"
+    # From the agent's name, never from the account name it was asked for by:
+    # `agi-clerk` and `clerk` are one agent with one config.
+    config_file = agent_paths.config_file(agent_row["name"])
     existing_id = None
     config_data = {}
 
@@ -489,7 +493,7 @@ def _write_identity(sub_id, status, config_data, config_file, agents_db, fn, ln,
     if agent_user:
         import subprocess
         # The config holds the VersaVoice API token: watchdog only.
-        subprocess.run(["chown", "watchdog:watchdog", config_file], check=False)
+        subprocess.run(["chown", system_accounts.owned_by_watchdog(), config_file], check=False)
         subprocess.run(["chmod", "600", config_file], check=False)
 
     console.print(f"Wrote identity + sub_account_id to {config_file}")

@@ -70,7 +70,7 @@ fi
 
 # Product semver — do not name this VERSION. detect_os / install_acceptance
 # source /etc/os-release which sets Ubuntu's VERSION= (e.g. "24.04.4 LTS …").
-PRODUCT_VERSION="3.10.7"
+PRODUCT_VERSION="3.13.0"
 _VERSION_FILE="${SCRIPT_DIR_EARLY}/core-infra/VERSION"
 if [ -f "${_VERSION_FILE}" ]; then
   PRODUCT_VERSION="$(tr -d '[:space:]' < "${_VERSION_FILE}")"
@@ -152,6 +152,9 @@ require_linux 2>/dev/null || true
 # ─── Configuration ──────────────────────────────────
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SRC_CORE_INFRA="${SCRIPT_DIR}/core-infra"
+# Where an agent's files are (state_agent_folders.md): never built by hand here.
+# shellcheck source=core-infra/scripts/agent_paths.sh
+source "${SRC_CORE_INFRA}/scripts/agent_paths.sh"
 SRC_COA_ENV="${SCRIPT_DIR}/coa-env"
 
 # Repo-tree configs (next to setup.sh) are Primary User–owned. setup runs as root
@@ -850,6 +853,28 @@ if [ "${UPDATE_MODE}" = true ]; then
 
 fi  # end UPDATE_MODE preamble
 
+# ─── Agent folders (3.13) ─────────────────────────────
+# Before 3.13 a further agent's files were beside the system's own. This moves
+# them into the agents/ folders (state_agent_folders.md §6). It is here:
+#   • after the update backup, which so holds the old layout to go back to;
+#   • before any new code is deployed, so nothing new starts on the old layout;
+#   • outside the update block, so a full install over an existing one does it too.
+# The copy in the repo runs: the deployed one is still the old version. It holds
+# Lifeline, the link service and every agent's cycle itself while it moves, and
+# leaves Lifeline and the link service off: the old ones do not know the new
+# folders. Setup starts both again further down, from the new code. A new
+# machine, and a machine already moved, have nothing to move and nothing is held.
+section "Agent folders"
+_MIGRATE_OPTS=(--grace "${GRACE_PERIOD}" --leave-link-stopped --keep-lifeline-held)
+[ "${DRY_RUN}" = true ] && _MIGRATE_OPTS+=(--dry-run)
+_MIGRATE_RC=0
+bash "${SRC_CORE_INFRA}/scripts/migrate_agent_folders.sh" "${_MIGRATE_OPTS[@]}" || _MIGRATE_RC=$?
+if [ "${_MIGRATE_RC}" -ne 0 ]; then
+  error "Some agent files could not be moved into the agents/ folders (each is named above, marked NOT MOVED). Nothing new was deployed and the old version is still installed. Put right what is named, then run this again; what was already moved is left alone."
+fi
+ok "Agent folders in place"
+echo ""
+
 # ── Shared: Inference Server Ready banner (server install + update) ──
 print_inference_server_ready_banner() {
   local _SRV_STATE="/etc/versa-agi/server_config.json"
@@ -964,6 +989,8 @@ _VERSA_LIB_SHARED_PY=(
   agent_limits.py
   local_time.py
   ide_probe.py
+  agent_paths.py
+  system_accounts.py
 )
 
 _deploy_server_agictl_shared_py() {
@@ -1608,7 +1635,6 @@ deploy_repo() {
     # Sync files but preserve runtime state, credentials, and data
     rsync -a \
       --exclude='.git' \
-      --exclude='agent_memory.db' \
       --exclude='*.lock' \
       --exclude='.env' \
       "${src}/" "${dest}/"
@@ -1848,7 +1874,7 @@ if [ -f "${AGENTS_INIT}" ]; then
        ('watchdog', '${WATCHDOG_USER}', '${WATCHDOG_HOME}', 'System Watchdog',
         NULL, NULL,
         ${INI_AGENT_TIMEOUT}, ${INI_RUNAWAY_THRESHOLD}, 400, 5000, 1, 25, 0, 1, 'setup');"
-  ok "agents.db initialized at ${AGENTS_DB} (watchdog:${COA_USER} 640)"
+  ok "agents.db initialized at ${AGENTS_DB} (${WATCHDOG_USER}:${COA_USER} 640)"
 else
   error "agents.db init script not found at ${AGENTS_INIT}"
 fi
@@ -1860,7 +1886,7 @@ if [ -f "${MESSAGES_INIT}" ]; then
   bash "${MESSAGES_INIT}" "${MESSAGES_DB}"
   chown "${WATCHDOG_USER}:${COA_USER}" "${MESSAGES_DB}"
   chmod 640 "${MESSAGES_DB}"
-  ok "messages.db initialized at ${MESSAGES_DB} (watchdog:${COA_USER} 640)"
+  ok "messages.db initialized at ${MESSAGES_DB} (${WATCHDOG_USER}:${COA_USER} 640)"
 else
   error "messages.db init script not found at ${MESSAGES_INIT}"
 fi
@@ -2160,6 +2186,11 @@ chown "${WATCHDOG_USER}:${WATCHDOG_USER}" "${SECURITY_DIR}" "${POISE_DIR}"
 chown "${WATCHDOG_USER}:${COA_USER}" "${SECURITY_DIR}/vault"
 chmod 751 "${SECURITY_DIR}"
 chmod 750 "${POISE_DIR}" "${SECURITY_DIR}/vault"
+# Further agents' key files, configs and poise: their own folders, apart from
+# the system's files. Watchdog alone (apply_system_permissions asserts it again).
+mkdir -p "$(agent_etc_agents_dir)" "$(agent_poise_agents_dir)"
+chown "${WATCHDOG_USER}:${WATCHDOG_USER}" "$(agent_etc_agents_dir)" "$(agent_poise_agents_dir)"
+chmod 750 "$(agent_etc_agents_dir)" "$(agent_poise_agents_dir)"
 ok "Created ${SECURITY_DIR}/ directory structure"
 
 # Deploy poise to /etc/versa-agi/poise/coa.md
@@ -2219,7 +2250,7 @@ if [ -f "${POISE_SOURCE}" ]; then
     sed -i "s/{vv_id}/discoverable/g" "${POISE_DEST}"
   fi
 
-  ok "Poise deployed → ${POISE_DEST} (watchdog:watchdog 640)"
+  ok "Poise deployed → ${POISE_DEST} (${WATCHDOG_USER}:${WATCHDOG_USER} 640)"
 fi
 
 # Deploy task protocol to /etc/versa-agi/poise/task_protocol.md
@@ -2229,7 +2260,7 @@ if [ -f "${TASK_PROTOCOL_SOURCE}" ]; then
   cp "${TASK_PROTOCOL_SOURCE}" "${TASK_PROTOCOL_DEST}"
   chown "${WATCHDOG_USER}:${WATCHDOG_USER}" "${TASK_PROTOCOL_DEST}"
   chmod 640 "${TASK_PROTOCOL_DEST}"
-  ok "Task protocol deployed → ${TASK_PROTOCOL_DEST} (watchdog:watchdog 640)"
+  ok "Task protocol deployed → ${TASK_PROTOCOL_DEST} (${WATCHDOG_USER}:${WATCHDOG_USER} 640)"
 fi
 
 # Deploy IDE session template (inlined into versa-agi_ide.md — not a skill)
@@ -2239,7 +2270,7 @@ if [ -f "${IDE_SESSION_SOURCE}" ]; then
   cp "${IDE_SESSION_SOURCE}" "${IDE_SESSION_DEST}"
   chown "${WATCHDOG_USER}:${WATCHDOG_USER}" "${IDE_SESSION_DEST}"
   chmod 640 "${IDE_SESSION_DEST}"
-  ok "IDE session template deployed → ${IDE_SESSION_DEST} (watchdog:watchdog 640)"
+  ok "IDE session template deployed → ${IDE_SESSION_DEST} (${WATCHDOG_USER}:${WATCHDOG_USER} 640)"
 fi
 
 # IDE door template — live /home/coa/coa-env/AGENTS.md exists only while mode is on.
@@ -2273,7 +2304,7 @@ elif [ "${_IDE_ON}" = true ] && [ -f "${IDE_AGENTS_TEMPLATE}" ]; then
   chmod 644 "${_IDE_LIVE_DOOR}"
   ok "IDE door present (mode is on)"
 else
-  rm -f "${_IDE_LIVE_DOOR}" /home/coa/AGENTS.md
+  rm -f "${_IDE_LIVE_DOOR}" "/home/${COA_USER}/AGENTS.md"
   ok "IDE door removed (mode is off)"
 fi
 
@@ -2292,7 +2323,7 @@ if [ -f "${ANCHOR_SOURCE}" ]; then
   fi
   chown "${WATCHDOG_USER}:${WATCHDOG_USER}" "${ANCHOR_DEST}"
   chmod 640 "${ANCHOR_DEST}"
-  ok "Anchor template deployed → ${ANCHOR_DEST} (watchdog:watchdog 640)"
+  ok "Anchor template deployed → ${ANCHOR_DEST} (${WATCHDOG_USER}:${WATCHDOG_USER} 640)"
 fi
 
 # ─── Sub-Agent & Watchdog Poise Deployment (single location) ──
@@ -2380,6 +2411,9 @@ for admin_script in uninstall.sh rekey.sh backup.sh restore.sh update.sh; do
     fi
   fi
 done
+# rekey.sh and the shutdown guard read where an agent's files are from this file beside them.
+install -m 644 -o root -g root "${SRC_CORE_INFRA}/scripts/agent_paths.sh" "${LIB_DIR}/agent_paths.sh"
+install -m 644 -o root -g root "${SRC_CORE_INFRA}/scripts/system_accounts.sh" "${LIB_DIR}/system_accounts.sh"
 # Remove legacy versa-agi-patch symlink if present
 rm -f /usr/local/bin/versa-agi-patch 2>/dev/null || true
 ok "Administrative tooling → /usr/local/bin/ (uninstall, rekey, backup, update)"
@@ -2387,7 +2421,7 @@ ok "Administrative tooling → /usr/local/bin/ (uninstall, rekey, backup, update
 # Install agitop — Mission Control Dashboard (Python Textual)
 AGITOP_SCRIPT="${DEPLOYED_CORE_INFRA}/bin/agitop"
 AGITOP_VENV="/opt/versa-agi/venv"
-REQUIRED_PKGS="click rich textual psutil Pillow"
+REQUIRED_PKGS="click rich textual psutil Pillow sqlite-vec"
 if [ -f "${AGITOP_SCRIPT}" ]; then
   # Create Python venv if it doesn't exist
   if [ ! -d "${AGITOP_VENV}" ] || [ ! -x "${AGITOP_VENV}/bin/python3" ]; then
@@ -2697,7 +2731,7 @@ if [ -n "${VV_TOKEN:-}" ]; then
 
   # Run identity resolution natively through the Python data gateway
   if sudo -u "${WATCHDOG_USER}" \
-    AGICTL_CONFIG="/etc/versa-agi/${COA_USER}_config.json" \
+    AGICTL_CONFIG="$(agent_config_file coa)" \
     /usr/local/bin/agictl identity provision "${COA_USER}" \
     --token "${VV_TOKEN}" \
     --first-name "${INI_AGENT_FIRST_NAME}" \
@@ -2815,7 +2849,7 @@ chmod 755 "${CYCLES_DIR}"
 ok "Cycles dir created at ${CYCLES_DIR} (coa-owned)"
 
 
-ok ".agent/ set (coa:agi_agents 775, skills locked, cycles externalized)"
+ok ".agent/ set (${COA_USER}:agi_agents 775, skills locked, cycles externalized)"
 
 # Create workspace/ at COA root for project clones (coa-owned, group-writable)
 mkdir -p "${DEPLOYED_COA_ENV}/workspace"
@@ -2962,7 +2996,7 @@ if [ -f "${AGICTL_PATH}" ]; then
   AGI_TOOLS_ID=$(sqlite3 "${TASKS_DB}" "SELECT id FROM projects WHERE name='AGi-Tools' LIMIT 1;" 2>/dev/null || true)
   # Assign COA explicitly to map their workspace symlink
   if [ -n "${AGI_TOOLS_ID}" ]; then
-    sudo -u "${WATCHDOG_USER}" "${AGICTL_PATH}" project assign "${AGI_TOOLS_ID}" --agent "${COA_USER}" >/dev/null 2>&1 || true
+    sudo -u "${WATCHDOG_USER}" "${AGICTL_PATH}" project assign "${AGI_TOOLS_ID}" --agent "${AGENT_COA_NAME}" >/dev/null 2>&1 || true
   fi
   ok "AGi-Tools shared repository seeded"
 
@@ -3017,7 +3051,7 @@ if [ -f "${AGICTL_PATH}" ]; then
         sudo -u "${WATCHDOG_USER}" "${AGICTL_PATH}" project update "${VAS_ID}" \
           --dir "${VAS_NAME}" --platform github --type git >/dev/null 2>&1 || true
         sudo -u "${WATCHDOG_USER}" "${AGICTL_PATH}" project assign "${VAS_ID}" \
-          --agent "${COA_USER}" >/dev/null 2>&1 || true
+          --agent "${AGENT_COA_NAME}" >/dev/null 2>&1 || true
         ok "Versa-BusinessAdmin project seeded (COA)"
         if [ -f "${TASKS_DB}" ]; then
           VAS_OFFER_DESC="Ask the Primary User whether they would like Versa - Business Admin (project Versa-BusinessAdmin) installed and configured. The shipped GitHub project is assigned to you. Do not clone extra copies or deploy until they agree. Procedure is shipped skill business_admin — load .agent/skills/business_admin.md before any install/configure work."
@@ -3055,7 +3089,7 @@ if [ -f "${AGICTL_PATH}" ]; then
   # agi_agents targets + agictl-as-root (no arbitrary root commands).
   if [ -f "${AGENTS_DB}" ]; then
     EXISTING_SUB_AGENTS=$(sqlite3 "${AGENTS_DB}" \
-      "SELECT name FROM agents WHERE name NOT IN ('${COA_USER}','watchdog');" 2>/dev/null || true)
+      "SELECT name FROM agents WHERE name NOT IN ('${AGENT_COA_NAME}','${AGENT_SYSTEM_ROW}');" 2>/dev/null || true)
     if [ -n "${EXISTING_SUB_AGENTS}" ]; then
       while IFS= read -r SUB_AGENT; do
         [ -z "${SUB_AGENT}" ] && continue
@@ -3128,7 +3162,9 @@ configure_ai_auth() {
   local workspace=$2
   local home_dir
   home_dir=$(eval echo "~${user}")
-  local env_file="/etc/versa-agi/${user}.env"
+  # COA's key file, whatever its account is called (this is only run for COA).
+  local env_file
+  env_file="$(agent_env_file coa)"
   local bashrc="${home_dir}/.bashrc"
   local vault_dir="/etc/versa-agi/vault"
   local vault_creds="${vault_dir}/gcp-credentials.json"
@@ -3330,7 +3366,7 @@ BASHEOF"
   fi
 }
 
-  _gemini_env="/etc/versa-agi/${COA_USER}.env"
+  _gemini_env="$(agent_env_file coa)"
   # "Configured" = live credentials or a real (non-placeholder) API key in INI.
   _gemini_configured=false
   if gemini_credentials_present; then
@@ -3795,24 +3831,20 @@ if [ "${UPDATE_MODE}" = true ]; then
         sed -i '/^\[versavoice\]/,/^\[/{s|^api_token=.*|api_token='"${VV_TOKEN_UPDATE}"'|}' "${_ini_vv_file}" 2>/dev/null || true
       fi
     done
-    for agent_config in /etc/versa-agi/*_config.json; do
+    # COA's and every further agent's config: never the system's own *_config.json.
+    while IFS= read -r agent_config; do
       [ -f "${agent_config}" ] || continue
-      local_agent_name=$(basename "${agent_config}" _config.json)
+      local_agent_name=$(agent_name_from_config "${agent_config}")
       if jq -e '.versavoice' "${agent_config}" >/dev/null 2>&1; then
         jq --arg token "${VV_TOKEN_UPDATE}" '.versavoice.api_token = $token' \
           "${agent_config}" > "${agent_config}.tmp" && \
           mv "${agent_config}.tmp" "${agent_config}"
         ok "VV API token injected into ${local_agent_name}_config.json"
-        # Restore correct ownership: watchdog:{agent} 640 (System Design §IX)
-        if [ "${local_agent_name}" = "coa" ]; then
-          chown "${WATCHDOG_USER}:${COA_USER}" "${agent_config}"
-        else
-          chown "${WATCHDOG_USER}:${local_agent_name}" "${agent_config}" 2>/dev/null || \
-            chown "${WATCHDOG_USER}:${WATCHDOG_USER}" "${agent_config}"
-        fi
-        chmod 640 "${agent_config}"
+        # It holds the VersaVoice API token: watchdog alone, 600 (System Design §IX.2).
+        chown "${WATCHDOG_USER}:${WATCHDOG_USER}" "${agent_config}"
+        chmod 600 "${agent_config}"
       fi
-    done
+    done < <(agent_config_files)
   fi
   echo ""
 
@@ -4343,7 +4375,11 @@ if [ -f "${SENTINEL_UNIT_SRC}" ]; then
   chown "${WATCHDOG_USER}:${WATCHDOG_USER}" /var/log/versa-agi-sentinel.log
 
   # Install systemd unit
-  cp "${SENTINEL_UNIT_SRC}" "${SENTINEL_UNIT_DEST}"
+  # The unit in the repo names the default account; write the configured one.
+  sed -e "s|^User=.*|User=${WATCHDOG_USER}|" -e "s|^Group=.*|Group=${WATCHDOG_USER}|" \
+      -e "s|^ExecStart=.*|ExecStart=${DEPLOYED_CORE_INFRA}/sentinel.sh|" \
+      "${SENTINEL_UNIT_SRC}" > "${SENTINEL_UNIT_DEST}"
+  chmod 644 "${SENTINEL_UNIT_DEST}"
   systemctl daemon-reload
 
   # Check INI for sentinel mode
@@ -4460,6 +4496,15 @@ case "${_RCLONE_RC}" in
   1) ok "${SHIPPED_TOOL_NOTE} already installed" ;;
   *) warn "rclone not installed: ${SHIPPED_TOOL_NOTE}. An agent can request it when it is needed" ;;
 esac
+# pdftotext and pdftoppm (poppler-utils): how a PDF in a knowledge collection is
+# read and how one of its pages becomes a picture (state_knowledge_search.md).
+if command -v pdftotext &>/dev/null && command -v pdftoppm &>/dev/null; then
+  ok "poppler-utils already installed (PDFs in knowledge collections)"
+elif command -v apt-get &>/dev/null && apt-get install -y -qq poppler-utils > /dev/null 2>&1 && command -v pdftotext &>/dev/null; then
+  ok "poppler-utils installed (PDFs in knowledge collections)"
+else
+  warn "poppler-utils not installed — a knowledge collection can hold text and Markdown, not PDFs. An agent can request the package"
+fi
 _GH_RC=0
 install_gh "${SRC_CORE_INFRA}/config/shipped_tools.ini" || _GH_RC=$?
 case "${_GH_RC}" in
@@ -4482,6 +4527,12 @@ migrate_legacy_infra_files() {
     sed -i '/^GEMINI_PASSTHROUGH_KEY=/d' "${new_env}" 2>/dev/null || true
   fi
   rm -f "/etc/versa-agi/inference_endpoint_config.yaml" 2>/dev/null || true
+  # agent_memory.db was each agent's database before messages.db, tasks.db and
+  # cycles.db. Nothing reads it; an install from then can still have the file.
+  local old_dir
+  while IFS= read -r old_dir; do
+    rm -f "${old_dir}/agent_memory.db" "${old_dir}/agent_memory.db-wal" "${old_dir}/agent_memory.db-shm" 2>/dev/null || true
+  done < <(agent_state_dirs)
   retire_litellm_proxy
 }
 
@@ -4567,29 +4618,31 @@ apply_system_permissions() {
   [ -f "/etc/versa-agi/install-acceptance.json" ] && chown "${WATCHDOG_USER}:${WATCHDOG_USER}" /etc/versa-agi/install-acceptance.json && chmod 640 /etc/versa-agi/install-acceptance.json
   [ -f "/etc/versa-agi/registration.conf" ]     && chown "${WATCHDOG_USER}:${WATCHDOG_USER}" /etc/versa-agi/registration.conf && chmod 640 /etc/versa-agi/registration.conf
   [ -f "/etc/versa-agi/provider_keys.env" ]       && chown "${WATCHDOG_USER}:${WATCHDOG_USER}" /etc/versa-agi/provider_keys.env && chmod 600 /etc/versa-agi/provider_keys.env
+  # Management keys, read only by `agictl provider balance`; never loaded into an agent (state_provider_balances.md)
+  [ -f "/etc/versa-agi/balance_keys.env" ]        && chown "${WATCHDOG_USER}:${WATCHDOG_USER}" /etc/versa-agi/balance_keys.env && chmod 600 /etc/versa-agi/balance_keys.env
+  [ -f "/var/lib/versa-agi/provider-balances.json" ] && chown "${WATCHDOG_USER}:${WATCHDOG_USER}" /var/lib/versa-agi/provider-balances.json && chmod 600 /var/lib/versa-agi/provider-balances.json
   # paths.env: watchdog:coa 644 (readable by all — sourced by lifeline, agitop, sentinel)
   [ -f "/etc/versa-agi/paths.env" ]       && chown "${WATCHDOG_USER}:${COA_USER}" /etc/versa-agi/paths.env && chmod 644 /etc/versa-agi/paths.env
-  # Agent .env files: watchdog alone, 600 (skip paths.env and provider_keys.env)
-  for env_file in /etc/versa-agi/*.env; do
-    [ -f "${env_file}" ] || continue
-    case "$(basename "${env_file}")" in
-      paths.env|provider_keys.env|inference_endpoint.env) continue ;;
-    esac
+  # The folders that hold further agents' key files, configs and poise: watchdog alone.
+  local _agents_dir
+  for _agents_dir in "$(agent_etc_agents_dir)" "$(agent_poise_agents_dir)"; do
+    mkdir -p "${_agents_dir}"
+    chown "${WATCHDOG_USER}:${WATCHDOG_USER}" "${_agents_dir}" && chmod 750 "${_agents_dir}"
+  done
+  # Agent key files (COA's and every further agent's): watchdog alone, 600.
+  # The system's own key files are not in this list; each has its own line.
+  local env_file
+  while IFS= read -r env_file; do
     chown "${WATCHDOG_USER}:${WATCHDOG_USER}" "${env_file}" && chmod 600 "${env_file}"
-  done
-  # Sub-agent configs: watchdog alone, 600
-  for sa_config in /etc/versa-agi/*_config.json; do
-    [ -f "${sa_config}" ] || continue
-    local sa_name
-    sa_name=$(basename "${sa_config}" _config.json)
-    [ "${sa_name}" = "coa" ] && continue  # COA handled above
-    # Resolve os_user from agents.db
-    local sa_os_user
-    sa_os_user=$(sqlite3 "${AGENTS_DB}" "SELECT os_user FROM agents WHERE name='${sa_name}';" 2>/dev/null || true)
-    if [ -n "${sa_os_user}" ] && getent passwd "${sa_os_user}" &>/dev/null; then
-      chown "${WATCHDOG_USER}:${WATCHDOG_USER}" "${sa_config}" && chmod 600 "${sa_config}"
-    fi
-  done
+  done < <(agent_env_files)
+  # Agent configs (they hold the VersaVoice API token): watchdog alone, 600.
+  local sa_config
+  while IFS= read -r sa_config; do
+    chown "${WATCHDOG_USER}:${WATCHDOG_USER}" "${sa_config}" && chmod 600 "${sa_config}"
+  done < <(agent_config_files)
+  # Further agents' poise: watchdog alone, 640 (Lifeline reads it).
+  find "$(agent_poise_agents_dir)" -maxdepth 1 -type f -name '*.md' \
+    -exec chown "${WATCHDOG_USER}:${WATCHDOG_USER}" {} + -exec chmod 640 {} + 2>/dev/null || true
   # Poise root: watchdog:watchdog 750 (coa.md, task_protocol.md)
   [ -d "/etc/versa-agi/poise" ]   && chown "${WATCHDOG_USER}:${WATCHDOG_USER}" /etc/versa-agi/poise && chmod 750 /etc/versa-agi/poise
   [ -f "/etc/versa-agi/poise/coa.md" ]            && chown "${WATCHDOG_USER}:${WATCHDOG_USER}" /etc/versa-agi/poise/coa.md && chmod 640 /etc/versa-agi/poise/coa.md
@@ -4607,6 +4660,11 @@ apply_system_permissions() {
   # §1. /var/lib/versa-agi/ — Persistent Data
   # ──────────────────────────────────────────────────────
   [ -d "/var/lib/versa-agi" ]                   && chown "${WATCHDOG_USER}:${WATCHDOG_USER}" /var/lib/versa-agi && chmod 755 /var/lib/versa-agi
+  # The folder that holds every further agent's data folder. Watchdog makes and
+  # fills it; an agent only passes through to its own folder (750, its own
+  # group), so no agent can list the others or enter theirs.
+  mkdir -p "$(agent_state_agents_dir)"
+  chown "${WATCHDOG_USER}:agi_agents" "$(agent_state_agents_dir)" && chmod 710 "$(agent_state_agents_dir)"
   [ -f "/var/lib/versa-agi/agents.db" ]         && chown "${WATCHDOG_USER}:${COA_USER}" /var/lib/versa-agi/agents.db && chmod 640 /var/lib/versa-agi/agents.db
   [ -f "/var/lib/versa-agi/messages.db" ]       && chown "${WATCHDOG_USER}:${COA_USER}" /var/lib/versa-agi/messages.db && chmod 640 /var/lib/versa-agi/messages.db
   # No agent account writes a database: only watchdog does, through agictl
@@ -4623,15 +4681,20 @@ apply_system_permissions() {
   # setgid: a file Lifeline writes there takes agi_agents, whatever watchdog's
   # own group is (on a normal install that is a group no agent is in).
   mkdir -p /var/lib/versa-agi/coa/run
-  for _run in /var/lib/versa-agi/*/run; do
+  local _state_dir _run
+  while IFS= read -r _state_dir; do
+    _run="${_state_dir}/run"
     [ -d "${_run}" ] && chown -R "${WATCHDOG_USER}:agi_agents" "${_run}" && chmod 2750 "${_run}"
-  done
+  done < <(agent_state_dirs)
+  # Knowledge collections: the index of the documents COA was given (agictl
+  # knowledge; watchdog only, it holds the documents' text).
+  mkdir -p /var/lib/versa-agi/knowledge
+  chown -R "${WATCHDOG_USER}:${WATCHDOG_USER}" /var/lib/versa-agi/knowledge && chmod 700 /var/lib/versa-agi/knowledge
   # Web search answers kept for a few minutes (agictl search web; watchdog only).
   mkdir -p /var/lib/versa-agi/search-cache
   chown -R "${WATCHDOG_USER}:${WATCHDOG_USER}" /var/lib/versa-agi/search-cache && chmod 700 /var/lib/versa-agi/search-cache
   mkdir -p "/var/lib/versa-agi/coa/view-cache"
   chown "${COA_USER}:${COA_USER}" /var/lib/versa-agi/coa/view-cache && chmod 770 /var/lib/versa-agi/coa/view-cache
-  [ -f "/var/lib/versa-agi/coa/agent_memory.db" ] && chown "${COA_USER}:${COA_USER}" /var/lib/versa-agi/coa/agent_memory.db && chmod 660 /var/lib/versa-agi/coa/agent_memory.db
   # Utility Models — config/staging. The runner elevates to watchdog (provider-key
   # injection), so watchdog owns; group is agi_agents (a Utility Task may be
   # assigned to ANY agent), so the whole fleet is consistent — coa keeps access
@@ -4788,10 +4851,11 @@ apply_system_permissions() {
       # .agent/skills/ — shipped 440; agent-authored 664/2775 (same rule as COA)
       normalize_agent_skills "${ahome}/.agent/skills" "${os_user}"
       [ -d "${ahome}/workspace" ]     && chown "${os_user}:agi_agents" "${ahome}/workspace" && chmod 2770 "${ahome}/workspace"
-      # §IX.2 /var/lib/versa-agi/{name}/ — agent data directory
+      # §IX.2 the agent's data folder (under agents/, apart from the system's folders)
       # Parent dir: watchdog-traversable. cycles/ + view-cache/: agent-writable.
       # poise + duties: watchdog-readable (lifeline cat's poise for system.md).
-      local vdata="/var/lib/versa-agi/${agent}"
+      local vdata
+      vdata="$(agent_state_dir "${agent}")" || continue
       mkdir -p "${vdata}/cycles" "${vdata}/view-cache"
       if [ -d "${vdata}" ]; then
         chown "${WATCHDOG_USER}:${os_user}" "${vdata}" && chmod 750 "${vdata}"
@@ -4891,6 +4955,51 @@ if [ "${UPDATE_MODE}" = true ]; then
   fi
 fi
 
+# ─── Update: web search settings and image ───────────
+# Step 9d runs the SearXNG provider on a new install only (it sits inside the
+# UPDATE_MODE=false guard of Step 9). Until 3.10.7 nothing ran it on an update,
+# so an existing install kept the search settings it was installed with: the
+# engine changes of 3.8.0 never reached it (state_web_access.md WEB-13).
+#
+# On an update the same script refreshes a search service that is already
+# there: settings.yml is written again, the image is pulled, and the container
+# is recreated when either changed. It does not install Docker or a first
+# container from here: that is the install step, or `sudo providers/searxng.sh`.
+#
+# It runs before the scheduler is resumed (U5): recreating the container takes
+# the search service away for some seconds, and no agent should be in a cycle
+# then. Until 3.13.0 it ran after U5.
+# ── search refresh: begin ──
+refresh_search_on_update() {
+  local script="${SCRIPT_DIR}/providers/searxng.sh"
+  local settings="${SEARXNG_SETTINGS_FILE:-/etc/searxng/settings.yml}"
+  [ -f "${script}" ] || return 0
+  if [ "$(ini_get search enabled false)" != "true" ]; then
+    info "Web search is off ([search] enabled=false) — SearXNG left as it is"
+    return 0
+  fi
+  if ! command -v docker &>/dev/null; then
+    warn "Web search is on but Docker is not installed — to install it: sudo ${script}"
+    return 0
+  fi
+  if [ ! -f "${settings}" ] && ! docker ps -a --format '{{.Names}}' 2>/dev/null | grep -q '^searxng$'; then
+    warn "Web search is on but there is no SearXNG container here — to install it: sudo ${script}"
+    return 0
+  fi
+  if [ "${DRY_RUN:-false}" = true ]; then
+    dry "Would refresh SearXNG: settings.yml, image, container"
+    return 0
+  fi
+  VERSA_SETUP_PARENT=1 bash "${script}" \
+    || warn "SearXNG refresh failed — web search keeps its earlier settings. Try: sudo ${script}"
+}
+# ── search refresh: end ──
+if [ "${UPDATE_MODE}" = true ]; then
+  section "Update — Web Search"
+  refresh_search_on_update
+  echo ""
+fi
+
 # ═══════════════════════════════════════════════════════
 # U5: Resume CRON (--update only, with prompt)
 # Always ask on client --update (normal and Sentinel). Same position as a
@@ -4928,47 +5037,6 @@ if [ "${UPDATE_MODE}" = true ]; then
     echo -e "  ${DIM:-}To resume: sudo agitop → Controls → LIFELINE ON${RESET:-}"
     fi
   fi
-  echo ""
-fi
-
-# ─── Update: web search settings and image ───────────
-# Step 9d runs the SearXNG provider on a new install only (it sits inside the
-# UPDATE_MODE=false guard of Step 9). Until 3.10.7 nothing ran it on an update,
-# so an existing install kept the search settings it was installed with: the
-# engine changes of 3.8.0 never reached it (state_web_access.md WEB-13).
-#
-# On an update the same script refreshes a search service that is already
-# there: settings.yml is written again, the image is pulled, and the container
-# is recreated when either changed. It does not install Docker or a first
-# container from here: that is the install step, or `sudo providers/searxng.sh`.
-# ── search refresh: begin ──
-refresh_search_on_update() {
-  local script="${SCRIPT_DIR}/providers/searxng.sh"
-  local settings="${SEARXNG_SETTINGS_FILE:-/etc/searxng/settings.yml}"
-  [ -f "${script}" ] || return 0
-  if [ "$(ini_get search enabled false)" != "true" ]; then
-    info "Web search is off ([search] enabled=false) — SearXNG left as it is"
-    return 0
-  fi
-  if ! command -v docker &>/dev/null; then
-    warn "Web search is on but Docker is not installed — to install it: sudo ${script}"
-    return 0
-  fi
-  if [ ! -f "${settings}" ] && ! docker ps -a --format '{{.Names}}' 2>/dev/null | grep -q '^searxng$'; then
-    warn "Web search is on but there is no SearXNG container here — to install it: sudo ${script}"
-    return 0
-  fi
-  if [ "${DRY_RUN:-false}" = true ]; then
-    dry "Would refresh SearXNG: settings.yml, image, container"
-    return 0
-  fi
-  VERSA_SETUP_PARENT=1 bash "${script}" \
-    || warn "SearXNG refresh failed — web search keeps its earlier settings. Try: sudo ${script}"
-}
-# ── search refresh: end ──
-if [ "${UPDATE_MODE}" = true ]; then
-  section "Update — Web Search"
-  refresh_search_on_update
   echo ""
 fi
 

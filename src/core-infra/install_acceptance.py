@@ -18,6 +18,8 @@ import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 
+import system_accounts
+
 SETUP_INI = Path("/etc/versa-agi/setup.ini")
 SOURCE_SETUP_INI = Path(__file__).resolve().parent.parent / "setup.ini"
 REG_CONF = Path("/etc/versa-agi/registration.conf")
@@ -154,7 +156,7 @@ def save_status(data: dict) -> None:
         STATUS_JSON.chmod(0o640)
         import subprocess
         subprocess.run(
-            ["chown", "watchdog:watchdog", str(STATUS_JSON)],
+            ["chown", system_accounts.owned_by_watchdog(), str(STATUS_JSON)],
             check=False,
             capture_output=True,
         )

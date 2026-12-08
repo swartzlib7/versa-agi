@@ -6,6 +6,7 @@ import sys
 _CORE_INFRA = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 if _CORE_INFRA not in sys.path:
     sys.path.insert(0, _CORE_INFRA)
+import agent_paths  # noqa: E402
 import db_connect  # noqa: E402
 
 import subprocess
@@ -111,7 +112,7 @@ class CycleLogController:
 
     def _populate_select_options(self) -> None:
         options = [("Active / Latest Cycle Log", "active")]
-        cycles_dir = f"/var/lib/versa-agi/{self.agent_name}/cycles"
+        cycles_dir = _agent_cycles_dir(self.agent_name)
         for fname in _list_cycle_result_json_files(cycles_dir):
             ts_str = fname.replace("result_", "").replace(".json", "")
             try:
@@ -124,7 +125,7 @@ class CycleLogController:
                 label = f"Cycle Log: {fname}"
             options.append((label, f"log:{fname}"))
 
-        db_path = f"/var/lib/versa-agi/{self.agent_name}/cycles/checkpoints.db"
+        db_path = os.path.join(_agent_cycles_dir(self.agent_name), "checkpoints.db")
         try:
             if os.path.exists(db_path):
                 import sqlite3
@@ -181,7 +182,7 @@ class CycleLogController:
             self._active_thread_id = None
             self._is_live = False
             fname = value.split(":", 1)[1]
-            path = f"/var/lib/versa-agi/{self.agent_name}/cycles/{fname}"
+            path = os.path.join(_agent_cycles_dir(self.agent_name), fname)
             self._log_path = path
             content = self._read_file(path)
             self._full_content = content
@@ -197,7 +198,7 @@ class CycleLogController:
             self._load_thread_steps(thread_id)
 
     def _load_thread_steps(self, thread_id: str) -> None:
-        db_path = f"/var/lib/versa-agi/{self.agent_name}/cycles/checkpoints.db"
+        db_path = os.path.join(_agent_cycles_dir(self.agent_name), "checkpoints.db")
         log_widget = self.query_one("#cycle-log-body", RichLog)
         if not os.path.exists(db_path):
             log_widget.write("[red]Checkpoints database not found.[/]")
@@ -237,7 +238,7 @@ class CycleLogController:
         next_btn = self.query_one("#step-next", Button)
         prev_btn.disabled = step_idx <= 0
         next_btn.disabled = step_idx >= total_steps - 1
-        db_path = f"/var/lib/versa-agi/{self.agent_name}/cycles/checkpoints.db"
+        db_path = os.path.join(_agent_cycles_dir(self.agent_name), "checkpoints.db")
         log_widget = self.query_one("#cycle-log-body", RichLog)
         log_widget.clear()
         log_widget.auto_scroll = False
@@ -354,7 +355,7 @@ class CycleLogController:
         return False
 
     def _resolve_log_file(self) -> None:
-        cycles_dir = f"/var/lib/versa-agi/{self.agent_name}/cycles"
+        cycles_dir = _agent_cycles_dir(self.agent_name)
         self._is_live = self._check_harness_running()
         self._log_path = None
         result_files = _list_cycle_result_json_files(cycles_dir)
@@ -546,7 +547,7 @@ def _list_cycle_result_json_files(cycles_dir: str) -> list[str]:
 
 
 def _agent_cycles_dir(agent_name: str) -> str:
-    return f"/var/lib/versa-agi/{agent_name}/cycles"
+    return os.path.join(agent_paths.state_dir(agent_name), "cycles")
 
 
 def _is_purgeable_cycle_log(name: str) -> bool:

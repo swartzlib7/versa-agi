@@ -97,6 +97,61 @@ def _read_openrouter_key() -> str:
     return _read_env_key("OPENROUTER_API_KEY")
 
 
+def _read_management_keys() -> dict:
+    """Provider → management key (balance only), from balance_keys.env (state_provider_balances.md)."""
+    try:
+        import provider_balances
+        return provider_balances.read_keys()
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+def _read_balance_settings() -> dict:
+    try:
+        import provider_balances
+        return provider_balances.read_settings()
+    except Exception:  # noqa: BLE001
+        return {"check_minutes": 60, "warn_usd": 10.0, "low_usd": 5.0, "problems": []}
+
+
+def management_key_status(key: str) -> str:
+    """Status line under a management key field."""
+    if key:
+        return f"[green]✅ Set[/] — {_mask_key(key)}  [dim](balance only · type off to remove)[/]"
+    return "[dim]Optional. Only to show the credit left; never given to an agent.[/]"
+
+
+# Management key fields: set-key type → (input id, status id).
+MANAGEMENT_FIELDS = {
+    "openrouter_management": ("input-openrouter-mgmt-key", "status-openrouter-mgmt"),
+    "xai_management": ("input-xai-mgmt-key", "status-xai-mgmt"),
+}
+# [balances] settings: key → input id.
+BALANCE_FIELDS = {"warn_usd": "input-balance-warn", "low_usd": "input-balance-low",
+                  "check_minutes": "input-balance-minutes"}
+
+
+def balance_setting_changes(typed: dict, current: dict) -> tuple[list[tuple[str, str]], str]:
+    """([(key, value)] in an order each one is valid when it is saved, error). Blank = unchanged."""
+    import provider_balances as pb
+    new = {k: (typed.get(k) or "").strip() for k in BALANCE_FIELDS}
+    changes = {k: v for k, v in new.items() if v}
+    merged = {k: current[k] for k in BALANCE_FIELDS}
+    for key, value in changes.items():
+        err = pb.setting_error(key, value)
+        if err:
+            return [], err
+        merged[key] = int(value) if key == "check_minutes" else float(value)
+    if merged["low_usd"] >= merged["warn_usd"]:
+        return [], (f"Red ({pb.money(merged['low_usd'])}) must be less than yellow ({pb.money(merged['warn_usd'])}).")
+    changes = {k: v for k, v in changes.items()
+               if (int(v) if k == "check_minutes" else float(v)) != current[k]}
+    # Raising yellow first lets red go above the old yellow; lowering red first lets yellow go below the old red.
+    order = ["warn_usd", "low_usd"] if merged["warn_usd"] > current["warn_usd"] else ["low_usd", "warn_usd"]
+    order.append("check_minutes")
+    return [(k, changes[k]) for k in order if k in changes], ""
+
+
 def _is_proxy_enabled() -> bool:
     env_path = "/etc/versa-agi/paths.env"
     try:
@@ -164,6 +219,13 @@ class ApiKeysModal(ModalScreen):
                             id="input-xai-key",
                         )
                         yield Static("", id="status-xai")
+                        yield Static("[b]xAI Management Key[/]  [dim](credit left — optional)[/]")
+                        yield Input(
+                            placeholder="Enter xAI Management Key...",
+                            password=True,
+                            id="input-xai-mgmt-key",
+                        )
+                        yield Static("", id="status-xai-mgmt")
                         yield Static("[b]Anthropic API Key[/]  [dim](Claude Models)[/]")
                         yield Input(
                             placeholder="Enter Anthropic API Key...",
@@ -201,6 +263,13 @@ class ApiKeysModal(ModalScreen):
                             id="input-openrouter-key",
                         )
                         yield Static("", id="status-openrouter")
+                        yield Static("[b]OpenRouter Management Key[/]  [dim](credit left — optional)[/]")
+                        yield Input(
+                            placeholder="Enter OpenRouter Management Key...",
+                            password=True,
+                            id="input-openrouter-mgmt-key",
+                        )
+                        yield Static("", id="status-openrouter-mgmt")
                         yield Static("[b]Exa API Key[/]  [dim](web search — optional)[/]")
                         yield Input(
                             placeholder="Enter Exa API Key...",
@@ -214,6 +283,22 @@ class ApiKeysModal(ModalScreen):
                     "Saving one refreshes SearXNG and can take a minute or two.[/]",
                     id="api-keys-search-note",
                 )
+                yield Static(
+                    "[b]Credit left[/]  [dim]OpenRouter and xAI report the balance to a management key; the "
+                    "footer shows it. A management key can manage your account's keys, so it is kept apart "
+                    "and only used to read the balance.[/]",
+                    id="api-keys-balance-note",
+                )
+                with Horizontal(id="api-keys-balance-row"):
+                    with Vertical(classes="api-keys-balance-col"):
+                        yield Static("[b]Yellow at or under ($)[/]")
+                        yield Input(placeholder="10", id="input-balance-warn")
+                    with Vertical(classes="api-keys-balance-col"):
+                        yield Static("[b]Red at or under ($)[/]")
+                        yield Input(placeholder="5", id="input-balance-low")
+                    with Vertical(classes="api-keys-balance-col"):
+                        yield Static("[b]Check every (minutes)[/]")
+                        yield Input(placeholder="60", id="input-balance-minutes")
                 yield Static("", id="api-keys-feedback")
                 # Bootstrap COA picker mounts here after keys are usable
                 yield Vertical(id="coa-bootstrap-section")
@@ -278,6 +363,15 @@ class ApiKeysModal(ModalScreen):
         self.query_one("#status-openrouter", Static).update(
             f"   {_provider_status(openrouter_key)}"
         )
+        mgmt = _read_management_keys()
+        for key_type, (_, status_id) in MANAGEMENT_FIELDS.items():
+            provider = key_type.replace("_management", "")
+            self.query_one(f"#{status_id}", Static).update(f"   {management_key_status(mgmt.get(provider, ''))}")
+        balance = _read_balance_settings()
+        self._balance = balance
+        self.query_one("#input-balance-warn", Input).placeholder = f"{balance['warn_usd']:g}"
+        self.query_one("#input-balance-low", Input).placeholder = f"{balance['low_usd']:g}"
+        self.query_one("#input-balance-minutes", Input).placeholder = f"{balance['check_minutes']}"
         self.query_one("#status-brave-search", Static).update(f"   {search_key_status(brave_search_key)}")
         self.query_one("#status-exa", Static).update(f"   {search_key_status(exa_key)}")
 
@@ -299,6 +393,8 @@ class ApiKeysModal(ModalScreen):
             "openrouter": openrouter_key,
             "brave_search": brave_search_key,
             "exa": exa_key,
+            "openrouter_management": mgmt.get("openrouter", ""),
+            "xai_management": mgmt.get("xai", ""),
         }
 
     async def _rebuild_coa_section(self) -> None:
@@ -423,6 +519,12 @@ class ApiKeysModal(ModalScreen):
             change = search_key_change(typed, self._original.get(key_type, ""))
             if change is not None:
                 changes.append((key_type, change))
+        # Management keys (state_provider_balances.md). `off` removes one that is set.
+        for key_type, (field, _) in MANAGEMENT_FIELDS.items():
+            typed = self.query_one(f"#{field}", Input).value.strip()
+            change = search_key_change(typed, self._original.get(key_type, ""))
+            if change is not None:
+                changes.append((key_type, change))
         return changes
 
     def _persist_key_changes(
@@ -444,6 +546,8 @@ class ApiKeysModal(ModalScreen):
                 result = json.loads(proc.stdout) if proc.stdout else {}
                 if result.get("success") and key_type in SEARCH_KEY_TYPES:
                     results.append(search_key_result_line(key_type, result))
+                elif result.get("success") and key_type in MANAGEMENT_FIELDS:
+                    results.append(f"[green]✅ {key_type}[/] — {result.get('note', '')}")
                 elif result.get("success"):
                     count = result.get("files_updated", 0)
                     results.append(f"[green]✅ {key_type}[/] — {count} file(s) updated")
@@ -466,19 +570,45 @@ class ApiKeysModal(ModalScreen):
             "input-openrouter-key",
             "input-brave-search-key",
             "input-exa-key",
+            "input-openrouter-mgmt-key",
+            "input-xai-mgmt-key",
+            *BALANCE_FIELDS.values(),
         ):
             self.query_one(f"#{fid}", Input).value = ""
+
+    def _persist_balance_settings(self) -> tuple[list[str], list[str]]:
+        """Save the [balances] settings typed on this page (`agictl system config set-ini balances …`)."""
+        typed = {k: self.query_one(f"#{fid}", Input).value for k, fid in BALANCE_FIELDS.items()}
+        changes, err = balance_setting_changes(typed, getattr(self, "_balance", _read_balance_settings()))
+        if err:
+            return [], [f"[red]❌ balances[/] — {err}"]
+        results, errors = [], []
+        for key, value in changes:
+            try:
+                proc = subprocess.run(["sudo", "agictl", "system", "config", "set-ini", "balances", key, value],
+                                      capture_output=True, text=True, timeout=30)
+                result = json.loads(proc.stdout) if proc.stdout else {}
+            except Exception as e:  # noqa: BLE001
+                result = {"success": False, "error": str(e)}
+            if result.get("success"):
+                results.append(f"[green]✅ balances {key}[/] — {value}")
+            else:
+                errors.append(f"[red]❌ balances {key}[/] — {result.get('error', 'not saved')}")
+                break
+        return results, errors
 
     async def _save_keys(self) -> None:
         """Save changed keys via agictl system set-key (non-bootstrap modal)."""
         changes = self._pending_key_changes()
-        if not changes:
+        b_results, b_errors = self._persist_balance_settings()
+        if not changes and not (b_results or b_errors):
             self.query_one("#api-keys-feedback", Static).update(
                 "[yellow]No changes detected. Enter new values in the fields above.[/]"
             )
             return
 
         results, errors = self._persist_key_changes(changes)
+        results, errors = results + b_results, errors + b_errors
         self.query_one("#api-keys-feedback", Static).update("\n".join(results + errors))
 
         if results and not errors:

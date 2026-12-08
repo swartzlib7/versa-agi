@@ -14,6 +14,10 @@
 #   DEPLOYED_CORE_INFRA, DEPLOYED_COA_ENV
 # ─────────────────────────────────────────────────────
 
+# Where an agent's files are (state_agent_folders.md).
+# shellcheck source=agent_paths.sh
+source "$(dirname "${BASH_SOURCE[0]}")/agent_paths.sh"
+
 # ─── Colors (may already be set by caller) ───────────
 GREEN="${GREEN:-\033[0;32m}"
 RED="${RED:-\033[0;31m}"
@@ -107,10 +111,11 @@ run_health_checks() {
           health_check "${agent_name}: OS user in agi_spawn (watchdog can start its cycles)" "id -nG '${agent_os_user}' 2>/dev/null | grep -qw agi_spawn"
           ownership_check "${agent_home}" "${agent_os_user}:agi_govern" "${agent_name}: home owned by ${agent_os_user}:agi_govern (closed to the other agents)"
           ownership_check "${agent_home}/.agent" "${agent_os_user}:agi_agents" "${agent_name}: .agent/ owned by ${agent_os_user}:agi_agents"
-          # Credential isolation: config file must be watchdog:{os_user} 640
-          local agent_config="/etc/versa-agi/${agent_name}_config.json"
-          if [ -f "${agent_config}" ]; then
-            ownership_check "${agent_config}" "watchdog:watchdog" "${agent_name}: config is for watchdog only (it holds the VersaVoice API token)"
+          # Credential isolation: the config is for watchdog alone, 600
+          local agent_config
+          agent_config="$(agent_config_file "${agent_name}")" || agent_config=""
+          if [ -n "${agent_config}" ] && [ -f "${agent_config}" ]; then
+            ownership_check "${agent_config}" "${WATCHDOG_USER}:${WATCHDOG_USER}" "${agent_name}: config is for watchdog only (it holds the VersaVoice API token)"
             perms_check "${agent_config}" "600" "${agent_name}: config permissions"
           fi
         fi

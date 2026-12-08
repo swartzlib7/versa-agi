@@ -7,6 +7,7 @@ if _CORE_INFRA not in sys.path:
     sys.path.insert(0, _CORE_INFRA)
 import db_connect  # noqa: E402
 import local_time  # noqa: E402
+import system_accounts  # noqa: E402
 """Includes read-only Skill Viewer modal for inspecting skill file contents."""
 
 import json
@@ -84,7 +85,7 @@ def _write_ini_value_err(section: str, key: str, value: str) -> tuple[bool, str]
     import json as _json
     try:
         result = subprocess.run(
-            ["sudo", "-u", "watchdog", "/usr/local/lib/versa-agi/agictl", "system", "config", "set-ini", section, key, str(value)],
+            [*system_accounts.agictl_as_watchdog(), "system", "config", "set-ini", section, key, str(value)],
             capture_output=True, text=True, timeout=30
         )
         out = (result.stdout or "").strip()
@@ -359,7 +360,7 @@ def _get_coa_skills_dir() -> str:
             return os.path.join(row[0], ".agent", "skills")
     except Exception:
         pass
-    return "/home/coa/coa-env/.agent/skills"
+    return os.path.join(system_accounts.coa_env(), ".agent", "skills")
 
 
 def _resolve_skill_path(skill_data: dict) -> str:
@@ -370,7 +371,7 @@ def _resolve_skill_path(skill_data: dict) -> str:
     """
     name = skill_data.get("name", "")
     coa_path = os.path.join(_get_coa_skills_dir(), f"{name}.md")
-    shipped_path = f"/home/watchdog/core-infra/skills/{name}.md"
+    shipped_path = os.path.join(system_accounts.core_infra(), "skills", f"{name}.md")
     skill_type = skill_data.get("type", "")
 
     if skill_type in ("agent_created", "override"):
@@ -1059,7 +1060,7 @@ class RunsLogModal(ModalScreen):
         """Truncate runs.log via the watchdog-owned agictl (the file's owner)."""
         try:
             proc = subprocess.run(
-                ["sudo", "-u", "watchdog", "/usr/local/lib/versa-agi/agictl",
+                [*system_accounts.agictl_as_watchdog(),
                  "utility", "drain-runs-log"],
                 capture_output=True, text=True, timeout=20,
             )
@@ -1700,7 +1701,7 @@ class SystemSettingsModal(ModalScreen):
                     with Vertical(id="settings-live-chat-pane"):
                         with VerticalScroll(id="settings-live-chat-scroll"):
                             yield Static("", classes="modal-tab-spacer")
-                            yield Static("[bold #f87171]Live Chat[/]")
+                            yield Static("[bold #60a5fa]Live Chat[/]")
                             yield Static(
                                 "[dim]After someone writes to an agent, its cycle stays open and "
                                 "answers new messages within seconds, until nobody has written for "
@@ -1711,7 +1712,7 @@ class SystemSettingsModal(ModalScreen):
                             yield Static("")
                             with Horizontal(classes="task-field-row"):
                                 with Vertical(classes="task-field-col"):
-                                    yield Static("[#f87171]Chat listening (minutes)[/]")
+                                    yield Static("[#60a5fa]Chat listening (minutes)[/]")
                                     yield Select(
                                         [("Off" if m == 0 else f"{m} min", str(m))
                                          for m in agent_limits.LISTEN_MINUTES_CHOICES],
@@ -1720,7 +1721,7 @@ class SystemSettingsModal(ModalScreen):
                                         allow_blank=False,
                                     )
                             yield Static("")
-                            yield Static("[bold #f87171]Live Link[/]")
+                            yield Static("[bold #60a5fa]Live Link[/]")
                             yield Static(
                                 "[dim]On: this machine keeps one outbound request open to the "
                                 "VersaVoice API and is told the moment an agent has a new message, "
@@ -1732,7 +1733,7 @@ class SystemSettingsModal(ModalScreen):
                             yield Static("")
                             with Horizontal(classes="task-field-row"):
                                 with Vertical(classes="task-field-col"):
-                                    yield Static("[#f87171]Live Link[/]")
+                                    yield Static("[#60a5fa]Live Link[/]")
                                     yield Select(
                                         [("On", "true"), ("Off", "false")],
                                         value="true" if _live_link_on() else "false",
@@ -1746,10 +1747,15 @@ class SystemSettingsModal(ModalScreen):
                                 classes="dismiss-btn",
                             )
 
+                # The knowledge store: size, collections, files, embeddings (KNOW-09).
+                with TabPane("Knowledge", id="settings-knowledge-tab"):
+                    from agitop.panels.knowledge_tab import KnowledgePane
+                    yield KnowledgePane(id="settings-knowledge-pane")
+
     def _fetch_utility_models(self) -> list[dict]:
         try:
             proc = subprocess.run(
-                ["sudo", "-u", "watchdog", "/usr/local/lib/versa-agi/agictl", "utility", "model", "list"],
+                [*system_accounts.agictl_as_watchdog(), "utility", "model", "list"],
                 capture_output=True, text=True, timeout=20,
             )
             for line in reversed((proc.stdout or "").strip().splitlines()):
@@ -1907,7 +1913,7 @@ class SystemSettingsModal(ModalScreen):
                     break
             try:
                 proc = subprocess.run(
-                    ["sudo", "-u", "watchdog", "/usr/local/lib/versa-agi/agictl",
+                    [*system_accounts.agictl_as_watchdog(),
                      "utility", "model", "show", um_id],
                     capture_output=True, text=True, timeout=15,
                 )
@@ -1944,7 +1950,7 @@ class SystemSettingsModal(ModalScreen):
             return
         try:
             proc = subprocess.run(
-                ["sudo", "-u", "watchdog", "/usr/local/lib/versa-agi/agictl",
+                [*system_accounts.agictl_as_watchdog(),
                  "utility", "model", "remove", um_id],
                 capture_output=True, text=True, timeout=15,
             )
@@ -2051,7 +2057,7 @@ class SystemSettingsModal(ModalScreen):
     def _freeze_utility_tasks(self) -> int:
         try:
             proc = subprocess.run(
-                ["sudo", "-u", "watchdog", "/usr/local/lib/versa-agi/agictl",
+                [*system_accounts.agictl_as_watchdog(),
                  "utility", "freeze-tasks"],
                 capture_output=True, text=True, timeout=20,
             )
@@ -2369,9 +2375,9 @@ class SystemSettingsModal(ModalScreen):
                     _db = db_connect.connect_compat("file:/var/lib/versa-agi/agents.db?mode=ro", uri=True)
                     _row = _db.execute("SELECT os_user FROM agents WHERE name='coa'").fetchone()
                     _db.close()
-                    coa_user = _row[0] if _row else "coa"
+                    coa_user = _row[0] if _row else system_accounts.coa_user()
                 except Exception:
-                    coa_user = "coa"
+                    coa_user = system_accounts.coa_user()
                 from agitop.panels.agents import AgentBrowserToggleModal
                 self.app.push_screen(
                     AgentBrowserToggleModal(agent_name="coa", new_val=new_val, os_user=coa_user),
@@ -2470,7 +2476,7 @@ class SystemSettingsModal(ModalScreen):
                 return
 
             # Install Chromium for COA user
-            coa_user = _read_ini_value("users", "coa", "coa")
+            coa_user = system_accounts.coa_user()
             r2 = subprocess.run(
                 ["sudo", "-u", coa_user, "-H", pw_bin, "install", "chromium"],
                 capture_output=True, text=True, timeout=120
@@ -2601,7 +2607,7 @@ class SystemSettingsModal(ModalScreen):
     def _execute_pkg_action(self, action: str, pkg_name: str, *, success_msg: str | None = None) -> None:
         def _run():
             try:
-                cmd = ["sudo", "-u", "watchdog", "/usr/local/lib/versa-agi/agictl", "pkg", action, pkg_name]
+                cmd = [*system_accounts.agictl_as_watchdog(), "pkg", action, pkg_name]
                 result = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
                 import json
                 try:
@@ -2716,7 +2722,7 @@ class PackageRequestModal(ModalScreen):
             # Submit via agictl pkg request
             def _run():
                 try:
-                    cmd = ["sudo", "-u", "watchdog", "/usr/local/lib/versa-agi/agictl", "pkg", "request", pkg_name, "--reason", reason]
+                    cmd = [*system_accounts.agictl_as_watchdog(), "pkg", "request", pkg_name, "--reason", reason]
                     result = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
                     import json
                     try:
@@ -2896,7 +2902,7 @@ class BrowserAutomationModal(ModalScreen):
                 
                 self.app.call_from_thread(self._append_text, "\n[green]✓ System dependencies installed successfully.[/]\n\n")
                 
-                coa_user = _read_ini_value("users", "coa", "coa")
+                coa_user = system_accounts.coa_user()
                 self.app.call_from_thread(self._append_text, f"Installing Chromium browser for user '{coa_user}'...\n")
                 self.app.call_from_thread(self._append_text, f"$ sudo -u {coa_user} -H /usr/local/lib/versa-agi/venv/bin/playwright install chromium\n")
                 
@@ -2945,7 +2951,7 @@ class BrowserAutomationModal(ModalScreen):
                     return
                 self.app.call_from_thread(self._append_text, "[green]✓ setup.ini updated successfully.[/]\n\n")
                 
-                coa_user = _read_ini_value("users", "coa", "coa")
+                coa_user = system_accounts.coa_user()
                 self.app.call_from_thread(self._append_text, f"Removing Chromium binaries for user '{coa_user}'...\n")
                 cache_dir = f"/home/{coa_user}/.cache/ms-playwright/"
                 if os.path.isdir(cache_dir):
@@ -3038,8 +3044,8 @@ class PackageInstallModal(ModalScreen):
 
     def _run_install(self) -> None:
         try:
-            self.app.call_from_thread(self._append_text, f"$ sudo -u watchdog /usr/local/lib/versa-agi/agictl pkg install {self.pkg_name}\n")
-            cmd = ["sudo", "-u", "watchdog", "/usr/local/lib/versa-agi/agictl", "pkg", "install", self.pkg_name]
+            self.app.call_from_thread(self._append_text, f"$ {' '.join(system_accounts.agictl_as_watchdog())} pkg install {self.pkg_name}\n")
+            cmd = [*system_accounts.agictl_as_watchdog(), "pkg", "install", self.pkg_name]
             process = subprocess.Popen(
                 cmd,
                 stdout=subprocess.PIPE,

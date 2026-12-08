@@ -9,8 +9,8 @@ Executed by setup.sh on BOTH fresh install and --update — identical behavior.
    with each `config/roles/<role_id>/poise.md` (fragment) into
    `/etc/versa-agi/poise/roles/<role_id>/poise.md` (+ `role.ini` copy),
    then prune registry entries with no repo counterpart.
-2. Watchdog poise — `config/watchdog_poise.md` → `/etc/versa-agi/poise/<watchdog>.md`.
-3. Active agents — refresh `/etc/versa-agi/poise/<agent>.md` from the woven
+2. Watchdog poise — `config/watchdog_poise.md` → the watchdog's poise beside the system's poise files.
+3. Active agents — refresh each agent's poise (agent_paths.poise_file) from the woven
    registry (role label → role_id via role.ini; unknown labels map to `custom`).
 
 Fixed, non-negotiable layout: missing sources or a failed weave exit non-zero
@@ -32,6 +32,8 @@ _SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 _CORE_INFRA = os.path.dirname(_SCRIPT_DIR)
 sys.path.insert(0, _CORE_INFRA)
 sys.path.insert(0, _SCRIPT_DIR)
+import agent_paths  # noqa: E402
+import system_accounts  # noqa: E402
 import db_connect  # noqa: E402
 from weave_poise import weave  # noqa: E402
 
@@ -52,13 +54,7 @@ def _resolve_env():
     coa_user = os.getenv("VERSA_COA_USER", "")
 
     if not core_infra:
-        core_infra = "/home/watchdog/core-infra"
-        paths_env = "/etc/versa-agi/paths.env"
-        if os.path.isfile(paths_env):
-            with open(paths_env, "r") as f:
-                for line in f:
-                    if line.startswith("VERSA_CORE_INFRA="):
-                        core_infra = line.strip().split("=")[1].strip('"')
+        core_infra = system_accounts.core_infra()
     if not os.path.isdir(core_infra):
         _fail(f"core infra not found at {core_infra}")
 
@@ -69,8 +65,8 @@ def _resolve_env():
             _fail("cannot resolve system users: /etc/versa-agi/setup.ini missing and "
                   "VERSA_WATCHDOG_USER/VERSA_COA_USER not set")
         ini.read(setup_ini_path)
-        watchdog_user = watchdog_user or ini.get("users", "watchdog", fallback="watchdog")
-        coa_user = coa_user or ini.get("users", "coa", fallback="coa")
+        watchdog_user = watchdog_user or ini.get("users", "watchdog", fallback="") or system_accounts.watchdog_user()
+        coa_user = coa_user or ini.get("users", "coa", fallback="") or system_accounts.coa_user()
     return core_infra, watchdog_user, coa_user
 
 
@@ -155,11 +151,11 @@ def deploy_roles_registry(core_infra: str, watchdog_user: str, coa_user: str) ->
 
 
 def deploy_watchdog_poise(core_infra: str, watchdog_user: str) -> None:
-    """config/watchdog_poise.md → /etc/versa-agi/poise/<watchdog>.md."""
+    """config/watchdog_poise.md → the watchdog's poise, beside the system's poise files."""
     src = os.path.join(core_infra, "config", "watchdog_poise.md")
     if not os.path.isfile(src):
         _fail(f"watchdog poise source missing: {src}")
-    dest = os.path.join(POISE_DIR, f"{watchdog_user}.md")
+    dest = os.path.join(POISE_DIR, f"{watchdog_user}.md")  # agent-paths: system file (the watchdog's)
     shutil.copy2(src, dest)
     subprocess.run(["chown", f"{watchdog_user}:{watchdog_user}", dest], check=False)
     subprocess.run(["chmod", "640", dest], check=False)
@@ -177,12 +173,19 @@ def refresh_agent_poises(label_map: dict, watchdog_user: str, coa_user: str) -> 
         conn = db_connect.connect_compat(agents_db, timeout=5)
         conn.row_factory = sqlite3.Row
         rows = conn.execute(
-            "SELECT name, role FROM agents WHERE status != 'removed' AND name NOT IN (?, ?)",
-            (watchdog_user, coa_user),
+            # By the names the two system rows always have, not by their account names.
+            "SELECT name, role FROM agents WHERE status != 'removed' "
+            "AND name NOT IN ('watchdog', 'coa')",
         ).fetchall()
         conn.close()
     except Exception as e:
         _fail(f"agents.db read failed: {e}")
+
+    # Further agents' poise has its own folder, apart from the system's poise files.
+    agents_dir = agent_paths.poise_agents_dir()
+    os.makedirs(agents_dir, exist_ok=True)
+    subprocess.run(["chown", f"{watchdog_user}:{watchdog_user}", agents_dir], check=False)
+    subprocess.run(["chmod", "750", agents_dir], check=False)
 
     refreshed = 0
     for row in rows:
@@ -194,11 +197,14 @@ def refresh_agent_poises(label_map: dict, watchdog_user: str, coa_user: str) -> 
         src = os.path.join(POISE_DIR, "roles", role_id, "poise.md")
         if not os.path.isfile(src):
             _fail(f"registry template missing for agent '{name}' (role '{role_id}'): {src}")
-        dest = os.path.join(POISE_DIR, f"{name}.md")
+        try:
+            dest = agent_paths.poise_file(name)
+        except ValueError:
+            _fail(f"'{name}' in agents.db is not an agent name")
         shutil.copy2(src, dest)
         subprocess.run(["chown", f"{watchdog_user}:{watchdog_user}", dest], check=False)
         subprocess.run(["chmod", "640", dest], check=False)
-        print(f"  refreshed: {name}.md ← roles/{role_id}")
+        print(f"  refreshed: agents/{name}.md ← roles/{role_id}")
         refreshed += 1
     print(f"Agent poises refreshed: {refreshed}")
 

@@ -4,7 +4,7 @@
 #
 # Rotates the Gemini API key across all locations:
 #   1. /etc/versa-agi/setup.ini            (canonical config)
-#   2. /etc/versa-agi/*.env                (agent runtime env)
+#   2. the agents' key files (coa.env, agents/<name>.env)                (agent runtime env)
 #   3. ~/.bashrc for each agent OS user    (interactive sessions)
 #
 # Usage:
@@ -22,6 +22,25 @@ PERSIST_DIR="/usr/local/lib/versa-agi"
 VERSA_ETC="/etc/versa-agi"
 AGENTS_DB="/var/lib/versa-agi/agents.db"
 VERSION="3.0"
+
+# Where an agent's files are (state_agent_folders.md): beside this script once
+# installed, under core-infra/scripts in the repo.
+_SELF_DIR="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
+for _paths_lib in "${_SELF_DIR}/agent_paths.sh" "${_SELF_DIR}/core-infra/scripts/agent_paths.sh" \
+                  "/usr/local/lib/versa-agi/agent_paths.sh"; do
+  if [ -f "${_paths_lib}" ]; then
+    # shellcheck source=core-infra/scripts/agent_paths.sh
+    source "${_paths_lib}"
+    break
+  fi
+done
+declare -F agent_state_dir >/dev/null || { echo "agent_paths.sh not found: run setup.sh --update" >&2; exit 1; }
+# The two system accounts, as setup.ini [users] names them (system_accounts.sh, beside agent_paths.sh).
+if [ -f "$(dirname "${_paths_lib}")/system_accounts.sh" ]; then
+  # shellcheck source=core-infra/scripts/system_accounts.sh
+  source "$(dirname "${_paths_lib}")/system_accounts.sh"
+fi
+declare -F system_watchdog_user >/dev/null || { echo "system_accounts.sh not found: run setup.sh --update" >&2; exit 1; }
 
 # ─── Colors ─────────────────────────────────────────
 BOLD='\033[1m'
@@ -140,14 +159,18 @@ if [ -f "${AGENTS_DB}" ] && command -v sqlite3 &>/dev/null; then
   done < <(sqlite3 "${AGENTS_DB}" "SELECT DISTINCT os_user FROM agents;" 2>/dev/null || true)
 fi
 
-# Fallback: derive from .env filenames if DB unavailable
+# Fallback: the accounts of the agents that have a key file, if the DB is unavailable.
+# COA's account is the one in setup.ini; a further agent's is agi-<name>.
 if [ ${#AGENT_USERS[@]} -eq 0 ]; then
-  for env_file in "${VERSA_ETC}"/*.env; do
-    [ -f "${env_file}" ] || continue
-    base=$(basename "${env_file}" .env)
-    [ "${base}" = "paths" ] && continue
-    AGENT_USERS+=("${base}")
-  done
+  _coa_account="$(system_coa_user)"
+  while IFS= read -r env_file; do
+    base=$(basename "${env_file}")
+    if [ "${base}" = "coa.env" ]; then
+      AGENT_USERS+=("${_coa_account}")
+    else
+      AGENT_USERS+=("agi-${base%.env}")
+    fi
+  done < <(agent_env_files)
 fi
 
 UPDATED=0
@@ -170,14 +193,12 @@ fi
 
 echo ""
 
-# ─── Step 2: Update /etc/versa-agi/*.env ───────────
+# ─── Step 2: Update the agents' key files ──────────
 echo -e "  ${DGRAY}─── ${WHITE}${BOLD}Step 2${RESET}${DGRAY} — Agent .env files ─────────────────${RESET}"
 echo ""
 
-for env_file in "${VERSA_ETC}"/*.env; do
-  [ -f "${env_file}" ] || continue
+while IFS= read -r env_file; do
   base=$(basename "${env_file}")
-  [ "${base}" = "paths.env" ] && continue
 
   if grep -q "^GEMINI_API_KEY=" "${env_file}" 2>/dev/null; then
     if [ "${DRY_RUN}" = true ]; then
@@ -190,7 +211,7 @@ for env_file in "${VERSA_ETC}"/*.env; do
   else
     info "Skipped ${base} (no GEMINI_API_KEY — likely Vertex or local)"
   fi
-done
+done < <(agent_env_files)
 
 echo ""
 
@@ -200,7 +221,7 @@ echo ""
 
 for user in "${AGENT_USERS[@]}"; do
   # Skip watchdog — it does not run agent harness interactively
-  [ "${user}" = "watchdog" ] && continue
+  [ "${user}" = "$(system_watchdog_user)" ] && continue
 
   home_dir=$(eval echo "~${user}" 2>/dev/null)
   bashrc="${home_dir}/.bashrc"

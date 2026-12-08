@@ -676,7 +676,8 @@ class TestVoiceCardAndSummary(unittest.TestCase):
         self.assertEqual(spoken, ["Let me pull up the QA schedule.", "Almost there."])
         self.assertIn("Let me look at your tasks.", quiet)
         self.assertIn("Checking the project too.", quiet)
-        self.assertIn("Working on it: agictl_task.", quiet)
+        self.assertIn("Working on it: checking the tasks.", quiet)
+        self.assertFalse([q for q in quiet if "agictl_" in q])
         rt.shutdown()
 
     def test_narration_off_keeps_progress_quiet(self):
@@ -857,6 +858,72 @@ class TestAgentHangup(unittest.TestCase):
             self.assertTrue(reply.end_call, text)
             self.assertEqual(reply.spoken, "Bye Sam!")
         self.assertFalse(lc.parse_reply("I'll end call notes later.").end_call)
+
+    def test_voice_card_lists_what_the_call_model_can_do(self):
+        """LVC-38: the card's backend list comes from the call model's tools, in plain words."""
+        tools = ["agictl_system", "agictl_task", "agictl_search", "agictl_knowledge", "agictl_browser",
+                 "agictl_call_pu", "agictl_load_skill"]
+        card = lc.voice_instructions("Versa", "Sam", "x", backend=lc.backend_abilities(tools))
+        for part in ("tasks and schedules", "the documents they gave it", "searching the web",
+                     "reading and using web pages", "the system and its settings",
+                     "want something looked up", "Do not answer those from your own knowledge"):
+            self.assertIn(part, card)
+        self.assertNotIn("agictl", card)
+        self.assertEqual(lc.backend_abilities([]), lc.DEFAULT_BACKEND)
+        self.assertIn(lc.DEFAULT_BACKEND, lc.voice_instructions("Versa", "Sam", "x"))
+        connection = lc.voice_instructions("Versa", "Ana", "x", connection=True,
+                                           backend=lc.backend_abilities(tools))
+        self.assertIn("searching the web", connection)
+        self.assertNotRegex(connection, r"\{[A-Z_]+\}")
+
+    def test_the_full_card_stays_short(self):
+        everything = lc.backend_abilities(list(lc.TOOL_WORDS))
+        card = lc.voice_instructions("Versa", "Sam", "Task 12 needs a day.", backend=everything,
+                                     style_notes="prefers short updates")
+        self.assertLess(len(card.split()), 560)
+
+    def test_every_harness_tool_has_plain_words_or_is_never_named(self):
+        """A new tool gets a TOOL_WORDS row, or the voice would not know the backend can do it."""
+        harness = os.path.join(os.path.dirname(lc.__file__), "agent_harness.py")
+        with open(harness, encoding="utf-8") as handle:
+            names = set(re.findall(r"^def (agictl_[a-z_]+)\(", handle.read(), re.M))
+        never_named = {"agictl_call_pu", "agictl_load_skill"}
+        self.assertEqual(sorted(names - set(lc.TOOL_WORDS) - never_named), [])
+
+    def test_step_and_done_lines_are_plain_words(self):
+        self.assertEqual(lc.step_line(["agictl_task", "agictl_search", "agictl_task"]),
+                         "Working on it: checking the tasks, searching the web.")
+        self.assertEqual(lc.step_line(["agictl_load_skill"]), "Working on it.")
+        done = lc.done_line([
+            ("agictl_task", {"command": "task list --mine"}),
+            ("agictl_task", {"command": "task create \"QA on Friday\" --due 2026-12-11"}),
+            ("agictl_search", {"query": "weather Friday"}),
+            ("agictl_memory", {"command": "memory system set pu.tone short"}),
+            ("agictl_load_skill", {"name": "live_call"}),
+        ])
+        self.assertEqual(done, "What COA (the backend) did for this request: looked at the tasks; "
+                               "changed the tasks; searched the web; saved a note. "
+                               "Its answer says what came of it.")
+        self.assertEqual(lc.done_line([("agictl_load_skill", {})]), "")
+
+    def test_the_voice_hears_what_coa_did_after_each_answer(self):
+        bridge, sock = FakeBridge(), FakeSocket()
+        rt, _ = _runtime(bridge, sock, **_fake_time())
+        rt.place("x", SETTINGS)
+        sock.push({"type": "session.delegation.created", "delegation": {"id": "item_d"}})
+        rt.next_injection("")
+        rt.note_tool_calls(["agictl_task"], "", calls=[("agictl_task", {"command": "task update 12 --status done"})])
+        rt.note_tool_calls(["agictl_message"], "", calls=[("agictl_message", {"command": "message inbox"})])
+        threading.Timer(0.3, sock.push, args=({"type": "session.closed", "reason": "remote_hangup"},)).start()
+        rt.next_injection("Task 12 is marked done.")
+        quiet = [e for e in sock.sent if e["type"] == "session.thinking.append"]
+        done = [e for e in quiet if e["content"].startswith("What COA (the backend) did")]
+        self.assertEqual(len(done), 1)
+        self.assertEqual(done[0]["delegation_id"], "item_d")
+        self.assertIn("changed the tasks; read messages", done[0]["content"])
+        rec = rt.delegations["item_d"]
+        self.assertNotIn("actions", rec.as_dict())          # arguments never go to the call log
+        rt.shutdown()
 
     def test_voice_card_says_only_backend_hangs_up(self):
         card = lc.voice_instructions("Versa", "Sam", "x")

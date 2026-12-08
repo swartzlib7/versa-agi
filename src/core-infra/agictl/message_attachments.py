@@ -42,9 +42,20 @@ FILE_TYPES = {
     "markdown": "text/markdown",
     "zip": "application/zip",
 }
-MEDIA_TYPES = {**PICTURE_TYPES, **FILE_TYPES}
+# Audio files (the app's `audioMimeTypes`; accepted by the server since its task 226).
+AUDIO_TYPES = {
+    "mp3": "audio/mpeg",
+    "m4a": "audio/mp4",
+    "aac": "audio/aac",
+    "wav": "audio/wav",
+    "ogg": "audio/ogg",
+    "opus": "audio/ogg",
+    "flac": "audio/flac",
+}
+MEDIA_TYPES = {**PICTURE_TYPES, **FILE_TYPES, **AUDIO_TYPES}
 PICTURE_KINDS = "JPEG, PNG, GIF, WebP or HEIC"
 FILE_KINDS = "PDF, Word, Excel, CSV, JSON, INI, TXT, Markdown or ZIP"
+AUDIO_KINDS = "MP3, M4A, AAC, WAV, OGG, Opus or FLAC"
 
 # Text files that are not in FILE_TYPES: the way to send them is inside a Markdown file.
 TEXT_EXTENSIONS = frozenset({
@@ -79,7 +90,8 @@ def _media_problem(path: str, to_versavoice: bool) -> str:
     if size == 0:
         return f"{name}: the file is empty."
     if not media_mime(path):
-        takes = f"A picture ({PICTURE_KINDS}) or a file ({FILE_KINDS}) can be attached."
+        takes = (f"A picture ({PICTURE_KINDS}), a file ({FILE_KINDS}) or an audio file "
+                 f"({AUDIO_KINDS}) can be attached.")
         if extension(path) in TEXT_EXTENSIONS:
             return (f"{name}: this kind of file cannot be attached. {takes} This is a text file: "
                     "put its content in a Markdown file in your workspace (code inside a code block) "

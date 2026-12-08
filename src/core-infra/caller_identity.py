@@ -18,6 +18,9 @@ from __future__ import annotations
 import os
 import sqlite3
 
+import agent_paths
+import system_accounts
+
 PATHS_ENV_FILE = "/etc/versa-agi/paths.env"
 
 # A caller-chosen database path would point agictl at a database of the
@@ -65,7 +68,7 @@ def _paths_env_value(key: str, path: str = PATHS_ENV_FILE) -> str:
 
 
 def watchdog_account(path: str = PATHS_ENV_FILE) -> str:
-    return _paths_env_value("VERSA_WATCHDOG_USER", path) or "watchdog"
+    return system_accounts.watchdog_user(path)
 
 
 def root_command_allowed(args: list[str]) -> bool:
@@ -91,8 +94,8 @@ def lookup_agent(os_user: str, agents_db: str) -> tuple[str, str] | None:
     if row and row[0]:
         return str(row[0]).lower(), str(row[1] or "")
     # No registry to ask (first install, a server-only host): the naming rule.
-    if os_user == "coa":
-        return "coa", ""
+    if os_user == system_accounts.coa_user():
+        return agent_paths.COA, ""
     if os_user.startswith("agi-") and len(os_user) > 4:
         return os_user[4:], ""
     return None
@@ -148,7 +151,11 @@ def settle(
     if agent:
         name, workspace = agent
         environ["VERSA_AGENT_NAME"] = name
-        environ["AGICTL_CONFIG"] = f"/etc/versa-agi/{name}_config.json"
+        try:
+            environ["AGICTL_CONFIG"] = agent_paths.config_file(name)
+        except ValueError:
+            # Never COA's config (what agictl falls back to) for an agent whose name gives no path.
+            environ["AGICTL_CONFIG"] = os.path.join(agent_paths.etc_agents_dir(), "no-such-agent")
         home = workspace or os.path.expanduser(f"~{sudo_user}")
         if not _inside(environ.get("AGICTL_AGENT_DIR", ""), home):
             environ["AGICTL_AGENT_DIR"] = os.path.join(home, ".agent")

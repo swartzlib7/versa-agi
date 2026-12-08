@@ -7,6 +7,8 @@ import hashlib
 import os
 from dataclasses import dataclass
 
+import agent_paths
+
 _SETUP_INI_PATHS = (
     "/etc/versa-agi/setup.ini",
     os.path.join(
@@ -75,7 +77,7 @@ def load_image_processing_config() -> ImageProcessingConfig:
 
 
 def _view_cache_dir(agent_name: str) -> str:
-    base = f"/var/lib/versa-agi/{agent_name or 'coa'}/view-cache"
+    base = os.path.join(agent_paths.state_dir(agent_name or agent_paths.COA), "view-cache")
     os.makedirs(base, exist_ok=True)
     try:
         os.chmod(base, 0o770)

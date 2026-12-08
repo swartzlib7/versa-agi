@@ -425,19 +425,21 @@ class TestChatCloseCli(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.db = os.path.join(self.tmp.name, "cycles.db")
         os.makedirs(os.path.join(self.tmp.name, "coa"))
+        os.makedirs(os.path.join(self.tmp.name, "agents", "clerk"))
         with sqlite3.connect(self.db) as conn:
             conn.execute("CREATE TABLE cycles (id TEXT PRIMARY KEY, started_at TEXT, ended_at TEXT)")
             conn.execute("INSERT INTO cycles VALUES ('coa-100', '2026-11-09 08:00:00', '2026-11-09 08:05:00')")
             conn.execute("INSERT INTO cycles VALUES ('coa-200', '2026-11-09 09:00:00', NULL)")
             conn.execute("INSERT INTO cycles VALUES ('coach-300', '2026-11-09 09:30:00', NULL)")
+            conn.execute("INSERT INTO cycles VALUES ('clerk-7', '2026-11-09 09:40:00', NULL)")
 
     def tearDown(self):
         self.tmp.cleanup()
 
     def _run(self, args, env=None):
         with patch.object(agictl_cli, "cycles_db", self.db), \
-                patch.object(agictl_cli, "CHAT_CLOSE_DIR", self.tmp.name), \
-                patch.dict(os.environ, {"AGICTL_AGENT_USER": ""} | (env or {})):
+                patch.dict(os.environ, {"AGICTL_AGENT_USER": "", "VERSA_STATE_DIR": self.tmp.name}
+                           | (env or {})):
             return CliRunner().invoke(agictl_cli.cli, ["agent", "chat-close"] + args)
 
     def test_writes_request_for_open_cycle(self):
@@ -448,6 +450,13 @@ class TestChatCloseCli(unittest.TestCase):
         self.assertEqual(out["cycleId"], "coa-200")  # not coach-300
         with open(os.path.join(self.tmp.name, "coa", "chat_close"), encoding="utf-8") as fh:
             self.assertEqual(fh.read().split(), ["coa-200", "requested"])
+
+    def test_a_further_agents_request_goes_into_its_own_folder(self):
+        result = self._run(["clerk"])
+        self.assertEqual(result.exit_code, 0, result.output)
+        with open(os.path.join(self.tmp.name, "agents", "clerk", "chat_close"), encoding="utf-8") as fh:
+            self.assertEqual(fh.read().split(), ["clerk-7", "requested"])
+        self.assertFalse(os.path.exists(os.path.join(self.tmp.name, "clerk")))
 
     def test_shutdown_reason(self):
         self._run(["coa", "--reason", "shutdown"])

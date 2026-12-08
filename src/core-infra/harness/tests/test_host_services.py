@@ -234,9 +234,10 @@ class TestShutdownGuard(unittest.TestCase):
             handle.write("1000")
         open(calls, "w").close()
         for agent in agents:
-            os.makedirs(os.path.join(state_dir, agent))
+            folder = os.path.join(state_dir, agent if agent == "coa" else os.path.join("agents", agent))
+            os.makedirs(folder)
             if markers:
-                with open(os.path.join(state_dir, agent, "activity_open"), "w") as handle:
+                with open(os.path.join(folder, "activity_open"), "w") as handle:
                     handle.write(f"{agent}-1 990\n")
         ini_path = os.path.join(tmp, "setup.ini")
         with open(ini_path, "w", encoding="utf-8") as handle:
@@ -259,7 +260,7 @@ class TestShutdownGuard(unittest.TestCase):
         _write_exec(os.path.join(tmp, "sleep"), f"""
             now=$(( $(cat {clock}) + $1 )); echo $now > {clock}
             if [ -n "{closes_at or ''}" ] && [ $now -ge "{closes_at or 0}" ]; then : > {procs}; fi
-            if [ -n "{end_reported_at or ''}" ] && [ $now -ge "{end_reported_at or 0}" ]; then rm -f {state_dir}/*/activity_open; fi
+            if [ -n "{end_reported_at or ''}" ] && [ $now -ge "{end_reported_at or 0}" ]; then rm -f {state_dir}/coa/activity_open {state_dir}/agents/*/activity_open; fi
         """)
         log = os.path.join(tmp, "lifeline.log")
         env = {**os.environ, "VERSA_STATE_DIR": state_dir, "VERSA_SETUP_INI": ini_path, "VERSA_LIFELINE_LOG": log,
@@ -310,6 +311,16 @@ class TestShutdownGuard(unittest.TestCase):
         out = self._run(closes_at=1010)
         self.assertIn("Lifeline did not report the end of coa within 20 s", out["log"])
         self.assertEqual(out["clock"], 1030)
+
+    def test_a_further_agents_end_report_is_waited_for_in_its_own_folder(self):
+        out = self._run(agents=("coa", "outreach"), closes_at=1010)
+        self.assertIn("Lifeline did not report the end of coa outreach within 20 s", out["log"])
+        self.assertEqual(out["clock"], 1030)
+
+    def test_setup_installs_the_paths_file_beside_the_guard(self):
+        lib = _read(GUARD_LIB)
+        self.assertIn('install -m 644 "${src}/scripts/agent_paths.sh" "${paths_lib}"', lib)
+        self.assertIn('source "$(dirname "${BASH_SOURCE[0]}")/agent_paths.sh"', _read(GUARD))
 
     def test_the_grace_setting(self):
         for ini, deadline in (("shutdown_grace_seconds=10\n", 1030), ("shutdown_grace_seconds=999\n", 1300),
@@ -571,11 +582,12 @@ class TestSleepHoldInLifeline(unittest.TestCase):
 class TestCutCycleCheckpoint(unittest.TestCase):
     """_cut_cycle_checkpoint with stand-ins for agictl, sqlite3 and the activity report (§1.6.3)."""
 
-    def _run(self, marker=None, alive_ago=0, uptime=600, state="closed"):
+    def _run(self, marker=None, alive_ago=0, uptime=600, state="closed", agent="coa"):
         import time
         tmp = tempfile.mkdtemp()
-        os.makedirs(os.path.join(tmp, "coa"))
-        marker_path = os.path.join(tmp, "coa", "activity_open")
+        folder = os.path.join(tmp, "coa") if agent == "coa" else os.path.join(tmp, "agents", agent)
+        os.makedirs(folder)
+        marker_path = os.path.join(folder, "activity_open")
         now = int(time.time())
         if marker is not None:
             with open(marker_path, "w", encoding="utf-8") as handle:
@@ -588,10 +600,11 @@ class TestCutCycleCheckpoint(unittest.TestCase):
             "/usr/local/bin/agictl", f"_agictl")
         script = (
             "set -euo pipefail\nlog() { echo \"LOG $*\"; }\n"
+            f"source '{os.path.join(CORE_INFRA, 'scripts', 'agent_paths.sh')}'\n"
             f"_agictl() {{ echo \"AGICTL $*\" >> {tmp}/calls; echo '{{\"state\": \"{state}\"}}'; }}\n"
             f"sqlite3() {{ echo \"SQLITE $2\" >> {tmp}/calls; }}\n"
             f"_vv_activity() {{ echo \"ACTIVITY cycle=${{CURRENT_CYCLE_ID}} $*\" >> {tmp}/calls; echo 0; }}\n"
-            "AGENT_NAME=coa\nAGENTS_DB=/x/agents.db\nSUB_ACCOUNT_ID=sub\nAPI_TOKEN=tok\n"
+            f"AGENT_NAME={agent}\nAGENTS_DB=/x/agents.db\nSUB_ACCOUNT_ID=sub\nAPI_TOKEN=tok\n"
             f"touch {tmp}/calls\n{block}\n_cut_cycle_checkpoint\necho \"AFTER cycle=${{CURRENT_CYCLE_ID:-unset}}\"\n"
         )
         env = {**os.environ, "VERSA_STATE_DIR": tmp, "VERSA_UPTIME_FILE": uptime_file}
@@ -623,6 +636,12 @@ class TestCutCycleCheckpoint(unittest.TestCase):
 
     def test_a_cycle_the_agent_had_closed_is_a_normal_end(self):
         _, calls, left, _ = self._run(marker="coa-77 SPAWN\n", alive_ago=3600, uptime=600, state="already_ended")
+        self.assertIn("end --outcome ok", calls)
+        self.assertFalse(left)
+
+    def test_a_further_agents_marker_is_found_in_its_own_folder(self):
+        _, calls, left, _ = self._run(marker="clerk-9 SPAWN\n", alive_ago=3600, uptime=600,
+                                      state="already_ended", agent="clerk")
         self.assertIn("end --outcome ok", calls)
         self.assertFalse(left)
 
@@ -827,6 +846,8 @@ class TestSleepHoldSetup(unittest.TestCase):
 class TestCheckpointPrune(unittest.TestCase):
     """Lifeline's checkpoint prune, run on a real WAL database (found 2026-11-19: it never ran)."""
 
+    ANCHOR = 'CHECKPOINT_DB="${AGENT_STATE_DIR}/cycles/checkpoints.db"'
+
     SCHEMA = """
         CREATE TABLE checkpoints (thread_id TEXT NOT NULL, checkpoint_ns TEXT NOT NULL DEFAULT '',
             checkpoint_id TEXT NOT NULL, parent_checkpoint_id TEXT, type TEXT, checkpoint BLOB, metadata BLOB,
@@ -867,9 +888,10 @@ class TestCheckpointPrune(unittest.TestCase):
         script = (
             "set -uo pipefail\nlog() { echo \"LOG $*\"; }\n" + sudo + "\n"
             "AGENT_NAME=coa\nAGENT_USER=coa\n"
-            + self.block.replace('CHECKPOINT_DB="/var/lib/versa-agi/${AGENT_NAME}/cycles/checkpoints.db"',
-                                 f'CHECKPOINT_DB="{db}"')
+            + self.block.replace(self.ANCHOR, f'CHECKPOINT_DB="{db}"')
         )
+        # Without this line the block would work on a real database.
+        self.assertIn(self.ANCHOR, self.block)
         out = subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=60)
         self.assertEqual(out.returncode, 0, out.stderr)
         return out.stdout
