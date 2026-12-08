@@ -3,7 +3,7 @@
 # Versa AGi — System Backup
 #
 # ⛔ MANIFEST: This script is governed by:
-#    design/Versa AGi - Backup Manifest.md
+#    design/spec/Versa AGi - Backup Manifest.md
 #    All capture/exclude changes MUST be reflected there first.
 #
 # Creates a complete system-level backup of all Versa AGi
@@ -19,6 +19,12 @@
 #   sudo versa-agi-backup                           # Default output
 #   sudo versa-agi-backup --output /path/backup.tar.gz
 #   sudo versa-agi-backup --dry-run                 # Preview only
+#   sudo versa-agi-backup --wait-minutes 30         # Give up if a cycle runs longer
+#   sudo versa-agi-backup --keep-paused             # Moving to new hardware
+#
+# The backup stops Lifeline from starting agents, waits for the cycles that
+# are running, and puts the schedule back as it found it when it exits:
+# finished, failed or cut off. It never stops an agent.
 #
 # © 2026 VersaVoice AI LLC — Licensed under BSL-1.1
 # ─────────────────────────────────────────────────────
@@ -28,7 +34,7 @@ set -euo pipefail
 VERSION="2.0"
 
 # ─── Global Exclude List ────────────────────────────
-# See: design/Versa AGi - Backup Manifest.md § Global Exclude List
+# See: design/spec/Versa AGi - Backup Manifest.md § Global Exclude List
 # These patterns are excluded from ALL home directory captures.
 GLOBAL_EXCLUDES=".ollama .gemini .cache .npm node_modules __pycache__ .local venv .vagrant .vagrant.d VirtualBox VMs"
 
@@ -79,6 +85,8 @@ fi
 # ─── Parse Arguments ────────────────────────────────
 OUTPUT_PATH=""
 DRY_RUN=false
+KEEP_PAUSED=false
+WAIT_MINUTES=0
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -87,13 +95,25 @@ while [ $# -gt 0 ]; do
       if [ -z "${2:-}" ]; then echo "--exclude requires a path or pattern"; exit 1; fi
       EXTRA_EXCLUDES="${EXTRA_EXCLUDES:+${EXTRA_EXCLUDES} }$2"; shift 2 ;;
     --dry-run)    DRY_RUN=true; shift ;;
+    --keep-paused) KEEP_PAUSED=true; shift ;;
+    --wait-minutes)
+      case "${2:-}" in
+        ''|*[!0-9]*) echo "--wait-minutes requires a whole number of minutes"; exit 1 ;;
+      esac
+      WAIT_MINUTES="$2"; shift 2 ;;
     --help|-h)
       echo "Usage: sudo versa-agi-backup [--output /path/backup.tar.gz] [--exclude PATTERN]... [--dry-run]"
+      echo "                             [--wait-minutes N] [--keep-paused]"
       echo ""
       echo "  --output, -o    Output archive path (default: ~/versa-agi-backup-TIMESTAMP.tar.gz)"
       echo "  --exclude, -x   Path or pattern to omit from the backup (repeatable). Applied to both"
       echo "                  the size-gate calculation and the captured archive. e.g. -x Downloads -x '*.iso'"
       echo "  --dry-run       Preview what would be captured without creating archive"
+      echo "  --wait-minutes  Minutes to wait for running agent cycles before the backup gives up."
+      echo "                  Default 0: wait until they end (a cycle's own time limit ends it)."
+      echo "                  The backup never stops an agent."
+      echo "  --keep-paused   Leave the schedule off when the backup ends (moving to new hardware)."
+      echo "                  Without it the schedule is put back as it was found."
       exit 0
       ;;
     *) echo "Unknown option: $1. Use --help for usage."; exit 1 ;;
@@ -175,74 +195,175 @@ if [ "${DRY_RUN}" = true ]; then
   echo ""
 fi
 
-# ─── Step 1: Pause CRON ────────────────────────────
-section "Step 1 — Pause CRON"
+# ─── Schedule pause ─────────────────────────────────
+# Everything between this line and "End schedule pause" is also sourced on its
+# own by test_backup_schedule.py. The VERSA_* variables exist for that test.
+CRONTAB_BIN="${VERSA_CRONTAB_BIN:-crontab}"
+PGREP_BIN="${VERSA_PGREP_BIN:-pgrep}"
+SLEEP_BIN="${VERSA_SLEEP_BIN:-sleep}"
+AGICTL_BIN="${VERSA_AGICTL_BIN:-/usr/local/bin/agictl}"
+# Lifeline, the file monitor and the link all honour this flag. The crontab
+# line alone does not stop the link from starting an agent for new mail.
+LIFELINE_DISABLED_FLAG="${VERSA_LIFELINE_DISABLED_FLAG:-/var/lib/versa-agi/lifeline.disabled}"
+# The harness's own Python process (as in shutdown_guard.sh).
+HARNESS_PATTERN='^[^ ]*python[0-9.]* -m harness\.agent_harness --agent '
+# Seconds Lifeline gets to record a cycle's end once its harness is gone.
+LIFELINE_END_WAIT_SECONDS="${VERSA_BACKUP_END_WAIT:-120}"
 
-EXISTING_CRON=$(crontab -u "${WATCHDOG_USER}" -l 2>/dev/null || true)
-CRON_WAS_ACTIVE=false
+SCHEDULE_CRON_FOUND=""       # the crontab as this run found it
+SCHEDULE_CRON_PAUSED=false   # this run commented the Lifeline line out
+SCHEDULE_FLAG_SET=false      # this run made the off flag
+STAGING_DIR=""
 
-if echo "${EXISTING_CRON}" | grep -q "^[^#].*lifeline.sh"; then
-  CRON_WAS_ACTIVE=true
-  if [ "${DRY_RUN}" = true ]; then
-    info "Would pause lifeline CRON entry"
-  else
-    echo "${EXISTING_CRON}" | sed 's|^\(.*/lifeline\.sh.*\)$|#\1|' | \
-      crontab -u "${WATCHDOG_USER}" -
-    ok "CRON paused (commented out)"
+# Stop Lifeline from starting agents. Only what this run changes is recorded,
+# so a schedule the Primary User had switched off stays off afterwards.
+schedule_pause() {
+  SCHEDULE_CRON_FOUND=$("${CRONTAB_BIN}" -u "${WATCHDOG_USER}" -l 2>/dev/null || true)
+  # The flag first, so a Lifeline run that starts now cannot spawn.
+  if [ ! -e "${LIFELINE_DISABLED_FLAG}" ]; then
+    mkdir -p "$(dirname "${LIFELINE_DISABLED_FLAG}")"
+    touch "${LIFELINE_DISABLED_FLAG}"
+    chown "${WATCHDOG_USER}:${WATCHDOG_USER}" "${LIFELINE_DISABLED_FLAG}" 2>/dev/null || true
+    SCHEDULE_FLAG_SET=true
   fi
-else
-  if echo "${EXISTING_CRON}" | grep -q "^#.*lifeline.sh"; then
-    warn "CRON already paused"
-    CRON_WAS_ACTIVE=true
+  if printf '%s\n' "${SCHEDULE_CRON_FOUND}" | grep -q '^[^#].*lifeline\.sh'; then
+    printf '%s\n' "${SCHEDULE_CRON_FOUND}" | sed 's|^\([^#].*lifeline\.sh.*\)$|#\1|' | \
+      "${CRONTAB_BIN}" -u "${WATCHDOG_USER}" -
+    SCHEDULE_CRON_PAUSED=true
+  fi
+}
+
+# Put back what schedule_pause changed. Safe to call twice.
+schedule_restore() {
+  if [ "${SCHEDULE_CRON_PAUSED}" = true ]; then
+    if printf '%s\n' "${SCHEDULE_CRON_FOUND}" | "${CRONTAB_BIN}" -u "${WATCHDOG_USER}" -; then
+      SCHEDULE_CRON_PAUSED=false
+    else
+      warn "The schedule could not be put back. Switch it on: sudo agitop → Controls → LIFELINE ON"
+    fi
+  fi
+  if [ "${SCHEDULE_FLAG_SET}" = true ]; then
+    rm -f "${LIFELINE_DISABLED_FLAG}" && SCHEDULE_FLAG_SET=false
+  fi
+}
+
+# Runs however the backup ends.
+backup_exit() {
+  local code=$?
+  trap - EXIT
+  if [ -n "${STAGING_DIR}" ] && [ -d "${STAGING_DIR}" ]; then
+    rm -rf "${STAGING_DIR}"
+  fi
+  if [ "${KEEP_PAUSED}" = true ] && [ "${code}" -eq 0 ]; then
+    exit "${code}"
+  fi
+  if [ "${SCHEDULE_CRON_PAUSED}" = true ] || [ "${SCHEDULE_FLAG_SET}" = true ]; then
+    schedule_restore
+    if [ "${code}" -ne 0 ]; then
+      warn "The backup did not finish. The schedule is back as it was."
+    fi
+  fi
+  exit "${code}"
+}
+
+# Names of the agents with a running harness, one per line.
+running_agents() {
+  "${PGREP_BIN}" -af "${HARNESS_PATTERN}" 2>/dev/null \
+    | sed -nE "s/^[0-9]+ [^ ]*python[0-9.]* -m harness\.agent_harness --agent '?([A-Za-z0-9][A-Za-z0-9_-]*)'?( .*)?$/\1/p" | sort -u
+}
+
+# The agent whose cycle started this backup, or nothing. Such a backup would
+# wait for the cycle that is waiting for it.
+started_by_agent() {
+  local pid=$$ cmd
+  while [ -n "${pid}" ] && [ "${pid}" -gt 1 ] 2>/dev/null; do
+    cmd=$(tr '\0' ' ' < "${VERSA_PROC_DIR:-/proc}/${pid}/cmdline" 2>/dev/null || true)
+    if printf '%s\n' "${cmd}" | grep -qE "${HARNESS_PATTERN}"; then
+      printf '%s\n' "${cmd}" | sed -nE "s/^[^ ]*python[0-9.]* -m harness\.agent_harness --agent '?([A-Za-z0-9][A-Za-z0-9_-]*)'?( .*)?$/\1/p"
+      return 0
+    fi
+    pid=$(awk '/^PPid:/ {print $2}' "${VERSA_PROC_DIR:-/proc}/${pid}/status" 2>/dev/null || true)
+  done
+  return 1
+}
+
+lifeline_running() {
+  "${PGREP_BIN}" -f '^[^ ]*(ba)?sh [^ ]*lifeline\.sh( |$)' > /dev/null 2>&1
+}
+
+# Wait for the running cycles to end. An agent that is only waiting in an open
+# chat is asked to close it; an agent that is working is left to finish.
+# Returns 1 when --wait-minutes passed with a cycle still running.
+cycles_wait() {
+  local agents agent waited=0 limit=$(( WAIT_MINUTES * 60 ))
+  agents=$(running_agents)
+  if [ -z "${agents}" ]; then
+    ok "No agent is in a cycle"
   else
-    warn "No lifeline CRON entry found"
+    for agent in ${agents}; do
+      "${AGICTL_BIN}" agent chat-close "${agent}" --reason backup > /dev/null 2>&1 \
+        || warn "${agent} could not be asked to close its chat; waiting for its cycle to end"
+    done
+    info "In a cycle: $(printf '%s\n' "${agents}" | paste -sd' ' -). Open chats were asked to close; waiting for the cycles to end..."
+    while agents=$(running_agents); [ -n "${agents}" ]; do
+      if [ "${limit}" -gt 0 ] && [ "${waited}" -ge "${limit}" ]; then
+        warn "Still in a cycle after ${WAIT_MINUTES} min: $(printf '%s\n' "${agents}" | paste -sd' ' -)"
+        return 1
+      fi
+      "${SLEEP_BIN}" 10
+      waited=$(( waited + 10 ))
+      if [ $(( waited % 300 )) -eq 0 ]; then
+        info "  Still waiting ($(( waited / 60 )) min): $(printf '%s\n' "${agents}" | paste -sd' ' -)"
+      fi
+    done
+    ok "Every cycle has ended"
+  fi
+  # Lifeline writes the cycle's end to cycles.db after the harness is gone.
+  waited=0
+  while lifeline_running && [ "${waited}" -lt "${LIFELINE_END_WAIT_SECONDS}" ]; do
+    "${SLEEP_BIN}" 2
+    waited=$(( waited + 2 ))
+  done
+  if lifeline_running; then
+    warn "Lifeline is still running after ${LIFELINE_END_WAIT_SECONDS} s; the last cycle's record may be incomplete in this backup"
+  fi
+  return 0
+}
+# ─── End schedule pause ─────────────────────────────
+
+# ─── Step 1: Pause the schedule ────────────────────
+section "Step 1 — Pause the schedule"
+
+if _own_agent=$(started_by_agent); then
+  error "This backup was started from inside ${_own_agent:-an agent}'s cycle, so it would wait for the cycle that is waiting for it. Start it from a terminal or a root timer instead."
+fi
+
+if [ "${DRY_RUN}" = true ]; then
+  info "Would stop Lifeline from starting agents, and put the schedule back at the end"
+else
+  trap backup_exit EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM HUP
+  schedule_pause
+  if [ "${SCHEDULE_CRON_PAUSED}" = true ] || [ "${SCHEDULE_FLAG_SET}" = true ]; then
+    ok "Lifeline starts no agents until the backup ends"
+  else
+    warn "The schedule was already off; it stays off after the backup"
   fi
 fi
 
 echo ""
 
-# ─── Step 2: Drain Active Agents ───────────────────
-section "Step 2 — Drain Agents"
-
-GRACE_PERIOD=60
-
-drain_agent() {
-  local user=$1
-  local waited=0
-
-  if ! id "${user}" &>/dev/null; then
-    return
-  fi
-
-  if pgrep -u "${user}" -f "harness.agent_harness" &>/dev/null; then
-    info "Agent running as ${user} — waiting for natural exit..."
-    while pgrep -u "${user}" -f "harness.agent_harness" &>/dev/null && [ ${waited} -lt ${GRACE_PERIOD} ]; do
-      sleep 5
-      waited=$((waited + 5))
-      info "  Waiting... (${waited}s / ${GRACE_PERIOD}s)"
-    done
-
-    if pgrep -u "${user}" -f "harness.agent_harness" &>/dev/null; then
-      warn "Grace period expired — killing agent processes for ${user}"
-      pkill -u "${user}" -f "harness.agent_harness" 2>/dev/null || true
-      sleep 2
-      pkill -9 -u "${user}" -f "harness.agent_harness" 2>/dev/null || true
-      ok "Agent processes killed for ${user}"
-    else
-      ok "Agent ${user} exited naturally"
-    fi
-  else
-    ok "No running agent for ${user}"
-  fi
-}
+# ─── Step 2: Wait for running cycles ───────────────
+section "Step 2 — Wait for running cycles"
 
 if [ "${DRY_RUN}" = true ]; then
-  info "Would drain running agents"
+  _running=$(running_agents)
+  info "Would wait for running cycles to end (now in a cycle: $(printf '%s\n' "${_running:-none}" | paste -sd' ' -))"
 else
-  drain_agent "${COA_USER}"
-  for sa_user in "${SUB_AGENT_USERS[@]+${SUB_AGENT_USERS[@]}}"; do
-    drain_agent "${sa_user}"
-  done
+  if ! cycles_wait; then
+    error "Backup stopped: a cycle was still running after ${WAIT_MINUTES} min. Nothing was copied and no agent was stopped."
+  fi
 fi
 
 echo ""
@@ -250,9 +371,8 @@ echo ""
 # ─── Step 3: Stage Backup ─────────────────────────
 section "Step 3 — Stage Data"
 
-STAGING_DIR="/tmp/versa-agi-backup-${TIMESTAMP}"
-
 if [ "${DRY_RUN}" = false ]; then
+  STAGING_DIR="/tmp/versa-agi-backup-${TIMESTAMP}"
   mkdir -p "${STAGING_DIR}"
 fi
 
@@ -448,7 +568,8 @@ info "3j: CRON tab..."
 if [ "${DRY_RUN}" = true ]; then
   info "Would capture watchdog CRON tab"
 else
-  _cron_out=$(crontab -u "${WATCHDOG_USER}" -l 2>/dev/null || true)
+  # As it was before this backup paused it.
+  _cron_out="${SCHEDULE_CRON_FOUND}"
   if [ -n "${_cron_out}" ]; then
     echo "${_cron_out}" > "${STAGING_DIR}/cron_watchdog.txt"
     ok "Captured: watchdog CRON tab → cron_watchdog.txt"
@@ -681,8 +802,14 @@ echo -e "  ${BCYAN:-}${BOLD:-}│${RESET:-}  Archive           ${OUTPUT_PATH}"
 echo -e "  ${BCYAN:-}${BOLD:-}│${RESET:-}  Size              ${ARCHIVE_SIZE:-n/a}"
 fi
 echo -e "  ${BCYAN:-}${BOLD:-}├────────────────────────────────────────┤${RESET:-}"
-echo -e "  ${BCYAN:-}${BOLD:-}│${RESET:-}  ${YELLOW:-}⚠ CRON is PAUSED.${RESET:-}"
-echo -e "  ${BCYAN:-}${BOLD:-}│${RESET:-}  ${DIM:-}Resume: agitop → Controls → Resume CRON${RESET:-}"
+if [ "${DRY_RUN}" = true ]; then
+  :
+elif [ "${KEEP_PAUSED}" = true ]; then
+echo -e "  ${BCYAN:-}${BOLD:-}│${RESET:-}  ${YELLOW:-}⚠ The schedule is OFF (--keep-paused).${RESET:-}"
+echo -e "  ${BCYAN:-}${BOLD:-}│${RESET:-}  ${DIM:-}Switch on: sudo agitop → Controls → LIFELINE ON${RESET:-}"
+else
+echo -e "  ${BCYAN:-}${BOLD:-}│${RESET:-}  ${DIM:-}The schedule is back as it was found.${RESET:-}"
+fi
 echo -e "  ${BCYAN:-}${BOLD:-}├────────────────────────────────────────┤${RESET:-}"
 echo -e "  ${BCYAN:-}${BOLD:-}│${RESET:-}  ${YELLOW:-}⚠ POST-RESTORE: You MUST re-run${RESET:-}"
 echo -e "  ${BCYAN:-}${BOLD:-}│${RESET:-}  ${BOLD:-}  sudo ./setup.sh${RESET:-}"

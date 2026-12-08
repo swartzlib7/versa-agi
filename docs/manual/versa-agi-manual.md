@@ -8,7 +8,7 @@ title: Versa AGi Manual
 <p class="cover-motto">&#45; built to fulfill expectations &#45;</p>
 <h1 class="cover-title">Your agents.<br>Your machine.</h1>
 <p class="cover-sub">The manual for the Primary User: the person who owns the machine, sponsors the agents, and stays in charge.</p>
-<p class="cover-meta">Training and reference edition · Version 3.13.1 · December 2026</p>
+<p class="cover-meta">Training and reference edition · Version 3.13.2 · December 2026</p>
 </div>
 
 ## At a glance
@@ -478,7 +478,7 @@ Add `gemini`, `xai`, `openai`, or `anthropic` the same way if you want those API
 <dt>Update</dt>
 <dd><code>sudo ./setup.sh --update</code>, or <code>versa-agi-update</code>. Shipped files refresh. Your choices — feature switches, models you added — are kept. After an update your COA gets a one-time update note for the release: the maintenance the update needs here, such as checking data a fixed fault could have left wrong, and anything marked for it to tell you. It deals with the note once and closes it. The update re-checks a few things as it runs: it confirms the update, checks your VersaVoice token again (and asks for a new one only if it fails), and asks the optional-feature questions again with your current answers as the defaults. Press Enter to keep them.</dd>
 <dt>Backup</dt>
-<dd><code>versa-agi-backup</code> writes an archive you can restore onto another machine. Separately, every update first makes its own backup of the code, the databases, the settings and every agent's folder in <code>/var/backups/versa-agi/</code>, replacing the one from the update before. If the disk is too full for it, the update still runs and you get a message saying how much room was needed.</dd>
+<dd><code>versa-agi-backup</code> writes an archive you can restore onto another machine. While it runs no agent is started; it waits for agents that are working, stops none of them, and switches the schedule back on when it ends. Separately, every update first makes its own backup of the code, the databases, the settings and every agent's folder in <code>/var/backups/versa-agi/</code>, replacing the one from the update before. If the disk is too full for it, the update still runs and you get a message saying how much room was needed.</dd>
 <dt>Uninstall</dt>
 <dd><code>uninstall.sh</code> in the repository. Read its prompt. A full purge removes the agent users and their data.</dd>
 </dl>
@@ -922,5 +922,5 @@ versa-agi-backup
 <p class="back-name">Versa AGi</p>
 <p class="back-tagline">Your agents. Your machine.</p>
 <p class="back-links">versa-agi.com · github.com/swartzlib7/versa-agi · business@versavoice.ai</p>
-<p class="back-fine">© 2026 Versa AGi. Patent pending. Features as of version 3.13.1, December 2026.</p>
+<p class="back-fine">© 2026 Versa AGi. Patent pending. Features as of version 3.13.2, December 2026.</p>
 </div>

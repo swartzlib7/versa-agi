@@ -9292,7 +9292,7 @@ def _open_cycle_id(agent_name: str) -> str:
 
 @agent.command("chat-close")
 @click.argument("name")
-@click.option("--reason", type=click.Choice(["requested", "shutdown"]), default="requested",
+@click.option("--reason", type=click.Choice(["requested", "backup", "shutdown"]), default="requested",
               help="Why the chat closes (the agent is told)")
 @click.option("--deadline-epoch", "deadline_epoch", type=int, default=0,
               help="Epoch seconds by which the cycle must be closed (the shutdown guard)")
@@ -9305,6 +9305,9 @@ def agent_chat_close(name, reason, deadline_epoch):
 
     With --reason shutdown the agent is told at its next safe point, in any
     cycle, listening or not (state_host_services.md §1.4.1).
+
+    With --reason backup (sent by versa-agi-backup) only an open chat is
+    closed; a cycle that is working is left to finish.
     """
     if os.getenv("AGICTL_AGENT_USER"):
         json_response(False, error="Permission denied. Only the Primary User can close an agent's chat "

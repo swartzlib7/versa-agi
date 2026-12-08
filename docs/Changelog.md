@@ -6,6 +6,18 @@ All notable changes to this project are documented here. This changelog follows 
 
 From 3.5.24 on, each heading is the Versa AGi product version, the same number `agictl --version` and the installer show. Entries up to 0.15.0 used a separate milestone number.
 
+## [3.13.2] — 2026-12-08
+
+### Backup
+
+#### Fixed
+- **The backup switches the schedule back on** — `versa-agi-backup` switched Lifeline's schedule off and left it off until you switched it on in agitop, so a backup run from a timer left every agent asleep. The backup now puts the schedule back as it found it when it ends, also when it fails or is interrupted. `--keep-paused` leaves it off, for a move to new hardware.
+- **No agent starts during a backup** — New mail could still start an agent while the backup was copying. It cannot now.
+
+#### Changed
+- **The backup waits for agents instead of stopping them** — It used to stop an agent still working after 60 seconds. It now waits until every running cycle has ended, and asks an agent that is only waiting in an open chat to close the chat. `--wait-minutes N` makes it give up after N minutes, with nothing copied and no agent stopped.
+- **Not from inside an agent's cycle** — A backup started by an agent in its own cycle is refused with a message. Run it from a terminal or a root timer.
+
 ## [3.13.1] — 2026-12-08
 
 ### Projects, agents and skills

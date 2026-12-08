@@ -14,6 +14,32 @@ Archives land under `~/.versa-agi-backups/` unless `--output` is set. The archiv
 
 Each archive embeds `restore.sh` and `manifest.json`.
 
+### What happens to your agents during a backup
+
+1. **Lifeline starts no agents.** The backup switches the schedule off, for the timer, new mail and the file monitor alike.
+2. **Running cycles finish.** The backup waits for every agent that is in a cycle. It stops none of them. An agent that is only waiting in an open chat is asked to close the chat; it tells the person in one message and ends its cycle. A cycle's own time limit is the longest the wait can be.
+3. **The schedule comes back.** When the backup ends, the schedule is as it was before: on if it was on, off if you had switched it off. This holds when the backup fails or is interrupted too.
+
+Mail that arrives during a backup is answered at Lifeline's next pass after it.
+
+| Option | What it does |
+|---|---|
+| `--wait-minutes N` | Give up after N minutes if a cycle is still running. Nothing is copied and no agent is stopped. Without it the backup waits until the cycles end. |
+| `--keep-paused` | Leave the schedule off after a finished backup. For moving to new hardware, so the old machine's agents do not carry on. Switch it on again with `sudo agitop` → Controls → **LIFELINE**. |
+| `--exclude PATTERN` | Leave a path or pattern out of the archive. Repeatable. |
+
+### A backup every night
+
+Run it from a timer that root owns, for example a line in root's crontab:
+
+```bash
+30 3 * * * /usr/local/bin/versa-agi-backup --wait-minutes 60 > /var/log/versa-agi-backup.log 2>&1
+```
+
+Archives are never removed for you. A nightly backup needs something that deletes old ones.
+
+Do not have an agent start the backup inside its own cycle: the backup would wait for the cycle that is waiting for it, so it refuses.
+
 ## The backup an update makes
 
 Separate from the archive above. Every `versa-agi-update` (or `setup.sh --update`) makes one before it deploys:
