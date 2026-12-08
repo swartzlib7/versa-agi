@@ -19,7 +19,7 @@
   </p>
   <p>
     <!-- VERSION -->
-    <img src="https://img.shields.io/badge/version-3.13.0-FF9800" alt="Versa AGi version 3.13.0">
+    <img src="https://img.shields.io/badge/version-3.13.1-FF9800" alt="Versa AGi version 3.13.1">
     <!-- /VERSION -->
   </p>
   <p align="center">

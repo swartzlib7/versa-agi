@@ -6,6 +6,16 @@ All notable changes to this project are documented here. This changelog follows 
 
 From 3.5.24 on, each heading is the Versa AGi product version, the same number `agictl --version` and the installer show. Entries up to 0.15.0 used a separate milestone number.
 
+## [3.13.1] — 2026-12-08
+
+### Projects, agents and skills
+
+#### Fixed
+- **Commands no longer report a delete that did not happen** — Archiving a project with `--zip`, unassigning an agent from a project, disabling an agent's browser and removing a skill could leave files behind and still report success. They now delete the files through the account that owns them, and say so when something is left.
+- **Skill drafts are editable on every install** — A new skill, a skill override and a skill shared to an agent could end up in a group the agent is not in, so the agent could read the file but not edit it.
+- **`agictl project git-setup` sets up the agent's own account** — It wrote the git identity to the system account and could not create the agent's SSH key.
+- **A new project gets its settings file** — Creating a project printed a permission error and left out `docs/production/state/_project.yml`, the file that says where the project's state documents live. The project itself was created. New projects now get the file. For a project created before this fix, an agent writes the file the first time it needs it.
+
 ## [3.13.0] — 2026-12-07
 
 ### Agents

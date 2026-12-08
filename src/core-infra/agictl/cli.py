@@ -8610,6 +8610,16 @@ def agent_approve(name, force):
         os.makedirs(view_cache_dir, exist_ok=True)
         subprocess.run(["chown", "-R", f"{os_user}:{os_user}", view_cache_dir], check=False)
         subprocess.run(["chmod", "770", view_cache_dir], check=False)
+        # last_prompt.txt: Lifeline (the system account) writes it each cycle and the
+        # agent's harness writes the effective prompt over it, so it is 660 for the
+        # agent's group. Only root can give it that group: the system account is not
+        # in it. Made here, empty, so the first cycle already finds it right; setup
+        # set the group only at the next update before 3.13.1.
+        last_prompt_file = os.path.join(agent_data_dir, "last_prompt.txt")
+        if not os.path.exists(last_prompt_file):
+            open(last_prompt_file, "a", encoding="utf-8").close()
+        subprocess.run(["chown", system_accounts.owned_by_watchdog(os_user), last_prompt_file], check=False)
+        subprocess.run(["chmod", "660", last_prompt_file], check=False)
         # system.md: Lifeline writes, everyone reads (444)
         system_md_file = os.path.join(agent_root, ".agent", "system.md")
         if os.path.exists(system_md_file):
@@ -8902,20 +8912,64 @@ def _valid_shared_agent_created_names(conn):
     return valid
 
 
-def _remove_skill_dest(path, os_user):
-    """Remove a dest skill file or asset dir; fall back to the agent user."""
+def _path_owner(path):
+    """The account that owns `path`; "" when it cannot be told."""
+    import pwd
+    try:
+        return pwd.getpwuid(os.lstat(path).st_uid).pw_name
+    except (OSError, KeyError):
+        return ""
+
+
+def _remove_owned(path, os_user=None):
+    """Delete a file or folder that is in an agent's or COA's own folders. True when it is gone.
+
+    `os_user` is the account whose folders these are; the owner of `path` when not given.
+
+    agictl runs as the system account. That account can delete in a folder its
+    groups may write, and nowhere else: not below a folder the owner made with
+    mode 755, and not in the owner's `.cache`. What it cannot delete, the
+    owning account deletes. Nothing is reported as deleted that is still there.
+    """
     if not path or not os.path.lexists(path):
-        return
+        return True
+    os_user = os_user or _path_owner(path)
+    if os_user in ("root", system_accounts.watchdog_user()):
+        os_user = ""
     try:
         if os.path.isdir(path) and not os.path.islink(path):
             shutil.rmtree(path)
         else:
             os.remove(path)
-        return
     except OSError:
         pass
-    if os_user:
-        subprocess.run(["sudo", "-u", os_user, "rm", "-rf", path], check=False)
+    if os.path.lexists(path) and os_user and os.geteuid() != 0:
+        subprocess.run(["sudo", "-n", "-u", os_user, "rm", "-rf", "--", path],
+                       check=False, capture_output=True, timeout=120)
+    return not os.path.lexists(path)
+
+
+def _remove_skill_dest(path, os_user):
+    """Remove a dest skill file or asset dir; fall back to the agent user."""
+    _remove_owned(path, os_user)
+
+
+def _hand_to(path, os_user, group=None, recursive=False):
+    """Give a file agictl just made in an agent's or COA's folder to that account.
+
+    As root: owner and group. As the system account the owner cannot be
+    changed, and `chown user:group` then changes nothing at all, so the file
+    kept the system account's primary group. That group is `agi_agents` on some
+    machines and the account's own on a normal install, where the agent then
+    could not write the file. The group is set on its own here, which the
+    system account may do for a file it owns.
+    """
+    group = group or system_accounts.AGENTS_GROUP
+    flag = ["-R"] if recursive else []
+    if os.geteuid() == 0:
+        subprocess.run(["chown", *flag, f"{os_user}:{group}", path], check=False, capture_output=True)
+    else:
+        subprocess.run(["chgrp", *flag, group, path], check=False, capture_output=True)
 
 
 def _rsync_skills_to_agent(name, os_user):
@@ -9127,24 +9181,22 @@ def agent_share_skill(skill_path, target_agent):
         skills_dest = f"/home/{ag_os_user}/.agent/skills"
         if not os.path.isdir(skills_dest):
             os.makedirs(skills_dest, exist_ok=True)
-            subprocess.run(["chown", f"{ag_os_user}:agi_agents", skills_dest], check=False)
+            _hand_to(skills_dest, ag_os_user)
             subprocess.run(["chmod", "775", skills_dest], check=False)
         dest_file = os.path.join(skills_dest, basename)
         # Remove existing read-only file before overwriting (440 blocks shutil.copy2)
-        if os.path.exists(dest_file):
-            os.remove(dest_file)
+        _remove_owned(dest_file, ag_os_user)
         shutil.copy(skill_path, dest_file)
         # share-skill copies agent_created work — not shipped. Manifest: 664.
-        subprocess.run(["chown", f"{ag_os_user}:agi_agents", dest_file], check=False)
+        _hand_to(dest_file, ag_os_user)
         subprocess.run(["chmod", "664", dest_file], check=False)
 
         # Copy co-located asset directory if it exists
         if has_assets:
             asset_dest = os.path.join(skills_dest, skill_name)
-            if os.path.isdir(asset_dest):
-                shutil.rmtree(asset_dest)
+            _remove_owned(asset_dest, ag_os_user)
             shutil.copytree(asset_src, asset_dest)
-            subprocess.run(["chown", "-R", f"{ag_os_user}:agi_agents", asset_dest], check=False)
+            _hand_to(asset_dest, ag_os_user, recursive=True)
             for dirpath, _dirnames, filenames in os.walk(asset_dest):
                 os.chmod(dirpath, 0o2775)
                 for fn in filenames:
@@ -12345,7 +12397,12 @@ except ImportError:
 
 
 def _scaffold_production_statefold(project_path):
-    """Create docs/production/state/ and _project.yml for local / git-init projects."""
+    """Create docs/production/state/ and _project.yml for local / git-init projects.
+
+    The template is read here, by the account agictl runs as, and its text is
+    handed to the COA account to write. The COA account cannot read the
+    system's code folder, so it cannot copy the file itself.
+    """
     import getpass
     state_dir = os.path.join(project_path, "docs", "production", "state")
     dest = os.path.join(state_dir, "_project.yml")
@@ -12357,22 +12414,28 @@ def _scaffold_production_statefold(project_path):
     subprocess.run(prefix + ["mkdir", "-p", state_dir], check=False)
     if os.path.exists(dest):
         return
-    if os.path.isfile(template):
-        subprocess.run(prefix + ["cp", template, dest], check=False)
-        return
-    stub = (
+    text = (
         "# Versa AGi production statefold config for this project.\n"
         "# Paths are relative to the project root (workspace/{slug}/).\n"
         "doc_home: docs/production/state/\n"
         "archive_home: docs/production/state/__archive/\n"
         "shape_file:          # optional; a shape_<solution>.md map, leave empty if none\n"
     )
-    subprocess.run(
-        prefix + ["bash", "-c", f"cat > '{dest}'"],
-        input=stub,
+    try:
+        with open(template, encoding="utf-8") as handle:
+            text = handle.read() or text
+    except OSError:
+        pass  # no template in this install: the text above is the same stub
+    done = subprocess.run(
+        prefix + ["tee", dest],
+        input=text,
         text=True,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
         check=False,
     )
+    if done.returncode != 0:
+        click.echo(f"Warning: could not write {dest}: {(done.stderr or '').strip()}", err=True)
 
 
 @project.command("list")
@@ -12585,6 +12648,7 @@ def project_archive(project_id, do_zip):
             sys.exit(1)
         workspace_path = row["workspace_path"]
         archive_path = None
+        source_left = False
         if do_zip and workspace_path and os.path.isdir(workspace_path):
             archive_dir = os.path.join(os.path.dirname(workspace_path), "!_archive")
             os.makedirs(archive_dir, exist_ok=True)
@@ -12597,7 +12661,7 @@ def project_archive(project_id, do_zip):
                 conn.close()
                 json_response(False, error=f"Archive failed: {result.stderr.strip()}")
                 sys.exit(1)
-            shutil.rmtree(workspace_path, ignore_errors=True)
+            source_left = not _remove_owned(workspace_path, system_accounts.coa_user())
         conn.execute("UPDATE projects SET status='archived', updated_at=datetime('now') WHERE id=?", (project_id,))
         # Inject memory note for all agents with memory on this project
         agent_name = get_agent_name()
@@ -12614,6 +12678,8 @@ def project_archive(project_id, do_zip):
         response_data = {"project_id": project_id, "project": name, "status": "archived"}
         if archive_path:
             response_data["archive"] = archive_path
+        if source_left:
+            response_data["warning"] = f"The archive was made, but the project folder could not be deleted: {workspace_path}"
         json_response(True, **response_data)
     except subprocess.TimeoutExpired:
         json_response(False, error="Archive operation timed out")
@@ -12885,8 +12951,7 @@ def project_assign(project_id, agent_name, connection_uid, roles, branch):
                 )
                 if result.returncode != 0:
                     # Cleanup partial clone to prevent orphaned dirs
-                    import shutil as _shutil
-                    _shutil.rmtree(agent_project_path, ignore_errors=True)
+                    _remove_owned(agent_project_path, agent_os_user)
                     conn.close()
                     json_response(False, error=f"git clone failed: {result.stderr.strip()}")
                     sys.exit(1)
@@ -13077,10 +13142,7 @@ def project_unassign(project_id, agent_name, connection_uid):
             )
             # Cleanup workspace
             ws = member["workspace_path"]
-            if ws and os.path.islink(ws):
-                os.unlink(ws)
-            elif ws and os.path.isdir(ws):
-                shutil.rmtree(ws, ignore_errors=True)
+            ws_left = bool(ws) and not _remove_owned(ws)
             # Remove membership
             conn.execute(
                 "DELETE FROM project_members WHERE project_id=? AND member_type='agent' AND member_id=?",
@@ -13094,7 +13156,8 @@ def project_unassign(project_id, agent_name, connection_uid):
             conn.commit()
             conn.close()
             json_response(True, project_id=project_id, project=name, unassigned="agent", member=agent_name,
-                          tasks_frozen=frozen_count, workspace_cleaned=bool(ws))
+                          tasks_frozen=frozen_count, workspace_cleaned=bool(ws) and not ws_left,
+                          **({"warning": f"The agent's copy of the project could not be deleted: {ws}"} if ws_left else {}))
         else:
             member = conn.execute(
                 "SELECT 1 FROM project_members WHERE project_id=? AND member_type='connection' AND member_id=?",
@@ -13170,41 +13233,45 @@ def project_git_setup():
     agent_name = identity.get("first_name", "Versa")
     git_name = f"{agent_name} (AGi Agent)"
     git_email = "versa-agi@local"
+    # Everything below is done by the agent's own account: the git identity is
+    # that account's, and its ~/.ssh is closed to every other account (700).
+    # agictl runs as the system account, which before 3.13.1 wrote the identity
+    # into its own ~/.gitconfig and could not look inside the agent's ~/.ssh.
+    import getpass
+    as_agent = [] if getpass.getuser() == os_user else ["sudo", "-n", "-u", os_user, "-H"]
+
+    def run(cmd, stdin=None):
+        return subprocess.run(as_agent + cmd, input=stdin, capture_output=True, text=True, timeout=30)
+
     try:
-        subprocess.run(["git", "config", "--global", "user.name", git_name],
-                       capture_output=True, text=True, timeout=10)
-        subprocess.run(["git", "config", "--global", "user.email", git_email],
-                       capture_output=True, text=True, timeout=10)
+        for key, value in (("user.name", git_name), ("user.email", git_email)):
+            done = run(["git", "config", "--global", key, value])
+            if done.returncode != 0:
+                raise RuntimeError(f"git config {key} failed for {os_user}: {done.stderr.strip()}")
         # SSH keypair generation (idempotent)
         ssh_dir = os.path.join(home, ".ssh")
         key_path = os.path.join(ssh_dir, "versa_agi_ed25519")
         pub_key_path = key_path + ".pub"
         key_generated = False
-        if not os.path.exists(key_path):
-            os.makedirs(ssh_dir, exist_ok=True)
-            os.chmod(ssh_dir, 0o700)
-            subprocess.run(
-                ["ssh-keygen", "-t", "ed25519", "-f", key_path, "-N", "", "-C", f"{os_user}@versa-agi"],
-                capture_output=True, text=True, timeout=30
-            )
-            os.chmod(key_path, 0o600)
-            os.chmod(pub_key_path, 0o644)
+        if run(["test", "-f", key_path]).returncode != 0:
+            run(["mkdir", "-p", "-m", "700", ssh_dir])
+            done = run(["ssh-keygen", "-t", "ed25519", "-f", key_path, "-N", "", "-C", f"{os_user}@versa-agi"])
+            if done.returncode != 0:
+                raise RuntimeError(f"ssh-keygen failed for {os_user}: {done.stderr.strip()}")
+            run(["chmod", "600", key_path])
+            run(["chmod", "644", pub_key_path])
             key_generated = True
         # Ensure SSH config entries for GitHub + GitLab
         ssh_config = os.path.join(ssh_dir, "config")
-        if not os.path.exists(ssh_config) or "versa_agi_ed25519" not in open(ssh_config).read():
+        if "versa_agi_ed25519" not in run(["cat", ssh_config]).stdout:
             config_entries = (
                 f"\nHost github.com\n  IdentityFile {key_path}\n  IdentitiesOnly yes\n  StrictHostKeyChecking accept-new\n"
                 f"\nHost gitlab.com\n  IdentityFile {key_path}\n  IdentitiesOnly yes\n  StrictHostKeyChecking accept-new\n"
             )
-            with open(ssh_config, "a") as f:
-                f.write(config_entries)
-            os.chmod(ssh_config, 0o644)
+            run(["tee", "-a", ssh_config], stdin=config_entries)
+            run(["chmod", "644", ssh_config])
         # Read public key for JSON output
-        pub_key = ""
-        if os.path.exists(pub_key_path):
-            with open(pub_key_path) as f:
-                pub_key = f.read().strip()
+        pub_key = run(["cat", pub_key_path]).stdout.strip()
         json_response(True,
                       git_name=git_name, git_email=git_email,
                       ssh_key=key_path, key_generated=key_generated,
@@ -16162,10 +16229,10 @@ def browser_disable(agent_name):
 
     # Cleanup: remove browser binaries
     os_user = target["os_user"]
-    cache_dir = f"/home/{os_user}/.cache/ms-playwright/"
-    if os.path.isdir(cache_dir):
-        import shutil
-        shutil.rmtree(cache_dir, ignore_errors=True)
+    left = []
+    cache_dir = f"/home/{os_user}/.cache/ms-playwright"
+    if os.path.isdir(cache_dir) and not _remove_owned(cache_dir, os_user):
+        left.append(cache_dir)
 
     # Cleanup: remove screenshots
     workspace = target["workspace"]
@@ -16173,10 +16240,14 @@ def browser_disable(agent_name):
         os.path.join(workspace, ".agent", "workspace", "screenshots"),
         os.path.join(workspace, "workspace", "screenshots"),
     ]:
-        if os.path.isdir(ss_path):
-            import shutil
-            shutil.rmtree(ss_path, ignore_errors=True)
+        if os.path.isdir(ss_path) and not _remove_owned(ss_path, os_user):
+            left.append(ss_path)
 
+    if left:
+        json_response(True, agent=agent_name, os_user=os_user, browser_enabled=False,
+                      warning="Could not delete: " + ", ".join(left),
+                      message=f"Browser automation disabled for {agent_name}. Some files could not be removed.")
+        return
     json_response(True, agent=agent_name, os_user=os_user, browser_enabled=False,
                   message=f"Browser automation disabled for {agent_name}. Binaries and screenshots removed.")
 
@@ -16314,10 +16385,11 @@ Reference them using relative paths from the agent's workspace.
     # watchdog-owned — chown to the agent only works when running as root
     # (e.g. invoked from setup.sh). Either way, make everything group-writable
     # (agi_agents) so COA can author the draft regardless of file owner.
-    agent_user = "coa"
-    if os.geteuid() == 0:
-        subprocess.run(["chown", f"{agent_user}:agi_agents", skill_file], check=False)
-        subprocess.run(["chown", "-R", f"{agent_user}:agi_agents", asset_dir], check=False)
+    # The group is set either way: without it the files keep the system account's
+    # primary group, which is not agi_agents on a normal install.
+    agent_user = system_accounts.coa_user()
+    _hand_to(skill_file, agent_user)
+    _hand_to(asset_dir, agent_user, recursive=True)
     subprocess.run(["chmod", "664", skill_file], check=False)
     subprocess.run(["chmod", "2775", asset_dir], check=False)  # setgid: new files inherit agi_agents
     subprocess.run(["chmod", "664", asset_readme], check=False)
@@ -16605,8 +16677,8 @@ def skill_override(name):
         f.write(override_content)
 
     # Set permissions (COA-owned, group-writable for agi_agents)
-    subprocess.run(["chown", f"{system_accounts.coa_user()}:{system_accounts.AGENTS_GROUP}", override_file], check=False)
-    subprocess.run(["chmod", "644", override_file], check=False)
+    _hand_to(override_file, system_accounts.coa_user())
+    subprocess.run(["chmod", "664", override_file], check=False)  # COA edits the draft: group-writable
 
     # Register in DB
     try:
@@ -16656,12 +16728,11 @@ def skill_remove(name):
     if skill_type in ("agent_created", "override") and skills_dir:
         skill_file = os.path.join(skills_dir, f"{name}.md")
         asset_dir = os.path.join(skills_dir, name)
+        coa_account = system_accounts.coa_user()
         if os.path.isfile(skill_file):
-            os.remove(skill_file)
-            deleted_file = True
+            deleted_file = _remove_owned(skill_file, coa_account)
         if os.path.isdir(asset_dir):
-            shutil.rmtree(asset_dir, ignore_errors=True)
-            deleted_assets = True
+            deleted_assets = _remove_owned(asset_dir, coa_account)
 
     conn.execute("DELETE FROM skills WHERE name=?", (name,))
     conn.commit()
