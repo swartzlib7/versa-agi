@@ -1403,6 +1403,38 @@ def system_live_chat_link(switch):
                           "live_link.state still shows the earlier state.")
 
 
+@system.command("lifeline")
+@click.argument("state", type=click.Choice(["on", "off", "status"]))
+def system_lifeline(state):
+    """Switch Lifeline's schedule on or off, or say which it is.
+
+    Off: no agent is started by the schedule, by a forced run or by new mail,
+    until it is switched on again. Agents cannot switch it; `status` is open to all.
+    Run by agitop's LIFELINE switch and by a request from the VersaVoice app.
+    """
+    import lifeline_switch
+    import system_accounts
+    watchdog_user = system_accounts.watchdog_user()
+    try:
+        if state == "status":
+            json_response(True, lifeline="on" if lifeline_switch.is_on(
+                lifeline_switch.read_crontab(watchdog_user)) else "off")
+            return
+        if _config_caller_is_agent():
+            json_response(False, error="Only the Primary User can switch Lifeline")
+            sys.exit(1)
+        now_on = lifeline_switch.switch(state == "on", watchdog_user)
+        if now_on != (state == "on"):
+            json_response(False, lifeline="on" if now_on else "off",
+                          error=f"Lifeline is still {'on' if now_on else 'off'}: no Lifeline line in the crontab"
+                          if state == "on" else "Lifeline is still on")
+            sys.exit(1)
+        json_response(True, lifeline=state)
+    except Exception as e:
+        json_response(False, error=str(e))
+        sys.exit(1)
+
+
 @system.command("whoami")
 def system_whoami():
     """Print agent identity (name, role, OS user, VV-UID) as JSON."""
@@ -1848,7 +1880,15 @@ def _collect_instance_payload():
     except Exception as e:
         return None, f"agents.db: {e}"
 
+    import vv_requests
+    try:
+        agents = vv_requests.agent_states(_vv_registry_rows(), name_to_uid, vv_requests.spawn_holds())
+    except Exception as e:
+        return None, f"agents.db: {e}"
+
     return {
+        "agents": agents,
+        "system": _vv_system_state(),
         "coaUid": coa_uid,
         "agentUids": list(dict.fromkeys(name_to_uid.values())),
         "coaAutonomous": _local_coa_autonomous(),
@@ -1857,6 +1897,112 @@ def _collect_instance_payload():
         "tasks": tasks,
         "packageRequests": packages,
     }, None
+
+
+def _vv_registry_rows():
+    """(name, status, inactive, protected) of every agent; the system's own row is not one."""
+    conn = db_connect.connect_compat(_get_agents_db_path(), timeout=5)
+    try:
+        return [tuple(row) for row in conn.execute(
+            "SELECT name, status, inactive, protected FROM agents WHERE name != ? ORDER BY id",
+            (agent_paths.SYSTEM_ROW,))]
+    finally:
+        conn.close()
+
+
+def _vv_system_state():
+    """What the VersaVoice app shows about this machine beside its agents (RL-21).
+
+    Each part is read on its own: one that cannot be read is left out, and the
+    sync still goes.
+    """
+    import vv_requests
+    state = {"version": _product_version(), "requests": list(vv_requests.KINDS)}
+    try:
+        import lifeline_switch
+        import system_accounts
+        state["lifeline"] = "on" if lifeline_switch.is_on(
+            lifeline_switch.read_crontab(system_accounts.watchdog_user())) else "off"
+    except Exception:
+        pass
+    try:
+        state["link"] = vv_requests.link_state()
+    except Exception:
+        pass
+    try:
+        state["settings"] = {
+            "features.live_link": (_read_ini_value("features", "live_link", "false") or "").strip().lower() == "true",
+            "features.live_call": (_read_ini_value("features", "live_call", "false") or "").strip().lower() == "true",
+            "live_chat.idle_minutes": int(_read_ini_value(
+                "live_chat", "idle_minutes", str(agent_limits.DEFAULT_LISTEN_MINUTES)) or 0),
+            "versavoice.sync_interval": _vv_read_sync_interval(),
+        }
+    except Exception:
+        pass
+    try:
+        # Credit travels with the sync: no button in the app (the Primary User, 2026-12-09).
+        import provider_balances as pb
+        settings = pb.read_settings()
+        keys = pb.read_keys()
+        cache = pb.load_cache()
+        if keys and pb.is_due(cache, keys, settings):
+            cache = pb.refresh(keys, settings, cache)
+            try:
+                pb.save_cache(cache)
+            except OSError:
+                pass
+        state["credit"] = vv_requests.credit(pb.view(cache, settings)) if keys else []
+    except Exception:
+        pass
+    return state
+
+
+def _vv_run_request_command(argv):
+    """Run one agictl command for a request from the app, as root, the way a grant is applied."""
+    env = {k: v for k, v in os.environ.items() if k != "AGICTL_AGENT_USER"}
+    try:
+        result = subprocess.run(["sudo", "-n", _agictl_root_bin(), *argv],
+                                capture_output=True, text=True, timeout=120, env=env)
+    except Exception as exc:  # noqa: BLE001
+        return False, str(exc)
+    try:
+        data = json.loads(result.stdout or "{}")
+    except json.JSONDecodeError:
+        data = {}
+    if not isinstance(data, dict):
+        data = {}
+    if result.returncode != 0 or data.get("success") is False:
+        return False, (data.get("error") or (result.stderr or result.stdout or "").strip()
+                       or f"exit {result.returncode}")
+    return True, ""
+
+
+def _vv_apply_app_requests(encoded, token):
+    """Fetch what the Primary User asked for in the app, apply each once, report each result.
+
+    Returns counts by result, or None when the VersaVoice API has no request route yet.
+    """
+    import vv_requests
+    from comms import api_request
+    answer = api_request(f"/agi/instances/{encoded}/requests", token, quiet=True)
+    if not isinstance(answer, dict) or not answer.get("success"):
+        return None
+    requests_open = answer.get("requests") or []
+    if not requests_open:
+        return {}
+    agents = {name: {"protected": bool(protected)} for name, _, _, protected in _vv_registry_rows()}
+    done_path = os.path.join(os.path.dirname(os.path.abspath(tasks_db)), vv_requests.DONE_FILE)
+    counts = {}
+    for result in vv_requests.apply(requests_open, agents, _vv_run_request_command, done_path):
+        counts[result["status"]] = counts.get(result["status"], 0) + 1
+        api_request(f"/agi/instances/{encoded}/requests/{quote_request_id(result['id'])}/result", token,
+                    method="POST", body={"status": result["status"], "message": result["message"]}, quiet=True)
+    return counts
+
+
+def quote_request_id(request_id):
+    from urllib.parse import quote
+    return quote(str(request_id), safe="")
 
 
 def _local_coa_autonomous():
@@ -2150,8 +2296,20 @@ def system_sync_instance(status_only, skip_coa_autonomous_apply):
         json_response(False, error="VersaVoice API token not configured")
         sys.exit(1)
 
+    if not skip_coa_autonomous_apply:
+        from comms import hold_instance_sync_lock
+        hold_instance_sync_lock(os.path.dirname(os.path.abspath(tasks_db)))
+
     instance_id = _vv_instance_id()
     label = _vv_instance_label()
+    # What the Primary User asked for in the app comes first, so the mirror that
+    # goes up next shows the state after it. The disarm hop applies nothing.
+    app_requests = None
+    if not skip_coa_autonomous_apply:
+        try:
+            app_requests = _vv_apply_app_requests(quote(instance_id, safe=""), token)
+        except Exception as e:  # noqa: BLE001
+            app_requests = {"error": str(e)[:200]}
     payload, err = _collect_instance_payload()
     if err:
         json_response(False, error=err)
@@ -2228,6 +2386,7 @@ def system_sync_instance(status_only, skip_coa_autonomous_apply):
         counts=put.get("counts"),
         applied=applied,
         coaAutonomousApplied=applied_auto,
+        appRequests=app_requests,
         syncedAt=datetime.now(timezone.utc).isoformat(),
     )
 

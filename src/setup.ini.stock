@@ -15,7 +15,11 @@ enabled=true
 api_token=
 # Settings → General → Sync to VV. User value is carried on --update.
 # off | 5min | 15min | 30min | 1hr | 3hr | 6hr | 12hr | 1d | 2d | 1w
-sync_interval=off
+# Stock is 1hr from 3.14.0 (it was off). With it off, a sudo grant or a package
+# decision made in the VersaVoice app reached the machine only with the next message
+# to an agent. An install that still has off when it updates to 3.14.0 is set to 1hr
+# once (install_acceptance_sync_schedule_default); a later off is the owner's choice.
+sync_interval=1hr
 # Settings → General → User Profile Sync. How often Lifeline refreshes My Information.
 # daily | weekly | monthly. Missing key behaves as weekly.
 profile_sync=weekly
@@ -469,12 +473,13 @@ utility_models_ui=true
 script_tasks_ui=true
 output_routing_ui=true
 live_call=false
-#   live_link — stock OFF; asked at install / --update, switched in agitop
+#   live_link — stock ON from 3.14.0 (it was off); asked at install / --update,
+#     switched in agitop. An existing install keeps the answer it gave
 #     (System Settings → Live Chat). The machine keeps one outbound HTTPS request
 #     open to the VersaVoice API, which responds the moment an agent has a new
 #     message, so the message does not wait for the next fetch. No inbound port.
 #     Off: fetch only (every minute for a resting agent, every 10 seconds in a chat).
-live_link=false
+live_link=true
 #   reply_drafts — stock OFF and not asked. PARKED 2026-11-18 (Primary User): with
 #     Live Link on and a model that streams, the app can show an agent's reply while
 #     it is still being written (state_realtime_link.md §2.2). Switched off so that

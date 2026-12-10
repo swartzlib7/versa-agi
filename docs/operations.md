@@ -36,7 +36,7 @@ Token usage is tracked per cycle and totaled monthly in agitop.
 | Whether it is running | `systemctl status versa-agi-link` |
 | Whether the link is up | agitop, System column: `LINK: ● up` with the number of agents, `down` with the reason, or `off`. The same from a shell: `cat /var/lib/versa-agi/link_state` |
 | What it did | `grep '\[LINK\]' /var/log/versa-agi-lifeline.log` — up, down, and one line per mail signal |
-| Switch it on or off | The **Enable Live Link?** question during `setup.sh` / `setup.sh --update`, or agitop → System Settings → **Live Chat** → **Live Link** (`[features] live_link`, off by default). Off: the service idles and messages arrive by the fetch (every minute asleep, every 10 seconds awake). The service follows a change within a minute |
+| Switch it on or off | The **Enable Live Link?** question during `setup.sh` / `setup.sh --update`, or agitop → System Settings → **Live Chat** → **Live Link** (`[features] live_link`; on for a new install from 3.14.0, and an existing install keeps its own answer). Off: the service idles and messages arrive by the fetch (every minute asleep, every 10 seconds awake). The service follows a change within a minute |
 
 **The shutdown guard** (`versa-agi-shutdown-guard`) lets agents hand off before the machine shuts down or restarts. An agent that is working or in a chat is told, gets up to `shutdown_grace_seconds` (default 120) to close its cycle, and Lifeline tells VersaVoice AI the cycle ended, so the app shows the agent resting. The service does its work only when the whole machine is going down; stopping it by hand does nothing.
 

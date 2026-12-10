@@ -17,6 +17,7 @@ fetch carries on as before. Standard library only.
 from __future__ import annotations
 
 import configparser
+import hashlib
 import json
 import os
 import re
@@ -51,6 +52,7 @@ STATE_FILE = os.path.join(STATE_DIR, "link_state")
 MESSAGES_DB = os.path.join(STATE_DIR, "messages.db")
 LOG_FILE = "/var/log/versa-agi-lifeline.log"
 MAIL_SIGNAL_NAME = "mail_signal"
+INSTANCE_SYNC_STAMP = ".vv_instance_sync_at"
 
 WAIT_SECONDS = 45          # how long the VersaVoice API holds one request
 WAIT_MARGIN_SECONDS = 20   # extra time before the request is given up
@@ -139,10 +141,23 @@ def load_agents() -> list[Agent]:
     return parse_active_agents(done.stdout)
 
 
-def wait_url(sub_accounts: list[str], cursor: str, seconds: int = WAIT_SECONDS, base: str = API_BASE) -> str:
+def instance_id() -> str:
+    """This machine's id on the VersaVoice API: the same value as agictl's
+    `install_acceptance._hostname_hash` (a test compares them)."""
+    host = os.uname().nodename or "unknown"   # the host name, without opening a socket module
+    return "sha256:" + hashlib.sha256(host.encode("utf-8")).hexdigest()
+
+
+def wait_url(sub_accounts: list[str], cursor: str, seconds: int = WAIT_SECONDS, base: str = API_BASE,
+             instance: str = "") -> str:
     query = {"subAccountIds": ",".join(sub_accounts), "timeout": str(seconds)}
     if cursor:
         query["since"] = cursor
+    if instance:
+        # The API also watches this machine's record and answers with an `instance`
+        # event when the Primary User changed it in the app. An API that does not
+        # know the parameter ignores it.
+        query["instanceId"] = instance
     return f"{base}/agi/link/wait?{urllib.parse.urlencode(query)}"
 
 
@@ -181,6 +196,45 @@ def sync_agent(agent: Agent) -> None:
     subprocess.run([AGICTL, "message", "sync-inbox", agent.os_user, "--agent-path", agent.path,
                     "--sub-account", agent.sub_account],
                    env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=SYNC_TIMEOUT_SECONDS)
+
+
+def sync_instance(state_dir: str = STATE_DIR, config_dir: str = CONFIG_DIR) -> str:
+    """Run the instance sync Lifeline runs (`_vv_run_instance_sync`): push the mirror,
+    pull what the Primary User decided in the app, apply it. Returns one line for the log."""
+    coa = agent_paths.COA
+    coa_dir = agent_paths.state_dir(coa, state_dir)
+    env = dict(os.environ, AGICTL_CONFIG=agent_paths.config_file(coa, config_dir),
+               AGICTL_TASKS_DB=os.path.join(coa_dir, "tasks.db"),
+               AGICTL_AGENTS_DB=os.path.join(state_dir, "agents.db"))
+    done = subprocess.run([AGICTL, "system", "sync-instance"], env=env, capture_output=True, text=True,
+                          stdin=subprocess.DEVNULL, timeout=SYNC_TIMEOUT_SECONDS)
+    return instance_sync_result(done.returncode, done.stdout, coa_dir)
+
+
+def instance_sync_result(returncode: int, stdout: str, coa_dir: str) -> str:
+    """One log line for a finished instance sync; writes Lifeline's stamp when it worked."""
+    try:
+        answer = json.loads(stdout or "{}")
+    except ValueError:
+        answer = {}
+    if not isinstance(answer, dict):
+        answer = {}
+    if returncode != 0 or not answer.get("success"):
+        return f"failed ({str(answer.get('error') or 'exit ' + str(returncode))[:160]})"
+    try:
+        # The stamp Lifeline's schedule reads, so it does not repeat this sync.
+        with open(os.path.join(coa_dir, INSTANCE_SYNC_STAMP), "w", encoding="utf-8") as handle:
+            handle.write(f"{int(time.time())}\n")
+    except OSError:
+        pass
+    parts = []
+    if answer.get("coaAutonomousApplied") is not None:
+        parts.append(f"sudo grant: {answer.get('coaAutonomousApplied')}")
+    applied = answer.get("applied") or {}
+    changed = {key: count for key, count in applied.items() if count and key != "unchanged"}
+    if changed:
+        parts.append("packages: " + ", ".join(f"{count} {key}" for key, count in sorted(changed.items())))
+    return "done" + (" — " + "; ".join(parts) if parts else "")
 
 
 def touch_mail_signal(agent: Agent, state_dir: str = STATE_DIR) -> None:
@@ -264,6 +318,42 @@ class Deliveries:
             return not self._running
 
 
+class OneAtATime:
+    """Runs one job at a time, off the wait loop. A signal that arrives while it
+    runs makes it run once more afterwards; ten signals still mean one more run."""
+
+    def __init__(self, job: Callable[[], None], log: Callable[[str], None] | None = None):
+        self._job = job
+        self._log = log or log_line
+        self._lock = threading.Lock()
+        self._busy = False
+        self._again = False
+
+    def signal(self) -> None:
+        with self._lock:
+            if self._busy:
+                self._again = True
+                return
+            self._busy = True
+        threading.Thread(target=self._run, daemon=True, name="instance-sync").start()
+
+    def _run(self) -> None:
+        while True:
+            try:
+                self._job()
+            except Exception as error:  # a failed sync must not stop the service
+                self._log(f"instance signal — sync failed ({type(error).__name__}); Lifeline's own sync will bring it")
+            with self._lock:
+                if not self._again:
+                    self._busy = False
+                    return
+                self._again = False
+
+    def idle(self) -> bool:
+        with self._lock:
+            return not self._busy
+
+
 class LinkService:
     """The wait loop for the agents that share one token (one Primary User)."""
 
@@ -275,8 +365,13 @@ class LinkService:
                  touch: Callable[[Agent], None] = touch_mail_signal,
                  state: Callable[[str, str], None] = write_state,
                  log: Callable[[str], None] = log_line,
-                 clock: Callable[[], float] = time.monotonic):
+                 clock: Callable[[], float] = time.monotonic,
+                 instance: Callable[[], str] = instance_id,
+                 instance_sync: Callable[[], str] = sync_instance):
         self.lifeline = lifeline
+        self._instance = instance
+        self._instance_sync = instance_sync
+        self.instance_syncs = OneAtATime(self.sync_instance, log)
         self._fetch = fetch
         self._running = running
         self._wake = wake
@@ -290,6 +385,11 @@ class LinkService:
         self.failing_since: float | None = None
         self.is_up: bool | None = None
         self.deliveries = Deliveries(self.deliver)
+
+    def sync_instance(self) -> None:
+        """The Primary User changed this machine's record in the app: fetch and apply it now."""
+        self._log("instance signal — running the instance sync")
+        self._log(f"instance signal — {self._instance_sync()}")
 
     def deliver(self, agent: Agent) -> None:
         """Bring new mail to one agent."""
@@ -309,7 +409,11 @@ class LinkService:
         """One held request for these agents. Returns the seconds to pause before
         the next one: 0 after an answer, the retry delay after a failure."""
         by_sub = {agent.sub_account: agent for agent in agents}
-        url = wait_url(sorted(by_sub), self.cursor)
+        try:
+            instance = self._instance()
+        except Exception:
+            instance = ""
+        url = wait_url(sorted(by_sub), self.cursor, instance=instance)
         try:
             data = self._fetch(url, agents[0].token, WAIT_SECONDS + WAIT_MARGIN_SECONDS)
         except LinkError as error:
@@ -333,13 +437,21 @@ class LinkService:
         if isinstance(cursor, str) and cursor:
             self.cursor = cursor
         signalled: dict[str, Agent] = {}
+        instance_changed = False
         for event in data.get("events") or []:
-            if isinstance(event, dict) and event.get("kind") == "message":
+            if not isinstance(event, dict):
+                continue
+            if event.get("kind") == "message":
                 agent = by_sub.get(str(event.get("subAccountId") or ""))
                 if agent is not None:
                     signalled[agent.name] = agent
+            elif event.get("kind") == "instance" and instance and event.get("instanceId") == instance:
+                instance_changed = True
+            # Any other kind is one a later version knows: ignored here.
         for agent in signalled.values():
             self.deliveries.signal(agent)
+        if instance_changed:
+            self.instance_syncs.signal()
         return 0.0
 
 

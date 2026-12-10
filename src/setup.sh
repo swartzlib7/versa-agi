@@ -70,7 +70,7 @@ fi
 
 # Product semver — do not name this VERSION. detect_os / install_acceptance
 # source /etc/os-release which sets Ubuntu's VERSION= (e.g. "24.04.4 LTS …").
-PRODUCT_VERSION="3.13.2"
+PRODUCT_VERSION="3.14.0"
 _VERSION_FILE="${SCRIPT_DIR_EARLY}/core-infra/VERSION"
 if [ -f "${_VERSION_FILE}" ]; then
   PRODUCT_VERSION="$(tr -d '[:space:]' < "${_VERSION_FILE}")"
@@ -635,6 +635,9 @@ AGENTS_DB="/var/lib/versa-agi/agents.db"
 WATCHDOG_HOME="/home/${WATCHDOG_USER}"
 COA_HOME="/home/${COA_USER}"
 DEPLOYED_CORE_INFRA="${WATCHDOG_HOME}/core-infra"
+# The version installed before this run ("" on a new machine): read now, before
+# deployment replaces the file. One-time changes of a default compare against it.
+PREVIOUS_PRODUCT_VERSION="$(tr -d '[:space:]' < "${DEPLOYED_CORE_INFRA}/VERSION" 2>/dev/null || true)"
 DEPLOYED_COA_ENV="${COA_HOME}/coa-env"
 
 TIMESTAMP=$(date -u '+%Y%m%dT%H%M%SZ')
@@ -4361,6 +4364,11 @@ fi
 if declare -F install_acceptance_persist_features >/dev/null 2>&1; then
   install_acceptance_persist_features \
     || warn "Feature flag persist skipped (non-fatal)"
+fi
+# Sync to VV: off → every hour, once, on the update that crosses 3.14.0.
+if declare -F install_acceptance_sync_schedule_default >/dev/null 2>&1; then
+  install_acceptance_sync_schedule_default "${PREVIOUS_PRODUCT_VERSION}" \
+    || warn "Sync to VersaVoice default not applied (non-fatal)"
 fi
 
 # ─── Step 11: Sentinel Service (reactive file watcher) ──

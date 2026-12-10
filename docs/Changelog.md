@@ -6,6 +6,23 @@ All notable changes to this project are documented here. This changelog follows 
 
 From 3.5.24 on, each heading is the Versa AGi product version, the same number `agictl --version` and the installer show. Entries up to 0.15.0 used a separate milestone number.
 
+## [3.14.0] — 2026-12-09
+
+### Live Link
+
+#### Changed
+- **A change made in the VersaVoice app arrives at once** — With Live Link on, switching sudo access for your COA or deciding on a package in the app reaches the machine within seconds. Before, it waited for the next message to an agent or for the Sync to VersaVoice schedule.
+- **Run your agents from the VersaVoice app** — On **Versa AGi → Agents** each agent card has a **Control** section: approve a new agent, re-activate one that was halted or stopped by the circuit breaker, halt or disable one, end its chat, confirm or cancel a removal. The Chief Orchestrator Agent's card has a **Machine** section: Lifeline on or off, Live Link, Live Call, Chat listening, the Sync to VersaVoice schedule, and your provider credit. With Live Link on the machine applies it within seconds; without it, at the next sync. The app never sends a command: it sends one of a fixed list of requests, and the machine refuses anything else, anything older than an hour, and anything it has already applied. Needs a VersaVoice app version that has the Control section.
+- **Live Link is on for a new install** — Setup still asks, and now offers Yes. An install that already answered keeps its answer.
+
+### VersaVoice
+
+#### Added
+- **`agictl system lifeline on|off|status`** — The Lifeline switch as a command. agitop's LIFELINE switch runs it. Agents cannot switch it; anyone can read `status`.
+
+#### Changed
+- **Sync to VersaVoice runs every hour by default** — It was off unless you set it, so a sudo grant or a package decision made in the app could wait a long time on a quiet machine. An install that still has it off is switched to every hour by this update; change or switch it off in agitop under Settings → General.
+
 ## [3.13.2] — 2026-12-08
 
 ### Backup

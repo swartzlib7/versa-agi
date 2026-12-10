@@ -917,7 +917,9 @@ install_acceptance_feature_prompts() {
 
   # Live Link (state_realtime_link.md). An update carries the site's answer; a
   # site that ran the first link build has it under [versavoice] link.
-  local link_current="false"
+  # A new install is offered Yes (stock is on from 3.14.0). An update that finds
+  # no earlier answer is offered No, as before: the default changed for new installs only.
+  local link_current="true"
   if [ "${UPDATE_MODE:-false}" = true ]; then
     link_current="$(_install_acceptance_features_get live_link "")"
     [ -n "${link_current}" ] || link_current="$(_install_acceptance_section_get versavoice link false)"
@@ -1104,6 +1106,34 @@ _install_acceptance_section_set() {
   else
     sed -i "/^\[${section}\]/a ${key}=${value}" "${ini}"
   fi
+}
+
+# The release from which "Sync to VV" is on by default.
+INSTALL_ACCEPTANCE_SYNC_DEFAULT_FROM="3.14.0"
+INSTALL_ACCEPTANCE_SYNC_DEFAULT="1hr"
+
+# True when version $1 is older than version $2 (both x.y.z).
+_install_acceptance_version_lt() {
+  [ -n "$1" ] && [ -n "$2" ] && [ "$1" != "$2" ] \
+    && [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | head -1)" = "$1" ]
+}
+
+# Sync to VV was off on a stock install until 3.14.0, and nobody was asked. With it
+# off, a sudo grant or a package decision made in the VersaVoice app waited for the
+# next message to an agent. The update that crosses 3.14.0 switches an install that
+# still has it off to the stock interval, once. After that update the installed
+# version is no longer older, so an owner who sets it off again keeps off.
+#   $1 = the version installed before this update ("" on a new install)
+install_acceptance_sync_schedule_default() {
+  local previous="${1:-}" current
+  [ "${UPDATE_MODE:-false}" = true ] || return 0
+  [ "${DRY_RUN:-false}" = true ] && return 0
+  _install_acceptance_version_lt "${previous}" "${INSTALL_ACCEPTANCE_SYNC_DEFAULT_FROM}" || return 0
+  current="$(_install_acceptance_section_get versavoice sync_interval off)"
+  [ "${current:-off}" = "off" ] || return 0
+  _install_acceptance_section_set versavoice sync_interval "${INSTALL_ACCEPTANCE_SYNC_DEFAULT}" || return 1
+  declare -F _install_acceptance_sync_source_ini >/dev/null 2>&1 && _install_acceptance_sync_source_ini || true
+  info "Sync to VersaVoice was off; it is now every hour (System Settings → General to change it)"
 }
 
 # Write a single [features] key into the deployed setup.ini (create section if

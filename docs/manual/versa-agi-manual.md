@@ -8,7 +8,7 @@ title: Versa AGi Manual
 <p class="cover-motto">&#45; built to fulfill expectations &#45;</p>
 <h1 class="cover-title">Your agents.<br>Your machine.</h1>
 <p class="cover-sub">The manual for the Primary User: the person who owns the machine, sponsors the agents, and stays in charge.</p>
-<p class="cover-meta">Training and reference edition · Version 3.13.2 · December 2026</p>
+<p class="cover-meta">Training and reference edition · Version 3.14.0 · December 2026</p>
 </div>
 
 ## At a glance
@@ -214,7 +214,7 @@ In a chat with an agent, one line above the recording box shows where it is:
 - **Tasks wait.** Tasks that fall due during a chat wait until it ends. The agent is woken for them afterwards.
 - **The time limit still holds.** Every cycle has a time limit (Part 5). At about 15 minutes left the agent is told to keep chatting; at about 8 minutes left the chat closes and the agent hands off. A slow model reaches both points earlier. Your next message starts a new cycle. For a longer chat, raise the agent's time limit (Part 5), or ask your Chief Orchestrator Agent to raise it; a chat still closes after the listening time with no new message.
 - **Twenty at a time.** At most 20 of your agents listen at once (5 on a machine where the link to VersaVoice AI is down or switched off). Any others answer once per cycle, as before.
-- **Live Link: no waiting for the next fetch.** This is optional and off until you turn it on (setup asks **Enable Live Link?**; in agitop it is under **Settings → Live Chat → Live Link**). With it on, your machine keeps one outbound request open to VersaVoice AI and is told the moment an agent has a new message. A resting agent starts waking at once, and an agent that is here reads your message at once. Your machine still accepts no connection from outside. If that link is down, messages arrive by the regular fetch: up to a minute for a resting agent, up to 10 seconds in a chat. agitop shows the link on its **LINK** line under System: up, down with the reason, or off.
+- **Live Link: no waiting for the next fetch.** This is optional. Setup asks **Enable Live Link?** and offers Yes on a new install; in agitop it is under **Settings → Live Chat → Live Link**. With it on, your machine keeps one outbound request open to VersaVoice AI and is told the moment an agent has a new message. A resting agent starts waking at once, and an agent that is here reads your message at once. Your machine still accepts no connection from outside. If that link is down, messages arrive by the regular fetch: up to a minute for a resting agent, up to 10 seconds in a chat. agitop shows the link on its **LINK** line under System: up, down with the reason, or off.
 
 On each agent's card in the app, a small icon shows the same state: resting, working, or here. The card's **ACTIVITY** section shows how many cycles the agent has run, a busy graph for the last 48 hours, its last 20 cycles (the newest is selected; tap another to see when it ran, how long, what woke it and how it ended), how its cycles ended (ok, timeout, runaway, step limit, crash), what woke it (messages, tasks, or a forced run), and how long its cycles take (average, longest, and how they spread). After an update, past cycles from the machine's history are filled in once, so the charts start with history, not empty.
 
@@ -673,7 +673,7 @@ Agents never get blanket root. The one exception is **COA Autonomous Mode**: pas
 </table>
 
 - **Grant in agitop:** **Settings → General → COA Autonomous Mode → Enable sudo access**, then **Save**. Save writes the sudoers file, and the grant starts on the Chief Orchestrator Agent's next cycle.
-- **Grant in the app:** **Versa AGi → Agents**, open the Chief Orchestrator Agent, and turn on **Grant sudo Access**. It reaches the machine at the next instance sync.
+- **Grant in the app:** **Versa AGi → Agents**, open the Chief Orchestrator Agent, and turn on **Grant sudo Access**. With Live Link on it reaches the machine within seconds. Without it, it arrives with the next message to an agent or at the next **Sync to VersaVoice** (every hour unless you changed it in **Settings → General**).
 - **Lift:** turn the same switch off. The Chief Orchestrator Agent can also lift the grant itself once the job that needed it is done. It can never give the grant back to itself.
 
 <figure class="wide">
@@ -770,6 +770,10 @@ The **Versa AGi** tab (Setup / My Info / Agents) is the app's side of the same s
 - **Token**: generate, regenerate, or revoke it (Part 4).
 - **My Information** (optional): birthday, country, and what you can do. Your agents use it to talk with you.
 - **Agents**: each agent's **Voice**, **Inbox**, **Activity**, **Projects**, and **Packages &amp; Requests**, with a status icon on its card (Part 2, Live Chat). The Chief Orchestrator Agent also has **Grant sudo Access**.
+- **Control**, on each agent's card: the agent's state, and the buttons that fit it. **Approve** a new agent, **Re-activate** one that was halted or stopped by the circuit breaker, **Halt** one now, **Disable** one after its cycle, **End chat**, **Confirm removal** or **Cancel removal**. An agent waiting for approval has no account yet, so it shows under the list by its name.
+- **Machine**, on the Chief Orchestrator Agent's card: **Lifeline** on or off, **Live Link**, **Live Call**, **Chat listening**, **Sync to VV**, and your provider credit.
+
+What you ask is applied within seconds when Live Link is connected, and at the next sync when it is not. The line under the button says which. If the machine cannot do it, the line gives the reason. With Lifeline off and Live Link off nothing on the machine reads what you ask, and Lifeline has to be switched on in agitop.
 
 ## Everyday use {#part-6 data-part="6"}
 
@@ -922,5 +926,5 @@ versa-agi-backup
 <p class="back-name">Versa AGi</p>
 <p class="back-tagline">Your agents. Your machine.</p>
 <p class="back-links">versa-agi.com · github.com/swartzlib7/versa-agi · business@versavoice.ai</p>
-<p class="back-fine">© 2026 Versa AGi. Patent pending. Features as of version 3.13.2, December 2026.</p>
+<p class="back-fine">© 2026 Versa AGi. Patent pending. Features as of version 3.14.0, December 2026.</p>
 </div>

@@ -66,7 +66,9 @@ def _rate_limit_notify(sleep_duration: float):
     except Exception:
         pass  # Best-effort — don't break the API call chain
 
-def api_request(endpoint, token, method="GET", body=None, timeout=None):
+def api_request(endpoint, token, method="GET", body=None, timeout=None, quiet=False):
+    """One request to the VersaVoice API. `quiet` prints nothing on a failure: for a
+    route an older API does not have yet, where a refusal is an expected answer."""
     _rate_limit_wait()
     url = VV_API_BASE + endpoint
     headers = {
@@ -87,13 +89,17 @@ def api_request(endpoint, token, method="GET", body=None, timeout=None):
             parsed_error = json.loads(error_body)
             # Log the parsed error message if available
             err_msg = parsed_error.get("message", "Unknown HTTP Error")
+            if quiet:
+                return parsed_error
             console.print(f"[bold red]API Error ({endpoint}) [{e.code}]:[/bold red] {err_msg}")
             return parsed_error
         except Exception:
-            console.print(f"[bold red]API Error ({endpoint}) [{e.code}]:[/bold red] {str(e)}")
+            if not quiet:
+                console.print(f"[bold red]API Error ({endpoint}) [{e.code}]:[/bold red] {str(e)}")
             return None
     except Exception as e:
-        console.print(f"[bold red]Network Error ({endpoint}):[/bold red] {str(e)}")
+        if not quiet:
+            console.print(f"[bold red]Network Error ({endpoint}):[/bold red] {str(e)}")
         return None
 
 def _ensure_deleted_table(conn):
@@ -238,6 +244,42 @@ def inbox_fetch_lock(messages_db, sub_account_id):
             fcntl.flock(handle, fcntl.LOCK_UN)
         finally:
             os.close(handle)
+
+
+_INSTANCE_SYNC_LOCKS = {}
+
+
+def hold_instance_sync_lock(folder):
+    """One instance sync at a time (state_realtime_link.md RL-18). Returns True when held.
+
+    Lifeline and the link service can both run `agictl system sync-instance`. Each
+    reads what the Primary User decided in the app and applies it; two at once could
+    apply a grant in the wrong order. The lock file sits in COA's data folder and is
+    held until this process ends. A second call in the same process keeps the first
+    lock. If the file cannot be opened the sync still runs.
+
+    The disarm hop (`--skip-coa-autonomous-apply`) does not take it: it can be
+    started by a sync that holds the lock, and it applies no grant.
+    """
+    path = os.path.join(folder, ".vv_instance_sync.lock")
+    if path in _INSTANCE_SYNC_LOCKS:
+        return True
+    handle = None
+    for flags in (os.O_RDONLY, os.O_CREAT | os.O_RDWR):
+        try:
+            handle = os.open(path, flags, 0o664)
+            break
+        except OSError:
+            continue
+    if handle is None:
+        return False
+    try:
+        os.fchmod(handle, 0o664)   # root may have made it: the system account must be able to open it
+    except OSError:
+        pass
+    fcntl.flock(handle, fcntl.LOCK_EX)
+    _INSTANCE_SYNC_LOCKS[path] = handle
+    return True
 
 
 def fetch_inbox(agent_user, agent_path, sub_account_id, token, messages_db, full_sync=False, cycle_id=""):

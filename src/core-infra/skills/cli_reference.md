@@ -60,6 +60,7 @@ agictl system security blacklist add|remove|list [uid] # (STUB: does nothing yet
 agictl system sync-profiles                           # Refresh PU + connection profiles from VersaVoice (Lifeline, per [versavoice] profile_sync: daily / weekly / monthly)
 agictl system sync-instance --status                  # Last-fired + Sync to VV interval (no API). Check before any full run.
 agictl system sync-instance                           # Push instance mirror; pull PU package + sudo decisions. Automatic — do not loop.
+agictl system lifeline status                         # Is Lifeline on? (on|off switch it: Primary User only, agitop or the VersaVoice app)
 agictl system vacuum                                  # VACUUM agents, messages, tasks, cycles, knowledge and checkpoint databases — safe anytime
 ```
 

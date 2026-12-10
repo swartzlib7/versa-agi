@@ -82,16 +82,20 @@ class Recorder:
     def touch(self, agent):
         self.calls.append(("touch", agent.name))
 
-    def service(self):
+    def instance_sync(self):
+        self.calls.append(("instance-sync",))
+        return "done"
+
+    def service(self, instance="sha256:this-machine"):
         return link.LinkService(
             "/core/lifeline.sh", fetch=self.fetch, running=self.running, wake=self.wake, sync=self.sync,
             touch=self.touch, state=lambda *a: self.states.append(a), log=self.logs.append,
-            clock=lambda: self.now)
+            clock=lambda: self.now, instance=lambda: instance, instance_sync=self.instance_sync)
 
 
 def _wait_idle(service, seconds=5.0):
     end = time.monotonic() + seconds
-    while not service.deliveries.idle():
+    while not (service.deliveries.idle() and service.instance_syncs.idle()):
         if time.monotonic() > end:
             raise AssertionError("deliveries did not finish")
         time.sleep(0.01)
@@ -158,13 +162,17 @@ class TestAgents(unittest.TestCase):
                 self.assertEqual(link.link_enabled(path), expected, body)
             self.assertFalse(link.link_enabled(os.path.join(tmp, "missing.ini")))
 
-    def test_the_stock_setting_is_off_and_setup_asks(self):
+    def test_the_stock_setting_is_on_and_setup_asks(self):
+        """On for a new install from 3.14.0; an update keeps the answer the install gave."""
         stock = _read(os.path.join(SRC, "setup.ini.stock"))
-        self.assertIn("\nlive_link=false\n", stock.split("[features]")[1].split("\n[")[0])
+        self.assertIn("\nlive_link=true\n", stock.split("[features]")[1].split("\n[")[0])
         self.assertNotIn("\nlink=", stock.split("[versavoice]")[1].split("\n[")[0])
         acceptance = _read(os.path.join(CORE_INFRA, "install_acceptance.sh"))
         self.assertIn('"Enable Live Link?" "${link_current}")', acceptance)
         self.assertIn('link_current="$(_install_acceptance_section_get versavoice link false)"', acceptance)
+        ask = acceptance[acceptance.index("# Live Link (state_realtime_link.md)"):acceptance.index('"Enable Live Link?"')]
+        self.assertLess(ask.index('local link_current="true"'), ask.index('if [ "${UPDATE_MODE:-false}" = true ]; then'),
+                        "a new install is offered Yes; an update reads the install's own answer")
         self.assertIn('_install_acceptance_features_set live_link "$(_install_acceptance_norm_bool "${VERSA_FEATURE_LIVE_LINK:-false}")"',
                       acceptance)
 
@@ -223,6 +231,98 @@ class TestWaitOnce(unittest.TestCase):
         service = rec.service()
         service._state = lambda *a: (_ for _ in ()).throw(OSError("read-only"))
         self.assertEqual(service.wait_once([COA]), 0.0)
+
+
+class TestInstanceSignal(unittest.TestCase):
+    """state_realtime_link.md §3.2: a change the Primary User made in the app is fetched at once."""
+
+    def test_the_wait_names_this_machine(self):
+        rec = Recorder(answers=[{"cursor": "5.000000000", "events": []}])
+        rec.service().wait_once([COA])
+        self.assertIn("instanceId=sha256%3Athis-machine", rec.urls[0])
+        spec = importlib.util.spec_from_file_location(
+            "install_acceptance_for_link_test", os.path.join(CORE_INFRA, "install_acceptance.py"))
+        acceptance = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(acceptance)
+        self.assertEqual(link.instance_id(), acceptance._hostname_hash())
+
+    def test_an_instance_event_runs_the_sync_once(self):
+        rec = Recorder(answers=[{"cursor": "6.000000000", "events": [
+            {"kind": "instance", "instanceId": "sha256:this-machine", "at": 1},
+            {"kind": "instance", "instanceId": "sha256:this-machine", "at": 2}]}])
+        service = rec.service()
+        self.assertEqual(service.wait_once([COA]), 0.0)
+        _wait_idle(service)
+        self.assertEqual(rec.calls, [("instance-sync",)])
+        self.assertEqual(rec.logs[-2:], ["instance signal — running the instance sync", "instance signal — done"])
+
+    def test_an_event_for_another_machine_or_of_an_unknown_kind_does_nothing(self):
+        rec = Recorder(answers=[{"cursor": "6.000000000", "events": [
+            {"kind": "instance", "instanceId": "sha256:another"}, {"kind": "instance"},
+            {"kind": "something-new", "instanceId": "sha256:this-machine"}, "not an event"]}])
+        service = rec.service()
+        service.wait_once([COA])
+        _wait_idle(service)
+        self.assertEqual(rec.calls, [])
+
+    def test_mail_and_an_instance_change_in_one_answer_are_both_handled(self):
+        rec = Recorder(awake={"coa"}, answers=[{"cursor": "7.000000000", "events": [
+            {"kind": "message", "subAccountId": "sub-coa"},
+            {"kind": "instance", "instanceId": "sha256:this-machine"}]}])
+        service = rec.service()
+        service.wait_once([COA])
+        _wait_idle(service)
+        self.assertEqual(sorted(rec.calls), [("instance-sync",), ("sync", "coa"), ("touch", "coa")])
+
+    def test_a_machine_that_cannot_name_itself_still_gets_its_mail(self):
+        rec = Recorder(awake={"coa"}, answers=[{"cursor": "7.000000000", "events": [
+            {"kind": "message", "subAccountId": "sub-coa"}, {"kind": "instance", "instanceId": ""}]}])
+        service = rec.service(instance="")
+        service.wait_once([COA])
+        _wait_idle(service)
+        self.assertNotIn("instanceId", rec.urls[0])
+        self.assertEqual(rec.calls, [("sync", "coa"), ("touch", "coa")])
+
+    def test_a_signal_during_a_sync_runs_it_once_more_and_a_failure_does_not_stop_the_next(self):
+        started, release, runs = threading.Event(), threading.Event(), []
+
+        def job():
+            runs.append(len(runs))
+            started.set()
+            release.wait(5)
+            if len(runs) == 1:
+                raise RuntimeError("first run fails")
+
+        said = []
+        once = link.OneAtATime(job, said.append)
+        once.signal()
+        self.assertTrue(started.wait(5))
+        for _ in range(10):
+            once.signal()
+        release.set()
+        end = time.monotonic() + 5
+        while not once.idle() and time.monotonic() < end:
+            time.sleep(0.01)
+        self.assertEqual(len(runs), 2)
+        self.assertEqual(len(said), 1)
+        self.assertIn("sync failed (RuntimeError)", said[0])
+
+    def test_the_result_line_and_the_stamp(self):
+        with tempfile.TemporaryDirectory() as coa_dir:
+            line = link.instance_sync_result(0, json.dumps({
+                "success": True, "coaAutonomousApplied": "applied_true",
+                "applied": {"approved": 1, "denied": 0, "unchanged": 4}}), coa_dir)
+            self.assertEqual(line, "done — sudo grant: applied_true; packages: 1 approved")
+            self.assertTrue(os.path.isfile(os.path.join(coa_dir, ".vv_instance_sync_at")))
+        with tempfile.TemporaryDirectory() as coa_dir:
+            self.assertEqual(link.instance_sync_result(0, json.dumps({"success": True}), coa_dir), "done")
+            self.assertEqual(link.instance_sync_result(1, json.dumps({"success": False, "error": "no token"}), coa_dir),
+                             "failed (no token)")
+            self.assertEqual(link.instance_sync_result(2, "not json", coa_dir), "failed (exit 2)")
+
+    def test_the_stamp_is_the_one_lifeline_reads(self):
+        with open(os.path.join(CORE_INFRA, "lifeline.sh"), encoding="utf-8") as handle:
+            self.assertIn(f'/coa/{link.INSTANCE_SYNC_STAMP}"', handle.read())
 
 
 class TestDeliver(unittest.TestCase):
@@ -610,6 +710,114 @@ class TestFetchLock(unittest.TestCase):
 
 
 @unittest.skipUnless(shutil.which("bash"), "needs bash")
+class TestSyncScheduleDefault(unittest.TestCase):
+    """Sync to VV is on by default from 3.14.0, and an install that still has it off is
+    switched on once, by the update that crosses that version (RL-25)."""
+
+    ACCEPTANCE = os.path.join(CORE_INFRA, "install_acceptance.sh")
+
+    def _run(self, ini_text, previous, update="true", dry="false"):
+        with tempfile.TemporaryDirectory() as tmp:
+            ini = os.path.join(tmp, "setup.ini")
+            with open(ini, "w", encoding="utf-8") as handle:
+                handle.write(ini_text)
+            script = (f'info() {{ echo "INFO: $*"; }}; warn() {{ echo "WARN: $*"; }}; '
+                      f'source "{self.ACCEPTANCE}"; INSTALL_ACCEPTANCE_SETUP_INI="{ini}"; '
+                      f'_install_acceptance_sync_source_ini() {{ :; }}; '
+                      f'UPDATE_MODE={update} DRY_RUN={dry} install_acceptance_sync_schedule_default "{previous}"')
+            done = subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=30)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            return _read(ini), done.stdout
+
+    def test_the_stock_setting_is_an_hour(self):
+        stock = _read(os.path.join(SRC, "setup.ini.stock"))
+        self.assertIn("\nsync_interval=1hr\n", stock.split("[versavoice]")[1].split("\n[")[0])
+
+    def test_an_install_from_before_with_it_off_is_switched_on(self):
+        ini, said = self._run("[versavoice]\nenabled=true\nsync_interval=off\n[features]\nlive_link=false\n", "3.13.2")
+        self.assertIn("\nsync_interval=1hr\n", ini)
+        self.assertIn("live_link=false", ini, "Live Link keeps the install's answer")
+        self.assertIn("now every hour", said)
+
+    def test_a_missing_key_counts_as_off(self):
+        ini, _ = self._run("[versavoice]\nenabled=true\n[features]\n", "3.10.0")
+        self.assertIn("sync_interval=1hr", ini)
+
+    def test_the_owners_own_interval_is_kept(self):
+        ini, said = self._run("[versavoice]\nsync_interval=6hr\n", "3.13.2")
+        self.assertIn("sync_interval=6hr", ini)
+        self.assertEqual(said, "")
+
+    def test_off_chosen_after_the_change_stays_off(self):
+        for previous in ("3.14.0", "3.14.1", "4.0.0"):
+            ini, said = self._run("[versavoice]\nsync_interval=off\n", previous)
+            self.assertIn("sync_interval=off", ini, previous)
+            self.assertEqual(said, "")
+
+    def test_a_new_install_a_dry_run_and_an_unknown_version_change_nothing(self):
+        for previous, update, dry in (("", "true", "false"), ("3.13.2", "false", "false"), ("3.13.2", "true", "true")):
+            ini, _ = self._run("[versavoice]\nsync_interval=off\n", previous, update, dry)
+            self.assertIn("sync_interval=off", ini, (previous, update, dry))
+
+    def test_setup_reads_the_old_version_before_it_deploys_and_calls_it(self):
+        setup = _read(os.path.join(SRC, "setup.sh"))
+        read = setup.index('PREVIOUS_PRODUCT_VERSION="$(tr -d')
+        self.assertLess(read, setup.index('cp "${SOURCE_CORE_INFRA}/VERSION" "${DEPLOYED_CORE_INFRA}/VERSION"'))
+        self.assertIn('install_acceptance_sync_schedule_default "${PREVIOUS_PRODUCT_VERSION}"', setup)
+
+    def test_the_release_that_ships_this_is_the_one_the_switch_names(self):
+        """The switch runs for every update from a version older than the one named.
+        If this ships in an earlier release than named, it would run on every update
+        until that version: name the release it really ships in."""
+        named = re.search(r'INSTALL_ACCEPTANCE_SYNC_DEFAULT_FROM="([0-9.]+)"', _read(self.ACCEPTANCE)).group(1)
+        shipped = _read(os.path.join(CORE_INFRA, "VERSION")).strip()
+        key = lambda v: tuple(int(part) for part in v.split("."))
+        if shipped != "3.13.2":   # 3.13.2 is the last release without it
+            self.assertGreaterEqual(key(shipped), key(named),
+                                    f"this ships in {shipped}: set INSTALL_ACCEPTANCE_SYNC_DEFAULT_FROM to it")
+
+
+class TestInstanceSyncLock(unittest.TestCase):
+    """One instance sync at a time (RL-18)."""
+
+    def setUp(self):
+        agictl_dir = os.path.join(CORE_INFRA, "agictl")
+        if agictl_dir not in sys.path:
+            sys.path.insert(0, agictl_dir)
+        try:
+            import agictl.comms as comms
+        except Exception as error:
+            self.skipTest(f"agictl.comms not importable here: {error}")
+        self.comms = comms
+
+    def test_a_second_sync_waits_for_the_first(self):
+        import fcntl
+        comms = self.comms
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertTrue(comms.hold_instance_sync_lock(tmp))
+            self.assertTrue(comms.hold_instance_sync_lock(tmp), "the same process keeps its lock")
+            path = os.path.join(tmp, ".vv_instance_sync.lock")
+            other = os.open(path, os.O_RDONLY)
+            try:
+                with self.assertRaises(BlockingIOError):
+                    fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                os.close(comms._INSTANCE_SYNC_LOCKS.pop(path))   # the first process ends
+                fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            finally:
+                os.close(other)
+            self.assertEqual(os.stat(path).st_mode & 0o777, 0o664)
+
+    def test_a_folder_that_cannot_hold_the_file_does_not_stop_the_sync(self):
+        self.assertFalse(self.comms.hold_instance_sync_lock("/nonexistent/versa-agi-test"))
+
+    def test_the_sync_takes_it_and_the_disarm_hop_does_not(self):
+        source = _read(os.path.join(CORE_INFRA, "agictl", "cli.py"))
+        start = source.index("def system_sync_instance(")
+        body = source[start:source.index("\n@", start)]
+        self.assertIn("if not skip_coa_autonomous_apply:\n        from comms import hold_instance_sync_lock", body)
+        self.assertLess(body.index("hold_instance_sync_lock("), body.index("_collect_instance_payload()"))
+
+
 class TestUnitInstall(unittest.TestCase):
     def install(self, tmp):
         stub = os.path.join(tmp, "bin")

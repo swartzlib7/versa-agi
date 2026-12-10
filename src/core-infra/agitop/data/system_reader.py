@@ -126,48 +126,6 @@ class SystemReader:
     def _lifeline_flag_path(self) -> str:
         return self.LIFELINE_DISABLED_FLAG
 
-    def _set_lifeline_disabled_flag(self, disabled: bool) -> None:
-        """Create or remove the hard OFF flag (sudo fallback)."""
-        path = self._lifeline_flag_path()
-        if disabled:
-            try:
-                os.makedirs(os.path.dirname(path), exist_ok=True)
-                with open(path, "a", encoding="utf-8"):
-                    pass
-                return
-            except OSError:
-                pass
-            try:
-                subprocess.run(
-                    ["sudo", "mkdir", "-p", os.path.dirname(path)],
-                    capture_output=True, timeout=5, check=False,
-                )
-                subprocess.run(
-                    ["sudo", "touch", path],
-                    capture_output=True, timeout=5, check=False,
-                )
-                subprocess.run(
-                    ["sudo", "chown", f"{self.watchdog_user}:{self.watchdog_user}", path],
-                    capture_output=True, timeout=5, check=False,
-                )
-            except Exception:
-                pass
-            return
-        try:
-            os.remove(path)
-            return
-        except FileNotFoundError:
-            return
-        except OSError:
-            pass
-        try:
-            subprocess.run(
-                ["sudo", "rm", "-f", path],
-                capture_output=True, timeout=5, check=False,
-            )
-        except Exception:
-            pass
-
     def get_cpu_usage(self) -> str:
         """Get current CPU utilization using psutil if available."""
         try:
@@ -284,44 +242,19 @@ class SystemReader:
     def toggle_cron(self) -> bool:
         """Toggle Lifeline ON/OFF. Returns new state (True=enabled).
 
-        Writes the hard OFF flag (lifeline.sh honors it) and syncs the
-        watchdog crontab lifeline line.
+        `agictl system lifeline on|off` does the work (the flag lifeline.sh
+        honours and the crontab line), the same command a request from the
+        VersaVoice app runs.
         """
+        want_on = not self.is_cron_enabled()
         try:
-            result = subprocess.run(
-                ["crontab", "-u", self.watchdog_user, "-l"],
-                capture_output=True, text=True, timeout=5,
+            subprocess.run(
+                [*system_accounts.agictl_as_watchdog(), "system", "lifeline", "on" if want_on else "off"],
+                capture_output=True, text=True, timeout=30,
             )
-            if result.returncode != 0:
-                return self.is_cron_enabled()
-
-            is_on = self.is_cron_enabled()
-            # Flag first so a mid-toggle lifeline run cannot spawn
-            self._set_lifeline_disabled_flag(disabled=is_on)
-
-            new_lines = []
-            for line in result.stdout.splitlines():
-                if "lifeline" in line.lower():
-                    if is_on and not line.startswith("#"):
-                        # Disable: comment out with plain #
-                        line = "#" + line
-                    elif not is_on and line.startswith("#"):
-                        # Enable: strip leading # (one character)
-                        line = line[1:]
-                new_lines.append(line)
-
-            new_content = "\n".join(new_lines) + "\n"
-            write_result = subprocess.run(
-                ["crontab", "-u", self.watchdog_user, "-"],
-                input=new_content, capture_output=True, text=True, timeout=5,
-            )
-            if write_result.returncode != 0:
-                # Restore flag to pre-toggle state (is_on)
-                self._set_lifeline_disabled_flag(disabled=not is_on)
-                return self.is_cron_enabled()
-            return not is_on
         except Exception:
-            return self.is_cron_enabled()
+            pass
+        return self.is_cron_enabled()
 
     def kill_agents(self, os_users: Optional[list[str]] = None) -> None:
         """Kill all LangGraph harness processes across agent OS users.
