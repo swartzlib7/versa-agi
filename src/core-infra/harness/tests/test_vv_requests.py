@@ -31,6 +31,26 @@ class TestKindToCommand(unittest.TestCase):
                            ("agent_remove_cancel", ["agent", "cancel-remove", "clerk"])):
             self.assertEqual(vv.commands_for(req("r", kind, agent="clerk"), AGENTS), ([argv], ""), kind)
 
+    def test_live_call_is_not_switched_on_where_it_cannot_run(self):
+        # Live Call needs an OpenAI key and a call model on the machine.
+        on = req("r", "setting", setting="features.live_call", value=True)
+        off = req("r", "setting", setting="features.live_call", value=False)
+        commands, why = vv.commands_for(on, AGENTS, "OpenAI provider has no API key (GPT-Live voice)")
+        self.assertIsNone(commands)
+        self.assertIn("OpenAI provider has no API key", why)
+        self.assertEqual(vv.commands_for(off, AGENTS, "no key")[0],
+                         [["system", "config", "set-ini", "features", "live_call", "false"]])
+        self.assertEqual(vv.commands_for(on, AGENTS, "")[0],
+                         [["system", "config", "set-ini", "features", "live_call", "true"]])
+
+    def test_being_off_is_not_a_reason_live_call_cannot_run(self):
+        self.assertEqual(vv.live_call_blocked(["Live Call is off ([features] live_call)"]), "")
+        self.assertEqual(
+            vv.live_call_blocked(["Live Call is off ([features] live_call)",
+                                  "OpenAI provider has no API key (GPT-Live voice)",
+                                  "no call model set ([live_call] call_model)"]),
+            "OpenAI provider has no API key (GPT-Live voice); no call model set ([live_call] call_model)")
+
     def test_chat_listening_takes_only_the_values_agitop_offers(self):
         import agent_limits
         self.assertEqual(vv.LISTEN_MINUTES, agent_limits.LISTEN_MINUTES_CHOICES)

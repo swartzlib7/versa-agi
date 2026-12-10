@@ -1939,6 +1939,9 @@ def _vv_system_state():
         }
     except Exception:
         pass
+    blocked = _vv_live_call_blocked()
+    if blocked is not None:
+        state["liveCallBlocked"] = blocked
     try:
         # Credit travels with the sync: no button in the app (the Primary User, 2026-12-09).
         import provider_balances as pb
@@ -1955,6 +1958,16 @@ def _vv_system_state():
     except Exception:
         pass
     return state
+
+
+def _vv_live_call_blocked():
+    """Why Live Call cannot run here (no OpenAI key, no call model …), "" when it can, None when not known."""
+    try:
+        import live_call_config as lcc
+        import vv_requests
+        return vv_requests.live_call_blocked(lcc.evaluate_gate(lcc.CALL_AGENT).reasons)
+    except Exception:
+        return None
 
 
 def _vv_run_request_command(argv):
@@ -1993,7 +2006,8 @@ def _vv_apply_app_requests(encoded, token):
     agents = {name: {"protected": bool(protected)} for name, _, _, protected in _vv_registry_rows()}
     done_path = os.path.join(os.path.dirname(os.path.abspath(tasks_db)), vv_requests.DONE_FILE)
     counts = {}
-    for result in vv_requests.apply(requests_open, agents, _vv_run_request_command, done_path):
+    for result in vv_requests.apply(requests_open, agents, _vv_run_request_command, done_path,
+                                    live_call_blocked=_vv_live_call_blocked() or ""):
         counts[result["status"]] = counts.get(result["status"], 0) + 1
         api_request(f"/agi/instances/{encoded}/requests/{quote_request_id(result['id'])}/result", token,
                     method="POST", body={"status": result["status"], "message": result["message"]}, quiet=True)

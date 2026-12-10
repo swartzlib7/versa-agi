@@ -332,7 +332,7 @@ agictl view video workspace/clips/demo.mp4            # Validate a local video
 
 **Requirement:** execution model must have an exact ◆ input ModelDriver for that modality. Refused when fewer than 8 steps remain.
 
-**Cross-spawn fallback:** if the execution model lacks vision: `agictl agent set-model` (COA/admin), journal progress, snooze or create a self-assigned task due now, then `agictl cycle end`. Next Lifeline tick respawns on the vision model.
+**If the execution model lacks vision:** the assigned model is the Primary User's choice. COA changes it only on their request or under a standing rule they gave; with neither, tell them (a sub-agent tells COA) and ask whether to assign another.
 
 ## 13. browser — Headless Browser
 

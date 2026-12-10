@@ -524,7 +524,8 @@ def agictl_model(command: str) -> str:
       - 'model catalog list --table' — every model in the catalog, with its key
       - 'model run modelname' — send one test prompt to a local model
       - 'model refresh' — read the inference server's model list again
-    Your own model is set by COA with 'agent set-model <name> <catalog-key>' (agictl_agent).
+    An agent's model is the Primary User's choice. COA runs 'agent set-model <name> <catalog-key>'
+    (agictl_agent) only on the Primary User's request or under a standing rule they gave.
     'model activate' switches the local model the whole host has loaded; it is not for
     changing one agent's model.
     """
@@ -1371,8 +1372,10 @@ def _view_no_driver_refusal(execution_model: str, modality: str) -> str:
         "error": (
             f"Execution model '{execution_model}' has no exact executable "
             f"{modality}-input ModelDriver. "
-            f"Use agictl agent set-model to assign a ◆ {modality}-capable catalog key, "
-            "journal next actions, and agictl cycle end to respawn on the new model."
+            "The assigned model is the Primary User's choice. Change it only if they asked, "
+            "or a standing rule they gave you covers this; look for one first. Otherwise "
+            f"tell them this model cannot take {modality} input, ask whether to assign "
+            "another one, and carry on with what you can do without it."
         ),
         "execution_model": execution_model,
     })

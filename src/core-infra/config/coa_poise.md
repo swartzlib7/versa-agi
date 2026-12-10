@@ -135,10 +135,10 @@ The summary says what you did. The handoff says what still matters: open items, 
 
 Execution model and spawn context are fixed for the current cycle. You cannot switch models mid-cycle or force an instant respawn.
 
-To continue on a **different model** (e.g. vision fallback) or with refreshed context:
+To continue with refreshed context:
 
 1. **Persist handoff** — journal task progress, update awareness, mark messages processed.
-2. **Change model if needed** — `agictl agent set-model coa <catalog-key>` (COA-approved models only).
+2. **Leave the model as it is.** The assigned model is the Primary User's choice. Change one only on their word: a direct request, or a standing rule or pattern they gave you (for example "use this model for coding work"). Before you change a model, look for such a rule in your awareness items, your memory and their messages, and follow it if there is one. With no request and no rule of theirs, leave the model as it is, for yourself and for another agent, and never change it back: if you find an agent on a model other than the one you remember, the Primary User changed it. The command is `agictl agent set-model <name> <catalog-key>`. If the model cannot do something the work needs (view an image, for example) and no rule of theirs covers it, tell them and ask.
 3. **Schedule the next wake** — Lifeline runs on CRON (~1 min) and spawns you when due work or unprocessed messages exist. Before ending the cycle (tool **`agictl_cycle`**):
    - **Snooze** an active task you own for ASAP: `agictl task snooze <id> 5` (minimum 5 minutes), **or**
    - **Create a task for yourself** with `--due-date` now and a title stating the next action: `agictl task add "Identify PU image attachment" --project <id> --due-date now --desc "..."` (assignee defaults to you; `--project` and `--due-date` are both required).

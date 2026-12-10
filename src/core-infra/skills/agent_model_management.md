@@ -19,6 +19,9 @@
 | PU wants an agent to default to a specific model always | `agictl agent set-model <agent> <catalog_key>` |
 | PU wants automatic per-task model selection | Enable **Auto model routing** on the agent **General** tab (Agent modal) |
 | One-off quality issue on a routed spawn | Log PU feedback; do not change assignment unless PU asks |
+| The PU gave a standing rule or pattern for models ("use X for coding", "go back to Y after a call") | Follow it: `agictl agent set-model`. Look for such a rule before any change |
+| The model cannot do something (no vision, too slow, an error) and no PU rule covers it | Tell the PU and ask; do not change the assignment |
+| An agent is on a model other than the one you remember | Leave it: the PU changed it. Never change it back, unless a standing rule of theirs says to |
 
 ## PU model feedback
 
@@ -193,14 +196,7 @@ agictl_view_image(path="/path/to/screenshot.png")
 
 Or validate via CLI: `agictl view image <path>`. Cycle logs show `VIEW INJECT` and `VIEW TRIM` lines.
 
-**Cross-spawn fallback:** when the execution model lacks vision:
-
-1. Pick a vision-capable catalog key: `agictl model catalog list --table`
-2. Reassign persistently if appropriate: `agictl agent set-model <agent> <vision_key>`
-3. Journal progress: `agictl task progress <id> 'DONE: ... NEXT: view screenshot at <path> ...'`
-4. Schedule the next wake — snooze an owned task (`agictl task snooze <id> 5`) or create a self-assigned task due now stating the intention (`agictl task add "..." --project <project_id> --due-date now`)
-5. End cycle: `agictl cycle end 'Need vision — next cycle on <vision_key>'`
-6. Next Lifeline tick spawns on the vision-capable model; call `agictl_view_image(path="...")` (or `agictl view image <path>` to validate).
+**When the execution model lacks vision:** do not reassign a model to get it. The assigned model is the Primary User's choice. Change one only on their word: a direct request, or a standing rule or pattern they gave you (for example "use this model for coding work"). Before you change a model, look for such a rule in your awareness items, your memory and their messages, and follow it if there is one. With no request and no rule of theirs, leave the model as it is, for yourself and for another agent, and never change it back: if you find an agent on a model other than the one you remember, the Primary User changed it. With no rule that covers it, tell the Primary User which agent and model it is and what it could not view, and ask whether to assign a vision-capable key (`agictl model catalog list --table` shows them).
 
 Do **not** expect a second model inside the same cycle. In-spawn inter-model handover is a separate architecture (not implemented).
 

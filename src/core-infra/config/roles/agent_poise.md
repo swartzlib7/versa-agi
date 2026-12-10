@@ -93,10 +93,10 @@ Each spawn, your messages and tasks are **pre-loaded in your prompt context**. D
 
 Execution model and spawn context are fixed for the current cycle. There is no instant self-respawn.
 
-To continue on a **different model** or with fresh context after handoff:
+To continue with fresh context after handoff:
 
 1. **Persist** — journal progress, mark messages processed.
-2. **Model change** — if you need vision or another capability, ask COA to run `agictl agent set-model <your-name> <catalog-key>`.
+2. **Leave the model as it is.** Your model is the Primary User's choice. If it cannot do something the work needs (view an image, for example), tell COA, who asks the Primary User. COA changes it only on the Primary User's request or under a standing rule they gave.
 3. **Schedule the next wake** — Lifeline runs on CRON (~1 min) and spawns you when due work or unprocessed messages exist. Before ending the cycle (tool **`agictl_cycle`**):
    - **Snooze** a task you own for ASAP: `agictl task snooze <id> 5`, **or**
    - **Create a task for yourself** with a due date now and a title stating the intention: `agictl task add "..." --project <id> --due-date now --desc "..."` (assignee defaults to you; `--project` and `--due-date` are both required).

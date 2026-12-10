@@ -6,6 +6,18 @@ All notable changes to this project are documented here. This changelog follows 
 
 From 3.5.24 on, each heading is the Versa AGi product version, the same number `agictl --version` and the installer show. Entries up to 0.15.0 used a separate milestone number.
 
+## [3.14.1] — 2026-12-10
+
+### Models
+
+#### Fixed
+- **An agent no longer changes a model you chose, unless you told it to** — Agents were told to assign themselves another model when theirs could not view an image, and one could end up undoing your choice. An agent now changes a model only when you ask, or when a standing rule you gave it says to ("use this model for coding work"), and it looks for such a rule first. Otherwise it leaves the model as it is, never changes it back, and asks you.
+
+### Live Call
+
+#### Fixed
+- **The VersaVoice app no longer offers to switch Live Call on where it cannot run** — Live Call needs an OpenAI key and a call model on the machine. Without them the app shows why instead of a switch, and the machine refuses the request. Set Live Call up in agitop first.
+
 ## [3.14.0] — 2026-12-09
 
 ### Live Link

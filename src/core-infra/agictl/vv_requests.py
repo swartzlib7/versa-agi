@@ -60,11 +60,12 @@ def _setting_value(rule: str, value):
     return None
 
 
-def commands_for(request: dict, agents: dict):
+def commands_for(request: dict, agents: dict, live_call_blocked: str = ""):
     """([argv, …], "") for a request, or (None, why not).
 
     `agents` maps each registry name to {"protected": bool}. An argv is what
-    follows `agictl` on the command line.
+    follows `agictl` on the command line. `live_call_blocked` is why Live Call
+    cannot run on this machine ("" when it can): it is then not switched on.
     """
     kind = request.get("kind")
     if kind not in KINDS:
@@ -90,6 +91,8 @@ def commands_for(request: dict, agents: dict):
     text = _setting_value(rule, request.get("value"))
     if text is None:
         return None, "That value does not fit this setting."
+    if key == "features.live_call" and text == "true" and live_call_blocked:
+        return None, f"Live Call is not set up on this machine: {live_call_blocked}. Set it up in agitop."
     section, name = key.split(".", 1)
     return [["system", "config", "set-ini", section, name, text]], ""
 
@@ -112,7 +115,7 @@ def save_done(path: str, done: dict) -> None:
     os.replace(tmp, path)
 
 
-def apply(requests, agents: dict, run, done_path: str) -> list:
+def apply(requests, agents: dict, run, done_path: str, live_call_blocked: str = "") -> list:
     """Apply each open request once. Returns [{id, status, message}] to report.
 
     `run(argv)` runs one agictl command and returns (ok, message).
@@ -136,7 +139,7 @@ def apply(requests, agents: dict, run, done_path: str) -> list:
         if not isinstance(age, (int, float)) or isinstance(age, bool) or age > MAX_AGE_SECONDS or age < -300:
             result = {"status": "expired", "message": "The machine received this more than an hour after it was asked."}
         else:
-            commands, why = commands_for(request, agents)
+            commands, why = commands_for(request, agents, live_call_blocked)
             if commands is None:
                 result = {"status": "failed", "message": why}
             else:
@@ -225,6 +228,16 @@ def agent_states(rows, name_to_uid: dict, holds: dict) -> list:
             "pausedUntil": holds.get(name),
         })
     return out
+
+
+def live_call_blocked(reasons) -> str:
+    """Why Live Call could not run if it were switched on; "" when it could.
+
+    `reasons` are the Live Call gate's. "It is off" is not one: that is the
+    switch itself.
+    """
+    kept = [r for r in reasons or [] if not str(r).startswith("Live Call is off")]
+    return "; ".join(str(r) for r in kept)[:300]
 
 
 def credit(view: dict) -> list:
