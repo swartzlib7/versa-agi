@@ -17,11 +17,18 @@ From 3.5.24 on, each heading is the Versa AGi product version, the same number `
 #### Changed
 - **Super+Tab goes round a screen's apps** — Hold Super and press Tab: the next screen's apps appear side by side, with the one it shows marked. Press Tab again for the next app on that screen, minimized ones included, or Shift+Tab for the other screen. Let go of Super and the marked app comes forward.
 - **A sleep that waits for an agent says so, and asks the agents to pause** — When you put the computer to sleep while an agent is working, the lock now says that sleep is waiting, for whom, and that the computer sleeps as soon as that has finished. Versa AGi is told at once, so its agents stop at a safe point and write their handover instead of running to the end of the cycle.
-- **The Super overlay shows what is on each screen** — Under Windows, the bottom of the box now has a column for each screen attached, with the apps showing on that screen. Minimized apps stand above. Drag a tile onto a screen's column to show the app there, or up to minimize it. The tiles keep the order the apps were started in and no longer move about as you open apps.
+- **The Super overlay shows what is on each screen** — Under Windows, the box is now divided into a block for each screen attached. Each block holds that screen's apps: the one showing there, with its name in bold, and the minimized ones, which stay with the screen they were last on. Click a tile to show the app on its screen, or drag it onto another screen's block to show it there. The tiles keep the order the apps were started in and no longer move about as you open apps.
 
 #### Fixed
 - **A file dragged to an app on another screen** — A file dragged from an app on one screen (Files on a monitor) to an app on another (a browser on the laptop's screen) never arrived. It now drops there.
 - **An app's own question as a tab** — A question an app asks in a small window of its own (Cursor's and VS Code's "delete this file?") opened as a tab of the app. It now opens over the app, as a dialog.
+
+## [3.14.3] — 2026-12-11
+
+### VersaVoice app controls
+
+#### Fixed
+- **The switches and buttons in the VersaVoice app now reach the machine** — Lifeline on and off, Live Link, Live Call, Chat listening, the Sync to VersaVoice schedule, and approving, halting, disabling, re-activating or removing an agent from the app were all refused on the machine with "This command is not one watchdog runs as root". They are now applied. (Together with a fix on the VersaVoice side, they also arrive within seconds when Live Link is connected, instead of at the next sync.)
 
 ## [3.14.2] — 2026-12-10
 

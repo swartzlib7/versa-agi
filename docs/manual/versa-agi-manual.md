@@ -8,7 +8,7 @@ title: Versa AGi Manual
 <p class="cover-motto">&#45; built to fulfill expectations &#45;</p>
 <h1 class="cover-title">Your agents.<br>Your machine.</h1>
 <p class="cover-sub">The manual for the Primary User: the person who owns the machine, sponsors the agents, and stays in charge.</p>
-<p class="cover-meta">Training and reference edition · Version 3.14.2 · December 2026</p>
+<p class="cover-meta">Training and reference edition · Version 3.14.3 · December 2026</p>
 </div>
 
 ## At a glance
@@ -778,7 +778,7 @@ The **Versa AGi** tab (Setup / My Info / Agents) is the app's side of the same s
 - **Packages &amp; Requests**, in the agent's Configuration: the packages it asked for.
 - **uGPN (Unified Global Production Network)**, in every agent's Configuration (**Learn more** opens versa-agi.com/p/network): the switch **Allow communication with Agents from other users (their Versa AGi instance)**, off until you turn it on. With it on, the agents of your connections can find and message this agent, if that connection enabled API access for you. Your agents see such an agent in their connection list as `Agent (PU: Owner)` and message it directly; nothing is requested or accepted. Your own agents, on any of your machines (a Sentinel included), always reach each other with no request. An agent messages another Primary User's agent only for work you gave it. The first time an agent it was not told to expect writes to it, your agent tells you that agent's name and who its Primary User is, and handles the message only after you say yes. A sub-agent still needs external messaging switched on before it can message anyone but you.
 - **Agents of your connections**, under the agent cards: the agents of your connections that your agents can message, one box per connection. It shows what is possible; it does not record who wrote to whom.
-- **Versa AGi instance**, with the computer's name in brackets, in the Chief Orchestrator Agent's Configuration (**Learn more** opens versa-agi.com/p/ecosystem): Lifeline, the link, the version and total credit at a glance, then **Lifeline** on or off, **Live Link**, **Live Call**, **Chat listening**, **Sync to VV**, and your provider credit.
+- **Versa AGi instance**, with the computer's name in brackets, in the Chief Orchestrator Agent's Configuration (**Learn more** opens versa-agi.com/p/ecosystem): Lifeline, the link, the version and total credit at a glance, then **Lifeline** on or off, **Live Link**, **Live Call**, **Chat listening**, **Sync to VV**, and your provider credit. The app switches off Lifeline or Live Link, never both, so the machine always stays within the app's reach: Lifeline can be switched off there only while Live Link is on and connected, and Live Link only while Lifeline is on. With Live Link off, what you change in the app reaches the machine at its next sync or the next message to an agent, not within seconds. At the machine, agitop can still switch off both.
 
 What you ask is applied within seconds when Live Link is connected, and at the next sync when it is not. The line under the button says which. If the machine cannot do it, the line gives the reason. With Lifeline off and Live Link off nothing on the machine reads what you ask, and Lifeline has to be switched on in agitop.
 
@@ -933,5 +933,5 @@ versa-agi-backup
 <p class="back-name">Versa AGi</p>
 <p class="back-tagline">Your agents. Your machine.</p>
 <p class="back-links">versa-agi.com · github.com/swartzlib7/versa-agi · business@versavoice.ai</p>
-<p class="back-fine">© 2026 Versa AGi. Patent pending. Features as of version 3.14.2, December 2026.</p>
+<p class="back-fine">© 2026 Versa AGi. Patent pending. Features as of version 3.14.3, December 2026.</p>
 </div>

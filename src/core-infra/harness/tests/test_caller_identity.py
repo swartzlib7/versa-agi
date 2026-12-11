@@ -150,6 +150,7 @@ class WatchdogAsRoot(unittest.TestCase):
             ("system", "config", "apply-coa-sudoers", "--enabled", "true"),
             ("system", "config", "set-ini", "coa", "autonomous", "false"),
             ("system", "sync-instance", "--skip-coa-autonomous-apply"),
+            ("system", "apply-requests"),
             ("system", "set-key", "brave", "abc"),
             ("pkg", "apply", "ripgrep"),
             ("model", "activate", "gemma4:26b"),
@@ -169,6 +170,35 @@ class WatchdogAsRoot(unittest.TestCase):
             (),
         ):
             self.assertIsNotNone(self._as_root(*args), args)
+
+    def test_what_the_app_asks_for_is_not_open_to_watchdog_directly(self):
+        """The commands behind the VersaVoice app's requests stay refused for
+        watchdog reaching root. They run only inside `system apply-requests`,
+        which takes its work from the Primary User's requests (found
+        2026-12-11: every request from the app was refused on a machine)."""
+        import importlib.util
+        spec = importlib.util.spec_from_file_location(
+            "vv_requests_for_identity", os.path.join(CORE_INFRA, "agictl", "vv_requests.py"))
+        vv = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(vv)
+        agents = {"clerk": {"protected": False}}
+        asked = [{"kind": kind, "agent": "clerk"} for kind in vv.AGENT_KINDS]
+        asked += [{"kind": "lifeline", "value": False}, {"kind": "lifeline", "value": True},
+                  {"kind": "setting", "setting": "features.live_link", "value": False},
+                  {"kind": "setting", "setting": "features.live_call", "value": False},
+                  {"kind": "setting", "setting": "live_chat.idle_minutes", "value": 15},
+                  {"kind": "setting", "setting": "versavoice.sync_interval", "value": "1hr"}]
+        seen = 0
+        for request in asked:
+            commands, why = vv.commands_for(request, agents)
+            self.assertTrue(commands, (request, why))
+            for argv in commands:
+                seen += 1
+                # Refused when watchdog asks for it as root …
+                self.assertIsNotNone(self._as_root(*argv), argv)
+                # … and run when the system itself does, as root with no SUDO_USER.
+                self.assertIsNone(_settle({}, euid=0, running_as="root", args=tuple(argv))[0], argv)
+        self.assertGreaterEqual(seen, 13)
 
     def test_every_root_call_in_the_product_is_on_the_list(self):
         """A new `sudo -n agictl …` in Lifeline or agictl must be added to

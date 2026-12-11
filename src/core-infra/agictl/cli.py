@@ -1979,10 +1979,18 @@ def _vv_live_call_blocked():
 
 
 def _vv_run_request_command(argv):
-    """Run one agictl command for a request from the app, as root, the way a grant is applied."""
-    env = {k: v for k, v in os.environ.items() if k != "AGICTL_AGENT_USER"}
+    """Run one agictl command for a request from the app. Root only.
+
+    The command runs as root with no `SUDO_USER`: it is the system acting on
+    the Primary User's request, not watchdog reaching root (which is held to
+    `caller_identity.ROOT_FOR_WATCHDOG`).
+    """
+    if os.geteuid() != 0:
+        return False, "Requests from the app are applied as root (agictl system apply-requests)."
+    env = {k: v for k, v in os.environ.items()
+           if k != "AGICTL_AGENT_USER" and not k.startswith("SUDO_")}
     try:
-        result = subprocess.run(["sudo", "-n", _agictl_root_bin(), *argv],
+        result = subprocess.run([_agictl_root_bin(), *argv],
                                 capture_output=True, text=True, timeout=120, env=env)
     except Exception as exc:  # noqa: BLE001
         return False, str(exc)
@@ -1998,7 +2006,7 @@ def _vv_run_request_command(argv):
     return True, ""
 
 
-def _vv_apply_app_requests(encoded, token):
+def _vv_apply_app_requests_as_root(encoded, token):
     """Fetch what the Primary User asked for in the app, apply each once, report each result.
 
     Returns counts by result, or None when the VersaVoice API has no request route yet.
@@ -2020,6 +2028,35 @@ def _vv_apply_app_requests(encoded, token):
         api_request(f"/agi/instances/{encoded}/requests/{quote_request_id(result['id'])}/result", token,
                     method="POST", body={"status": result["status"], "message": result["message"]}, quiet=True)
     return counts
+
+
+def _vv_apply_app_requests(encoded, token):
+    """Apply the Primary User's open requests from the app; counts by result, or None.
+
+    The commands behind a request need root (Lifeline's schedule, setup.ini,
+    the agent registry). The instance sync runs as watchdog, and watchdog may
+    run only a short list of agictl commands as root. So the sync starts one
+    root command, `agictl system apply-requests`, which takes no arguments:
+    what it runs comes only from the requests the Primary User made in the
+    app (state_realtime_link.md §3.3, RL-31).
+    """
+    if os.geteuid() == 0:
+        return _vv_apply_app_requests_as_root(encoded, token)
+    env = {k: v for k, v in os.environ.items() if k != "AGICTL_AGENT_USER"}
+    try:
+        result = subprocess.run(
+            ["sudo", "-n", _agictl_root_bin(), "system", "apply-requests",],
+            capture_output=True, text=True, timeout=900, env=env)
+    except Exception as exc:  # noqa: BLE001
+        return {"error": str(exc)[:200]}
+    try:
+        data = json.loads((result.stdout or "").strip().splitlines()[-1])
+    except (json.JSONDecodeError, IndexError):
+        data = {}
+    if result.returncode != 0 or not isinstance(data, dict) or data.get("success") is not True:
+        why = (data.get("error") if isinstance(data, dict) else "") or (result.stderr or "").strip()
+        return {"error": (why or f"exit {result.returncode}")[:200]}
+    return data.get("applied")
 
 
 def quote_request_id(request_id):
@@ -2272,6 +2309,34 @@ def system_activity_backfill(sub_account, token, agent_name):
     message = resp.get("message") or resp.get("error") if isinstance(resp, dict) else None
     json_response(False, error=str(message or "no response from VersaVoice"))
     sys.exit(1)
+
+
+@system.command("apply-requests", hidden=True)
+def system_apply_requests():
+    """Apply what the Primary User asked for in the VersaVoice app. Root only.
+
+    Started by the instance sync (`sudo -n agictl system apply-requests`). It
+    takes no arguments on purpose: the requests are read from the VersaVoice
+    API with this machine's own token and id, each kind is mapped to one fixed
+    command (vv_requests.py), and each is applied once.
+    """
+    from urllib.parse import quote
+    if os.geteuid() != 0 or os.getenv("AGICTL_AGENT_USER"):
+        json_response(False, error="This is run by the instance sync, as root. "
+                                   "To apply what was asked in the app now: sudo agictl system sync-instance")
+        sys.exit(1)
+    # This machine's own config, whatever the caller's environment names.
+    os.environ.pop("AGICTL_CONFIG", None)
+    token = get_config().get("versavoice", {}).get("api_token")
+    if not token:
+        json_response(False, error="VersaVoice API token not configured")
+        sys.exit(1)
+    try:
+        applied = _vv_apply_app_requests_as_root(quote(_vv_instance_id(), safe=""), token)
+    except Exception as e:  # noqa: BLE001
+        json_response(False, error=str(e)[:200])
+        sys.exit(1)
+    json_response(True, applied=applied)
 
 
 @system.command("sync-instance")

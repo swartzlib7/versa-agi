@@ -40,6 +40,10 @@ DB_PATH_VARS = (
 #   system config apply-coa-sudoers     COA's sudo grant, written or removed
 #   system config set-ini coa autonomous   the same switch, from VersaVoice
 #   system sync-instance                the instance mirror after that switch
+#   system apply-requests               what the Primary User asked for in the
+#                                       VersaVoice app. It takes no arguments:
+#                                       the requests come from the API, and
+#                                       each kind runs one fixed command
 #   system set-key                      COA sets a search key
 #   pkg apply                           installing a package the owner approved
 #   model                               a client instance working its GPU host
@@ -49,6 +53,7 @@ ROOT_FOR_WATCHDOG = (
     ("system", "config", "apply-coa-sudoers"),
     ("system", "config", "set-ini", "coa", "autonomous"),
     ("system", "sync-instance"),
+    ("system", "apply-requests"),
     ("system", "set-key"),
     ("pkg", "apply"),
     ("model",),

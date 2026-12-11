@@ -261,11 +261,29 @@ class TestWhatGoesUp(unittest.TestCase):
         body = source[start:source.index("\n@", start)]
         self.assertLess(body.index("_vv_apply_app_requests("), body.index("_collect_instance_payload()"))
         self.assertIn("if not skip_coa_autonomous_apply:\n        try:\n            app_requests = _vv_apply_app_requests(", body)
-        helper = source[source.index("def _vv_apply_app_requests("):source.index("def quote_request_id(")]
+        helper = source[source.index("def _vv_apply_app_requests_as_root("):source.index("def quote_request_id(")]
         self.assertEqual(helper.count("quiet=True"), 2, "an API without the routes must not print into the answer")
-        runner = source[source.index("def _vv_run_request_command("):source.index("def _vv_apply_app_requests(")]
-        self.assertIn('["sudo", "-n", _agictl_root_bin(), *argv]', runner)
+
+    def test_requests_are_applied_by_one_root_command_that_takes_no_arguments(self):
+        """RL-31. Watchdog may run a short list of commands as root, and the ones
+        behind a request are not on it. The sync starts `system apply-requests`
+        instead; that command decides nothing from its command line."""
+        with open(os.path.join(CORE_INFRA, "agictl", "cli.py"), encoding="utf-8") as handle:
+            source = handle.read()
+        runner = source[source.index("def _vv_run_request_command("):source.index("def _vv_apply_app_requests_as_root(")]
+        self.assertIn("if os.geteuid() != 0:", runner)
+        self.assertIn("[_agictl_root_bin(), *argv]", runner)
+        self.assertNotIn('"sudo"', runner, "as root already; a second sudo would carry watchdog's name")
+        self.assertIn('not k.startswith("SUDO_")', runner)
         self.assertIn('k != "AGICTL_AGENT_USER"', runner)
+        hop = source[source.index("def _vv_apply_app_requests("):source.index("def quote_request_id(")]
+        self.assertIn('["sudo", "-n", _agictl_root_bin(), "system", "apply-requests",]', hop)
+        command = source[source.index('@system.command("apply-requests"'):source.index('@system.command("sync-instance")')]
+        self.assertNotIn("@click.option", command)
+        self.assertNotIn("@click.argument", command)
+        self.assertIn('os.geteuid() != 0 or os.getenv("AGICTL_AGENT_USER")', command)
+        self.assertIn('os.environ.pop("AGICTL_CONFIG", None)', command)
+        self.assertIn("_vv_apply_app_requests_as_root(quote(_vv_instance_id(), safe=\"\"), token)", command)
 
     def test_the_kinds_the_machine_names_are_the_ones_it_applies(self):
         self.assertEqual(set(vv.KINDS), set(vv.AGENT_KINDS) | {"lifeline", "setting", "refresh"})
