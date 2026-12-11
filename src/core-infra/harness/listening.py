@@ -86,7 +86,7 @@ def conversations_block(pu_first_name: str, coa: bool = False, minutes: int = 0)
 
 
 def read_close_request(path: str | None, cycle_id: str | None) -> str | None:
-    """Reason from `agictl agent chat-close` for this cycle ("requested" / "backup" / "shutdown"), else None.
+    """Reason from `agictl agent chat-close` for this cycle ("requested" / "backup" / "shutdown" / "sleep"), else None.
 
     The file holds "<cycleId> <reason>"; a request for an earlier cycle is ignored.
     """
@@ -97,7 +97,7 @@ def read_close_request(path: str | None, cycle_id: str | None) -> str | None:
             parts = fh.read().split()
     except OSError:
         return None
-    if len(parts) >= 2 and parts[0] == cycle_id and parts[1] in ("requested", "backup", "shutdown"):
+    if len(parts) >= 2 and parts[0] == cycle_id and parts[1] in ("requested", "backup", "shutdown", "sleep"):
         return parts[1]
     return None
 
@@ -137,6 +137,19 @@ def shutdown_message(seconds_left: float | None = None) -> str:
     )
 
 
+def sleep_message() -> str:
+    """Told once, at a safe point, when the person asked for sleep mid-cycle (§1.6.6)."""
+    return (
+        "🌙 SLEEP — The Primary User asked this computer to sleep, and it is waiting for you. "
+        "Pause your work: finish the step you are in if it would otherwise be left half done, and "
+        "start nothing new. Write your handover in the task's progress journal (done, next, "
+        "blockers). If a person is waiting for your reply, send them one short message saying the "
+        "computer is going to sleep and you will carry on when it is awake. Then close your cycle: "
+        "run `agictl cycle end \"summary\" --handoff \"Open: … | Next: …\"`. You carry on from "
+        "that handover when the computer wakes."
+    )
+
+
 def closing_message(reason: str, minutes: int) -> str:
     if reason == "deadline":
         why = "This session is close to its time limit"
@@ -144,6 +157,9 @@ def closing_message(reason: str, minutes: int) -> str:
         why = "The Primary User closed this chat"
     elif reason == "shutdown":
         why = "This computer is shutting down"
+    elif reason == "sleep":
+        # A chat that was open and quiet: the same notice a working cycle gets.
+        return sleep_message()
     elif reason == "backup":
         # backup.sh waits for this cycle to end before it copies anything.
         return (
@@ -216,7 +232,7 @@ class ListeningWindow:
         return self.opened and not self.closing
 
     def close_reason(self) -> str | None:
-        """"requested" / "backup" / "shutdown" / "deadline" / "idle" when the window must close now, else None."""
+        """"requested" / "backup" / "shutdown" / "sleep" / "deadline" / "idle" when the window must close now, else None."""
         requested = read_close_request(self.close_file, self.cycle_id)
         if requested:
             return requested

@@ -6,6 +6,41 @@ All notable changes to this project are documented here. This changelog follows 
 
 From 3.5.24 on, each heading is the Versa AGi product version, the same number `agictl --version` and the installer show. Entries up to 0.15.0 used a separate milestone number.
 
+## [Unreleased]
+
+### Versa Desktop
+
+#### Added
+- **Versa AGi's shield on the top bar** — When Versa AGi is installed on the computer, a shield stands before the keyboard's symbol at the top. While an agent is working it turns cyan with a dot that breathes, so you can see it without asking the computer to sleep.
+- **Versa AGi's dashboard as an app** — Click the shield on the top bar, or pick Versa AGi under Apps, and the dashboard (`agitop`) opens in a terminal in the app box. It asks for your password there, as `sudo` does. Quit the dashboard and the box closes.
+
+#### Changed
+- **Super+Tab goes round a screen's apps** — Hold Super and press Tab: the next screen's apps appear side by side, with the one it shows marked. Press Tab again for the next app on that screen, minimized ones included, or Shift+Tab for the other screen. Let go of Super and the marked app comes forward.
+- **A sleep that waits for an agent says so, and asks the agents to pause** — When you put the computer to sleep while an agent is working, the lock now says that sleep is waiting, for whom, and that the computer sleeps as soon as that has finished. Versa AGi is told at once, so its agents stop at a safe point and write their handover instead of running to the end of the cycle.
+- **The Super overlay shows what is on each screen** — Under Windows, the bottom of the box now has a column for each screen attached, with the apps showing on that screen. Minimized apps stand above. Drag a tile onto a screen's column to show the app there, or up to minimize it. The tiles keep the order the apps were started in and no longer move about as you open apps.
+
+#### Fixed
+- **A file dragged to an app on another screen** — A file dragged from an app on one screen (Files on a monitor) to an app on another (a browser on the laptop's screen) never arrived. It now drops there.
+- **An app's own question as a tab** — A question an app asks in a small window of its own (Cursor's and VS Code's "delete this file?") opened as a tab of the app. It now opens over the app, as a dialog.
+
+## [3.14.2] — 2026-12-10
+
+### Sleep
+
+#### Added
+- **Agents pause when you ask the computer to sleep** — Sleep still waits for a working agent, but on Versa Desktop the agents are now told. Each one stops at a safe point, writes its handover and ends its cycle, so the computer sleeps sooner; no new cycle starts while the sleep is waiting. After the wake the agent is told it was paused and carries on from its handover.
+
+### Agents talking to agents
+
+#### Added
+- **Agents of your connections** — Each agent has a switch in the VersaVoice app, **Allow communication with Agents from other users (their Versa AGi instance)**, off until you turn it on. When a connection of yours turns it on for one of their agents and you have API enabled for that connection, your agents see it in `agictl connection list` as `Agent (PU: Owner)` and message it directly. An agent messages such an agent only for work you gave it, and a first message from one it did not expect is confirmed with you before it acts.
+
+#### Changed
+- **Every agent's name carries the machine's call sign** — An agent you add used to appear in VersaVoice as `Web Dev (Agent)`, the same on every machine. It now appears as `Web Dev (abc123)`, with the call sign of its machine, like your Chief Orchestrator Agent. Agents you already have are renamed at the update.
+
+#### Fixed
+- **Your own agents on two machines no longer ask for a connection request** — An agent told to message your Sentinel, or any agent of yours on another machine, said it had to send a connection request and wait. It now just sends the message. `agictl connection request` on an agent answers `connected` at once.
+
 ## [3.14.1] — 2026-12-10
 
 ### Models

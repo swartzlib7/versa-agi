@@ -70,7 +70,7 @@ fi
 
 # Product semver — do not name this VERSION. detect_os / install_acceptance
 # source /etc/os-release which sets Ubuntu's VERSION= (e.g. "24.04.4 LTS …").
-PRODUCT_VERSION="3.14.1"
+PRODUCT_VERSION="3.14.2"
 _VERSION_FILE="${SCRIPT_DIR_EARLY}/core-infra/VERSION"
 if [ -f "${_VERSION_FILE}" ]; then
   PRODUCT_VERSION="$(tr -d '[:space:]' < "${_VERSION_FILE}")"
@@ -4468,6 +4468,12 @@ if [ -d /run/systemd/system ]; then
     1) ok "Sleep hold permission already current ([agent] sleep_hold=${_SLEEP_HOLD})" ;;
     *) warn "No polkit rules folder here — the computer can sleep while an agent works" ;;
   esac
+  # §1.6.6: the unit a desktop starts when a wanted sleep finds the hold.
+  if install_sleep_notice "${SRC_CORE_INFRA}" "${_SLEEP_HOLD}"; then
+    ok "Sleep notice $([ "${_SLEEP_HOLD}" = "true" ] && echo "installed (agents are asked to pause when sleep is wanted)" || echo "removed")"
+  else
+    ok "Sleep notice already current"
+  fi
   _LID_WAITS="false"
   if machine_is_laptop; then
     _LID_WAITS="$(ini_get agent lid_waits_for_agent false)"

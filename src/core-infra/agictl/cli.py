@@ -60,7 +60,7 @@ from privilege_guard import (  # noqa: E402
     refuse_agent_coa_autonomous,
     sudoers_line,
 )
-from identity import provision_identity
+from identity import provision_identity, further_agent_last_name, rename_further_agents
 from comms import fetch_inbox, send_message, mark_message_processed, build_attachments
 import message_attachments
 from model_hf_ingest import (
@@ -683,6 +683,14 @@ def _read_install_acceptance_email() -> str:
     return (data.get("email") or data.get("installEmail") or data.get("install_email") or "").strip()
 
 
+def _further_agent_last_name() -> str:
+    """Last name a further agent registers with: this instance's call sign in brackets."""
+    return further_agent_last_name(
+        _read_ini_value("agent", "call_sign", ""),
+        _read_ini_value("agent", "last_name", ""),
+    )
+
+
 def _reprovision_after_sponsor_change(token: str, new_uid: str) -> list[str]:
     """Clear stale sub-account binds and register under the new sponsor token."""
     from comms import api_request as _vv_get
@@ -743,7 +751,7 @@ def _reprovision_after_sponsor_change(token: str, new_uid: str) -> list[str]:
             continue
         agent_key = coa_key if name == agent_paths.COA else name
         fn = first if agent_key in (coa_key, "coa") else name.replace("-", " ").title()
-        ln = last if agent_key in (coa_key, "coa") else "(Agent)"
+        ln = last if agent_key in (coa_key, "coa") else _further_agent_last_name()
         provision_identity(
             os_user,
             token,
@@ -8920,7 +8928,9 @@ def agent_approve(name, force):
                 if vv_token:
                     # Derive display name: capitalize the agent OS name
                     display_first = name.replace("-", " ").replace("_", " ").title()
-                    display_last = "(Agent)"
+                    # The instance's call sign, as COA carries it: two
+                    # instances can each have an agent of this name.
+                    display_last = _further_agent_last_name()
                     vv_provisioned = provision_identity(
                         name, vv_token,
                         first_name=display_first,
@@ -8935,7 +8945,7 @@ def agent_approve(name, force):
                     # No VV token — create a minimal config so Lifeline doesn't skip this agent
                     minimal_config = {
                         "agent": name,
-                        "identity": {"first_name": name.title(), "last_name": "(Agent)", "language": "en"},
+                        "identity": {"first_name": name.title(), "last_name": _further_agent_last_name(), "language": "en"},
                         "versavoice": {"sub_account_id": None, "api_token": None, "status": "pending_setup"},
                     }
                     with open(agent_config_path, "w") as f:
@@ -8947,7 +8957,7 @@ def agent_approve(name, force):
                 if not os.path.exists(agent_config_path):
                     minimal_config = {
                         "agent": name,
-                        "identity": {"first_name": name.title(), "last_name": "(Agent)", "language": "en"},
+                        "identity": {"first_name": name.title(), "last_name": _further_agent_last_name(), "language": "en"},
                         "versavoice": {"sub_account_id": None, "api_token": None, "status": "pending_setup"},
                     }
                     with open(agent_config_path, "w") as f:
@@ -9465,7 +9475,7 @@ def _open_cycle_id(agent_name: str) -> str:
 
 @agent.command("chat-close")
 @click.argument("name")
-@click.option("--reason", type=click.Choice(["requested", "backup", "shutdown"]), default="requested",
+@click.option("--reason", type=click.Choice(["requested", "backup", "shutdown", "sleep"]), default="requested",
               help="Why the chat closes (the agent is told)")
 @click.option("--deadline-epoch", "deadline_epoch", type=int, default=0,
               help="Epoch seconds by which the cycle must be closed (the shutdown guard)")
@@ -9481,6 +9491,11 @@ def agent_chat_close(name, reason, deadline_epoch):
 
     With --reason backup (sent by versa-agi-backup) only an open chat is
     closed; a cycle that is working is left to finish.
+
+    With --reason sleep (sent by the sleep notice when the person asked the
+    computer to sleep) the agent is told at its next safe point, in any cycle,
+    to pause, write its handover and end the cycle (state_host_services.md
+    §1.6.6). Its next cycle is told it was paused for a sleep.
     """
     if os.getenv("AGICTL_AGENT_USER"):
         json_response(False, error="Permission denied. Only the Primary User can close an agent's chat "
@@ -12403,6 +12418,28 @@ HARNESS_STOP_REASONS = {
 # Ends the agent or the harness wrote a close for. Any other exit code, or a
 # cycle that never closed, was interrupted (state_host_services.md §1.6.4).
 CLEAN_EXIT_CODES = (0, 53, 54, 55)
+PAUSED_FOR_SLEEP_NOTE = (
+    "🌙 YOUR LAST CYCLE WAS PAUSED FOR A SLEEP. The Primary User asked the computer to sleep "
+    "and you were asked to stop and hand over. Carry on from the handover below and the task's "
+    "progress journal."
+)
+
+
+def _paused_for_sleep(agent_name: str, cycle_id: str) -> bool:
+    """True when the sleep notice asked this cycle to pause (§1.6.6).
+
+    The request stays in the agent's `chat_close` file after the cycle; it
+    names the cycle, so it never speaks for a later one.
+    """
+    try:
+        path = os.path.join(agent_paths.state_dir(agent_name), "chat_close")
+        with open(path, encoding="utf-8") as fh:
+            parts = fh.read().split()
+    except (OSError, ValueError):
+        return False
+    return len(parts) >= 2 and parts[0] == cycle_id and parts[1] == "sleep"
+
+
 INTERRUPTED_WARNING = (
     "⚠ YOUR LAST CYCLE WAS INTERRUPTED. It did not close itself, so its last step may be "
     "unfinished or half done. Before you carry on, check the result of the last thing you were "
@@ -12444,6 +12481,8 @@ def render_handoff_block(agent_name: str, now: _dt | None = None) -> str:
     lines.append(when)
     if not ended or (last["exit_code"] is not None and last["exit_code"] not in CLEAN_EXIT_CODES):
         lines.append(INTERRUPTED_WARNING)
+    if _paused_for_sleep(agent_name, last["id"]):
+        lines.append(PAUSED_FOR_SLEEP_NOTE)
 
     for g in gaps:
         g_start, g_end = _parse_utc(g["start"]), _parse_utc(g["end"])
@@ -14159,7 +14198,9 @@ def connection_list(ctx):
 
 @connection_list.command("primary-user")
 def connection_list_primary_user():
-    """List the Primary User's contacts (people the agent can connect to).
+    """List who the agent can reach: the Primary User's contacts, the
+    Primary User's own agents (any machine), and the agents a contact opened
+    to other Versa AGi instances. See 'kind' and 'primaryUser' on each row.
 
     countryOfBirth / nearestCity are linguistic identity (where the language
     was learned). countryOfResidence / stateOrProvince are where they live.
@@ -14192,6 +14233,12 @@ def connection_list_primary_user():
             "dateOfBirth": c.get("dateOfBirth"),
             "abilities": c.get("abilities", []),
             "isApiEnabled": c.get("isApiEnabled", False),
+            # contact: a person. own_agent: another agent of your Primary
+            # User, on this or another machine. foreign_agent: an agent of
+            # the connection named in primaryUser ("Name (PU: Owner)").
+            # Both kinds of agent are messaged directly, no request.
+            "kind": c.get("kind") or "contact",
+            "primaryUser": c.get("ownerName"),
         })
     print(json.dumps(result, indent=2, default=str))
 
@@ -14229,7 +14276,9 @@ def connection_list_agent():
 def connection_request(uid, reason):
     """Send a VersaVoice connection invitation to a Primary User contact.
 
-    Schedules its own follow-up: a check_connection task for this contact, first check in 15 minutes.
+    For a person: schedules its own follow-up, a check_connection task for this contact, first check in 15 minutes.
+    For another agent (kind own_agent or foreign_agent in 'connection list') no request is needed:
+    message it directly. Asked anyway, this answers status "connected" and schedules nothing.
     Only agents with can_message_connections=1 (or protected) can send invitations.
     Sub-agents need external comms enabled via 'agictl agent toggle-comms' (dashboard).
     """
@@ -14296,6 +14345,15 @@ def connection_request(uid, reason):
                 )
             conn.commit()
             conn.close()
+            # Another agent (your Primary User's own, or one a contact opened
+            # to other instances) is linked at once: nothing to accept, so
+            # no follow-up task. The server says so in "status".
+            link_status = response.get("status")
+            if link_status in ("accepted", "already_connected"):
+                json_response(True, uid=uid, display_name=display_name, status="connected",
+                              kind=response.get("kind"),
+                              note="Connected. Nothing has to be accepted. Send your message now.")
+                return
             task_id = tasks_reader.schedule_connection_check(caller, uid, display_name, reason) if tasks_reader else None
             if task_id:
                 from agitop.data.tasks_reader import CONNECTION_CHECK_MINUTES
@@ -14373,6 +14431,11 @@ def provision(agent_user, token, first_name, last_name, language, country, voice
     )
     if not success:
         sys.exit(1)
+    # COA's identity step runs at setup and at every update: further agents
+    # still registered as "<Name> (Agent)" take the instance's call sign.
+    if agent_user == _coa_os_user():
+        for renamed in rename_further_agents(token, _further_agent_last_name(), agent_paths.COA):
+            click.echo(f"  ✓ {renamed}: VersaVoice name now carries the call sign")
 
 
 # ═══════════════════════════════════════════════════════

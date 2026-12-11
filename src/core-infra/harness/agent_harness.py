@@ -42,6 +42,7 @@ from harness.listening import (
     read_close_deadline,
     read_close_request,
     shutdown_message,
+    sleep_message,
     wait_for_mail,
 )
 import warnings
@@ -727,11 +728,13 @@ class ConnectionInput(BaseModel):
 
 @tool("agictl_connection", args_schema=ConnectionInput)
 def agictl_connection(command: str) -> str:
-    """Manage VersaVoice connections — list contacts, send connection requests.
+    """Manage VersaVoice connections — list who you can reach, send connection requests to people.
     Examples:
-      - 'connection list primary-user' — list Primary User's contacts
+      - 'connection list primary-user' — the Primary User's contacts, plus agents:
+        kind own_agent (your Primary User's, any machine) and foreign_agent
+        ("Agent (PU: Owner)"). Agents are messaged directly, no request.
       - 'connection list agent' — list your established connections
-      - 'connection request UID' — send connection invitation
+      - 'connection request UID' — send a connection invitation to a person
     """
     return _run_agictl(command)
 
@@ -3054,6 +3057,20 @@ def main():
         if listening.should_wait():
             listening.begin_closing("shutdown")
 
+    # ── Sleep wanted (state_host_services.md §1.6.6) ──
+    # The sleep notice writes a close request with the reason "sleep". Told
+    # once, at the next safe point, in any cycle, as for a shutdown.
+    sleep_told = False
+
+    def _sleep_requested() -> bool:
+        return read_close_request(listening.close_file, listening.cycle_id) == "sleep"
+
+    def _mark_sleep_told() -> None:
+        nonlocal sleep_told
+        sleep_told = True
+        if listening.should_wait():
+            listening.begin_closing("sleep")
+
     def _inject_midcycle_mail() -> bool:
         """Fold unread mail that arrived after the wake prompt into this cycle.
 
@@ -3393,6 +3410,9 @@ def main():
                         if gate_open and not shutdown_told and _shutdown_requested():
                             warning = shutdown_message(_shutdown_seconds_left())
                             warn_tag, time_stage, on_sent = "[SHUTDOWN]", None, _mark_shutdown_told
+                        elif gate_open and not sleep_told and _sleep_requested():
+                            warning = sleep_message()
+                            warn_tag, time_stage, on_sent = "[SLEEP]", None, _mark_sleep_told
 
                         if warning:
                             tlog(f"{warn_tag} Injecting warning into agent conversation (step {step_count})")
@@ -3522,6 +3542,8 @@ def main():
                         continue
                     if close_reason == "shutdown":
                         shutdown_told = True
+                    if close_reason == "sleep":
+                        sleep_told = True
                     closing = listening.begin_closing(close_reason)
                     tlog(f"LISTEN: window closed ({close_reason}) — asking the agent to end the cycle")
                     flush_note = _flush_stream_messages_to_checkpoint(agent, config, messages)

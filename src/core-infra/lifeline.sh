@@ -112,6 +112,68 @@ if [ "${IDE_GENERATE}" != "true" ]; then
 fi
 # ─── End shutdown hold ───
 
+# ─── Sleep wanted (state_host_services.md §1.6.6) ─────────────────────────────
+# The sleep notice writes this flag ("<epoch> <seconds asleep since boot>")
+# when the person at the computer asked for sleep while an agent was working.
+# While it stands no agent is started, so the sleep hold can end with the
+# cycles that are running. It is dropped when the computer has slept and woken,
+# when the sleep did not happen (no cycle is left and two minutes have
+# passed: the person took it back), when it is from before the boot, or when
+# it is older than the longest a cycle can run.
+SLEEP_FLAG="${VERSA_SLEEP_FLAG:-/var/lib/versa-agi/sleep_wanted}"
+SLEEP_WANTED_QUIET_SECONDS=120
+SLEEP_WANTED_MAX_SECONDS=15300
+_suspended_seconds() {
+  if [ -n "${VERSA_SUSPENDED_FILE:-}" ]; then
+    cat "${VERSA_SUSPENDED_FILE}" 2>/dev/null || echo 0
+    return 0
+  fi
+  python3 -c 'import time; print(int(time.clock_gettime(time.CLOCK_BOOTTIME) - time.clock_gettime(time.CLOCK_MONOTONIC)))' 2>/dev/null || echo 0
+}
+_cycle_running() {
+  "${VERSA_PGREP_BIN:-pgrep}" -f '^[^ ]*python[0-9.]* -m harness\.agent_harness --agent ' > /dev/null 2>&1
+}
+_sleep_wanted() {
+  local stamp="" asleep="" now up age slept
+  [ -f "${SLEEP_FLAG}" ] || return 1
+  read -r stamp asleep < "${SLEEP_FLAG}" || true
+  if ! [[ "${stamp}" =~ ^[0-9]+$ && "${asleep}" =~ ^[0-9]+$ ]]; then
+    rm -f "${SLEEP_FLAG}" 2>/dev/null || true
+    return 1
+  fi
+  now=$(date +%s)
+  up=$(cut -d. -f1 "${VERSA_UPTIME_FILE:-/proc/uptime}" 2>/dev/null || echo 0)
+  [[ "${up}" =~ ^[0-9]+$ ]] || up=0
+  if [ "${stamp}" -lt $(( now - up )) ]; then
+    rm -f "${SLEEP_FLAG}" 2>/dev/null || true
+    return 1
+  fi
+  slept=$(_suspended_seconds)
+  [[ "${slept}" =~ ^[0-9]+$ ]] || slept=0
+  if [ "${slept}" -gt "${asleep}" ]; then
+    rm -f "${SLEEP_FLAG}" 2>/dev/null || true
+    log "SLEEP: the computer has slept and is awake again — agents are started as usual"
+    return 1
+  fi
+  age=$(( now - stamp ))
+  if [ "${age}" -ge "${SLEEP_WANTED_MAX_SECONDS}" ]; then
+    rm -f "${SLEEP_FLAG}" 2>/dev/null || true
+    log "SLEEP: the wanted sleep is older than any cycle can run — agents are started as usual"
+    return 1
+  fi
+  if [ "${age}" -ge "${SLEEP_WANTED_QUIET_SECONDS}" ] && ! _cycle_running; then
+    rm -f "${SLEEP_FLAG}" 2>/dev/null || true
+    log "SLEEP: no agent is in a cycle and the computer did not sleep (the sleep was taken back) — agents are started as usual"
+    return 1
+  fi
+  return 0
+}
+if [ "${IDE_GENERATE}" != "true" ] && _sleep_wanted; then
+  log "SLEEP: a sleep is wanted — no agents are started"
+  exit 0
+fi
+# ─── End sleep wanted ───
+
 # ─── Cycle Monitor (state_long_cycles.md §1.2, §1.4) ─────────────────────────
 # Background watcher, one per spawned agent. Polls every 10 s.
 #   Runaway: growth of the result file over the last 15 minutes (lines, size).

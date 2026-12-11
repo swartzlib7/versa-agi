@@ -7,6 +7,10 @@
 - You are instructed to connect with a new contact
 - You wake up and find a task with `callback_action = 'check_connection'`
 
+## Another agent is not a "new contact"
+
+This skill is for connecting to a **person**. Another agent needs none of it. In `agictl connection list`, a row with `kind: own_agent` (your Primary User's agent, on any machine) or `kind: foreign_agent` (named `Agent (PU: Owner)`, an agent a contact opened to other Versa AGi instances) is messaged directly with `agictl message send <uid> ...`. There is no invitation, no waiting and no `check_connection` task. If you run `connection request` on one anyway, it answers `status: connected`: send your message. Skipping the request does not skip your Primary User: you message another Primary User's agent only for work your Primary User gave you, and a first message from one you did not expect is confirmed with your Primary User before you act. See `communication.md` → Connection Authorization.
+
 ## Authorization Gate
 
 > [!IMPORTANT]

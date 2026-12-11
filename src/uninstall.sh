@@ -241,7 +241,7 @@ for _unit in versa-agi-link versa-agi-shutdown-guard; do
 done
 
 # Sleep hold: the permission rule and the lid setting setup wrote.
-for _file in /etc/polkit-1/rules.d/50-versa-agi-sleep.rules /etc/systemd/logind.conf.d/50-versa-agi-lid.conf; do
+for _file in /etc/polkit-1/rules.d/50-versa-agi-sleep.rules /etc/polkit-1/rules.d/50-versa-agi-sleep-notice.rules /etc/systemd/system/versa-agi-sleep-notice.service /etc/systemd/logind.conf.d/50-versa-agi-lid.conf; do
   if [ ! -f "${_file}" ]; then
     continue
   fi

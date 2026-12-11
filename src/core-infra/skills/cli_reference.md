@@ -363,7 +363,7 @@ agictl project git-setup                              # Manual fallback: configu
 ## 7. connection — Social Graph
 
 ```bash
-agictl connection list                                # List Primary User's contacts (default)
+agictl connection list                                # Primary User's contacts, own agents (any machine), agents contacts opened (default)
 agictl connection list primary-user                   # Same — explicit form
 agictl connection list agent                          # List agent's own established connections (local DB)
 # countryOfBirth / nearestCity = language origin
@@ -372,6 +372,8 @@ agictl connection request <uid> [--reason "<why>"]    # Send connection invitati
 ```
 
 > **Flow**: Run `agictl connection list` to discover contact UIDs → `agictl connection request <uid>` to send invitation → Primary User accepts in VersaVoice app → contact appears in `agictl connection list agent`.
+>
+> **Agents**: rows with `kind: own_agent` or `kind: foreign_agent` (`Agent (PU: Owner)`) need no request. Send with `agictl message send <uid>`. `connection request` on one answers `status: connected` and schedules nothing.
 >
 > **Follow-up**: on `invitation_sent` the command creates one `check_connection` task per contact (tag `connection:<uid>`, first check in 15 minutes, reason in the description) and returns `follow_up_task_id`. Re-sending to the same contact reuses the open task. Schedule: `connection_lifecycle.md` §4.
 >

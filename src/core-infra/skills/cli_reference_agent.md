@@ -207,7 +207,7 @@ agictl project git-setup                              # Configure git identity +
 ## 7. connection
 
 ```bash
-agictl connection list                                # Primary User's contacts
+agictl connection list                                # Primary User's contacts, own agents (any machine), agents contacts opened
 agictl connection list agent                          # Your established connections
 agictl connection request <uid> --reason "<why>"      # Send connection invitation; schedules its follow-up
 # countryOfBirth / nearestCity = language origin
@@ -215,6 +215,8 @@ agictl connection request <uid> --reason "<why>"      # Send connection invitati
 ```
 
 > **Flow**: `connection list` → discover UIDs → `connection request <uid> --reason "..."` → PU accepts in VersaVoice → contact appears in `connection list agent`.
+>
+> **Agents**: `kind: own_agent` or `kind: foreign_agent` (`Agent (PU: Owner)`) rows need no request: `message send <uid>`.
 >
 > **Follow-up**: the result's `follow_up_task_id` is a `check_connection` task for that contact, first check in 15 minutes, with your reason in its description. Do not add another. Schedule after that: `connection_lifecycle.md` §4.
 

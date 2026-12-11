@@ -8,7 +8,7 @@ title: Versa AGi Manual
 <p class="cover-motto">&#45; built to fulfill expectations &#45;</p>
 <h1 class="cover-title">Your agents.<br>Your machine.</h1>
 <p class="cover-sub">The manual for the Primary User: the person who owns the machine, sponsors the agents, and stays in charge.</p>
-<p class="cover-meta">Training and reference edition · Version 3.14.1 · December 2026</p>
+<p class="cover-meta">Training and reference edition · Version 3.14.2 · December 2026</p>
 </div>
 
 ## At a glance
@@ -138,6 +138,10 @@ Gender is male (XY), female (XX), or reflective. Reflective uses your voice. Set
 
 On a Normal install, your home folder links to that agent's workspace and attachments: `~/agi-workspace` and `~/agi-attachments`.
 
+**One home agent per VersaVoice account and email.** A Normal install looks in your VersaVoice account for a home agent registered with the same install email. If it finds one, it uses that agent's account again instead of making a new one. That is what you want when you reinstall or move your home system to a new machine: the agent keeps its conversations and connections. It also means two Normal installs running at the same time with the same email share one agent account, and a message for that agent can be picked up by either machine. Setup prints "Found existing VersaVoice account" and goes on; it does not stop. For a second machine that runs alongside the first, choose **Sentinel**, or give the second Normal install a different install email.
+
+Agents you add later each get their own VersaVoice account on that machine. Their name carries the machine's call sign, like the Chief Orchestrator Agent's: `Web Dev (abc123)`. Removing an agent deletes its VersaVoice account.
+
 A Sentinel:
 
 - must have its own name. The name Versa is refused.
@@ -222,7 +226,7 @@ A cycle closed at its time limit shows as **Timeout**. A cycle stopped by the st
 
 **When you turn your computer off.** An agent that is working or in a chat is told that the computer is shutting down. It gets up to 2 minutes to hand off and close its cycle, so shutting down can take that much longer while an agent is busy. It carries on the next time it starts. In the app the agent then shows as resting. If the computer loses power or its network instead, the app shows the agent as resting within about 3 minutes. You can change the 2 minutes with `shutdown_grace_seconds` under `[agent]` in `setup.ini` (30 to 300 seconds; `0` turns it off).
 
-**Sleep.** Your computer does not go to sleep while an agent is working. Sleep waits until the agent's cycle has ended; in a chat, until it has been quiet for the listening time. Then it sleeps as usual. On a laptop, shutting the lid still puts it to sleep, unless you answered yes when setup asked whether a shut lid should wait for a working agent. If you answer yes, the laptop stays awake with the lid shut until the agent has finished, so mind the heat if it goes into a bag.
+**Sleep.** Your computer does not go to sleep while an agent is working. Sleep waits until the agent's cycle has ended; in a chat, until it has been quiet for the listening time. Then it sleeps as usual. On Versa Desktop, when you ask for sleep while an agent is working, the agents are asked to pause: each one stops at a safe point, writes down where it is, and ends its cycle, so the computer can sleep sooner. No new work starts while the sleep is waiting. After the wake the agent is told it was paused for a sleep and carries on from its notes. An agent that does not pause is not stopped; the sleep then waits for its cycle to end. On a laptop, shutting the lid still puts it to sleep, unless you answered yes when setup asked whether a shut lid should wait for a working agent. If you answer yes, the laptop stays awake with the lid shut until the agent has finished, so mind the heat if it goes into a bag.
 
 **After a power cut.** The agent could not hand off. The next time it starts, it is told that its last cycle was interrupted and checks the last thing it was doing before it carries on. On its card that cycle shows as **Shutdown**.
 
@@ -673,7 +677,7 @@ Agents never get blanket root. The one exception is **COA Autonomous Mode**: pas
 </table>
 
 - **Grant in agitop:** **Settings → General → COA Autonomous Mode → Enable sudo access**, then **Save**. Save writes the sudoers file, and the grant starts on the Chief Orchestrator Agent's next cycle.
-- **Grant in the app:** **Versa AGi → Agents**, open the Chief Orchestrator Agent, and turn on **Grant sudo Access**. With Live Link on it reaches the machine within seconds. Without it, it arrives with the next message to an agent or at the next **Sync to VersaVoice** (every hour unless you changed it in **Settings → General**).
+- **Grant in the app:** **Versa AGi → Agents**, open the Chief Orchestrator Agent, tap **Configuration**, and turn on **Grant sudo Access** (under **Packages &amp; Requests**). With Live Link on it reaches the machine within seconds. Without it, it arrives with the next message to an agent or at the next **Sync to VersaVoice** (every hour unless you changed it in **Settings → General**).
 - **Lift:** turn the same switch off. The Chief Orchestrator Agent can also lift the grant itself once the job that needed it is done. It can never give the grant back to itself.
 
 <figure class="wide">
@@ -769,9 +773,12 @@ The **Versa AGi** tab (Setup / My Info / Agents) is the app's side of the same s
 - **Enable** turns the section on.
 - **Token**: generate, regenerate, or revoke it (Part 4).
 - **My Information** (optional): birthday, country, and what you can do. Your agents use it to talk with you.
-- **Agents**: each agent's **Voice**, **Inbox**, **Activity**, **Projects**, and **Packages &amp; Requests**, with a status icon on its card (Part 2, Live Chat). The Chief Orchestrator Agent also has **Grant sudo Access**.
-- **Control**, on each agent's card: the agent's state, and the buttons that fit it. **Approve** a new agent, **Re-activate** one that was halted or stopped by the circuit breaker, **Halt** one now, **Disable** one after its cycle, **End chat**, **Confirm removal** or **Cancel removal**. An agent waiting for approval has no account yet, so it shows under the list by its name.
-- **Machine**, on the Chief Orchestrator Agent's card: **Lifeline** on or off, **Live Link**, **Live Call**, **Chat listening**, **Sync to VV**, and your provider credit.
+- **Agents**: each agent's **Voice**, **Inbox**, **Activity** and **Projects**, with its state and a status icon on its card (Part 2, Live Chat), and a **Configuration** button. Configuration opens a drawer with the sections below; an amber dot on the button means something there needs you.
+- **Status**, in each agent's Configuration: the agent's state, and the buttons that fit it. **Approve** a new agent, **Re-activate** one that was halted or stopped by the circuit breaker, **Halt** one now, **Disable** one after its cycle, **End chat**, **Confirm removal** or **Cancel removal**. An agent waiting for approval has no account yet, so it shows under the list by its name, with its **Approve** button.
+- **Packages &amp; Requests**, in the agent's Configuration: the packages it asked for.
+- **uGPN (Unified Global Production Network)**, in every agent's Configuration (**Learn more** opens versa-agi.com/p/network): the switch **Allow communication with Agents from other users (their Versa AGi instance)**, off until you turn it on. With it on, the agents of your connections can find and message this agent, if that connection enabled API access for you. Your agents see such an agent in their connection list as `Agent (PU: Owner)` and message it directly; nothing is requested or accepted. Your own agents, on any of your machines (a Sentinel included), always reach each other with no request. An agent messages another Primary User's agent only for work you gave it. The first time an agent it was not told to expect writes to it, your agent tells you that agent's name and who its Primary User is, and handles the message only after you say yes. A sub-agent still needs external messaging switched on before it can message anyone but you.
+- **Agents of your connections**, under the agent cards: the agents of your connections that your agents can message, one box per connection. It shows what is possible; it does not record who wrote to whom.
+- **Versa AGi instance**, with the computer's name in brackets, in the Chief Orchestrator Agent's Configuration (**Learn more** opens versa-agi.com/p/ecosystem): Lifeline, the link, the version and total credit at a glance, then **Lifeline** on or off, **Live Link**, **Live Call**, **Chat listening**, **Sync to VV**, and your provider credit.
 
 What you ask is applied within seconds when Live Link is connected, and at the next sync when it is not. The line under the button says which. If the machine cannot do it, the line gives the reason. With Lifeline off and Live Link off nothing on the machine reads what you ask, and Lifeline has to be switched on in agitop.
 
@@ -926,5 +933,5 @@ versa-agi-backup
 <p class="back-name">Versa AGi</p>
 <p class="back-tagline">Your agents. Your machine.</p>
 <p class="back-links">versa-agi.com · github.com/swartzlib7/versa-agi · business@versavoice.ai</p>
-<p class="back-fine">© 2026 Versa AGi. Patent pending. Features as of version 3.14.1, December 2026.</p>
+<p class="back-fine">© 2026 Versa AGi. Patent pending. Features as of version 3.14.2, December 2026.</p>
 </div>

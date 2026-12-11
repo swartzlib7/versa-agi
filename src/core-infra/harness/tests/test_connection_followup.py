@@ -143,6 +143,25 @@ class TestConnectionRequestCommand(_Db):
         self.assertIn("Live call: test call", row["description"])
         self.assertIn("15 minutes", out["follow_up"])
 
+    def test_an_agent_is_connected_at_once_with_no_follow_up(self):
+        # Another agent (own or a contact's): the server links it and says
+        # "accepted". Nothing to wait for, so no check_connection task.
+        for status, kind in (("accepted", "own_agent"),
+                             ("accepted", "foreign_agent"),
+                             ("already_connected", None)):
+            res = self.invoke({"success": True, "status": status, "kind": kind})
+            self.assertEqual(res.exit_code, 0, res.output)
+            out = json.loads(res.output.strip().splitlines()[-1])
+            self.assertEqual(out["status"], "connected")
+            self.assertNotIn("follow_up_task_id", out)
+            self.assertEqual(self.rows(), [])
+
+    def test_a_person_still_gets_the_follow_up(self):
+        res = self.invoke({"success": True, "status": "pending"})
+        out = json.loads(res.output.strip().splitlines()[-1])
+        self.assertEqual(out["status"], "invitation_sent")
+        self.assertEqual(len(self.rows()), 1)
+
     def test_refused_invitation_creates_nothing(self):
         res = self.invoke({"success": False, "message": "Forbidden"})
         self.assertNotIn("invitation_sent", res.output)

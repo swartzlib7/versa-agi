@@ -182,21 +182,82 @@ def _should_reuse_config_id(resolved_key: str, bound_key: str | None) -> bool:
     return (bound_key or "").strip() == (resolved_key or "").strip()
 
 
-def _sync_display_name(token: str, sub_id: str, first_name: str, last_name: str) -> None:
-    """PATCH first/last when reusing an account under a new call sign."""
-    result = api_request(
-        f"/accounts/{sub_id}",
-        token,
-        method="PUT",
-        body={"firstName": first_name, "lastName": last_name},
-    )
+def _sync_display_name(token: str, sub_id: str, first_name: str, last_name: str) -> bool:
+    """PATCH first/last when reusing an account under a new call sign.
+
+    A last name in brackets is a call sign: it is sent as agiCallSign too, so
+    the account's call sign and its name cannot say two things.
+    """
+    body = {"firstName": first_name, "lastName": last_name}
+    bare = last_name.strip("()")
+    if bare and bare != last_name:
+        body["agiCallSign"] = bare
+    result = api_request(f"/accounts/{sub_id}", token, method="PUT", body=body)
     if result:
         console.print(f"Updated display name on {sub_id}: {first_name} {last_name}")
-    else:
-        console.print(
-            f"[bold yellow]WARN:[/bold yellow] Could not PATCH name on {sub_id} "
-            f"(reuse still bound locally)."
-        )
+        return True
+    console.print(
+        f"[bold yellow]WARN:[/bold yellow] Could not PATCH name on {sub_id} "
+        f"(reuse still bound locally)."
+    )
+    return False
+
+
+# What a further agent was registered as before it carried the call sign.
+LEGACY_FURTHER_AGENT_LAST_NAME = "(Agent)"
+
+
+def further_agent_last_name(call_sign: str, coa_last_name: str = "") -> str:
+    """Last name a further agent registers with: the instance's call sign in brackets.
+
+    Two instances can each have an agent of the same name; the call sign tells
+    them apart in VersaVoice, as it does for COA. With no call sign on the
+    instance (an install from before call signs), the old "(Agent)" stays.
+    """
+    sign = (call_sign or "").strip().strip("()").strip()
+    if not sign:
+        last = (coa_last_name or "").strip()
+        if re.fullmatch(r"\([^()]+\)", last) and last not in ("(COA)", LEGACY_FURTHER_AGENT_LAST_NAME):
+            sign = last.strip("()").strip()
+    return f"({sign})" if sign else LEGACY_FURTHER_AGENT_LAST_NAME
+
+
+def rename_further_agents(token: str, last_name: str, coa_name: str = "coa") -> list[str]:
+    """Give the call sign to further agents still registered as "<Name> (Agent)".
+
+    Runs with COA's identity step at setup and at every update. An agent is
+    renamed in VersaVoice first; its config follows only when that worked, so a
+    failed call is tried again at the next update. Returns the renamed agents.
+    """
+    renamed: list[str] = []
+    if not last_name or last_name == LEGACY_FURTHER_AGENT_LAST_NAME:
+        return renamed
+    for name, path in agent_paths.config_files():
+        if name == coa_name:
+            continue
+        try:
+            with open(path, "r") as f:
+                cfg = json.load(f)
+        except Exception:
+            continue
+        ident = cfg.get("identity") or {}
+        if ident.get("last_name") != LEGACY_FURTHER_AGENT_LAST_NAME:
+            continue
+        first = ident.get("first_name") or name.replace("-", " ").replace("_", " ").title()
+        sub_id = (cfg.get("versavoice") or {}).get("sub_account_id")
+        if sub_id and not _sync_display_name(token, sub_id, first, last_name):
+            continue
+        ident["first_name"] = first
+        ident["last_name"] = last_name
+        cfg["identity"] = ident
+        try:
+            with open(path, "w") as f:
+                json.dump(cfg, f, indent=2)
+        except OSError as exc:
+            console.print(f"[bold yellow]WARN:[/bold yellow] Could not write {path}: {exc}")
+            continue
+        renamed.append(name)
+    return renamed
 
 
 def _token_owner(account_data: dict | None) -> str:

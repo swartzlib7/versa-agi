@@ -19,7 +19,7 @@
   </p>
   <p>
     <!-- VERSION -->
-    <img src="https://img.shields.io/badge/version-3.14.1-FF9800" alt="Versa AGi version 3.14.1">
+    <img src="https://img.shields.io/badge/version-3.14.2-FF9800" alt="Versa AGi version 3.14.2">
     <!-- /VERSION -->
   </p>
   <p align="center">
@@ -300,7 +300,7 @@ New here? Start with the **[Versa AGi Manual](https://versavoice.ai/manual/versa
 **Your data stays on your machine.** Versa AGi is decentralized, self-hosted infrastructure.
 
 - **Agent data stays local.** Memory, execution state, configs, and SQLite payloads stay on the box.
-- **Install registration.** You accept BSL-1.1 and provide an email (required) for release notes and to identify this install’s COA on VersaVoice. Setup derives a **COA call sign** from the email local-part; the COA’s external name becomes `Versa (callsign)`. When setup finishes it sends an install event to the VersaVoice AI registration function: version, install mode, platform, acceptance time, email, call sign, the machine's public IP address, a hash of the machine name, whether VersaVoice messaging is on, and which optional features are on. After that a weekly check-in sends the version, platform, the same hash and the email. No task or message content. If the endpoint is down, the event is stored and retried when you open agitop.
+- **Install registration.** You accept BSL-1.1 and provide an email (required) for release notes and to identify this install’s COA on VersaVoice. Setup derives a **COA call sign** from the email local-part; the COA’s external name becomes `Versa (callsign)`, and every further agent on the machine carries the same call sign (`Web Dev (callsign)`). A Normal install with the same email on the same VersaVoice account uses the existing home COA's account again (a reinstall or a move to a new machine keeps its conversations); to run a second machine alongside the first, install it as a Sentinel or with a different email. When setup finishes it sends an install event to the VersaVoice AI registration function: version, install mode, platform, acceptance time, email, call sign, the machine's public IP address, a hash of the machine name, whether VersaVoice messaging is on, and which optional features are on. After that a weekly check-in sends the version, platform, the same hash and the email. No task or message content. If the endpoint is down, the event is stored and retried when you open agitop.
 - **Live voice calls (optional).** Call audio goes directly between the VersaVoice app and OpenAI; Versa AGi and VersaVoice do not carry or store it. The transcript reaches your machine as text and is stored locally in `messages.db`. VersaVoice keeps only the call record (status, reason, timing), not the conversation.
 - **Direct backend connections.** Messaging goes to [VersaVoice AI](https://versavoice.ai) when enabled. Inference goes to the providers you configured (Google, local Ollama/SYCL, xAI, OpenAI, Anthropic, [OpenRouter](https://openrouter.ai), …), each under their own Terms.
 
