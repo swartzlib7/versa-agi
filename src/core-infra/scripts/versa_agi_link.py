@@ -211,6 +211,38 @@ def sync_instance(state_dir: str = STATE_DIR, config_dir: str = CONFIG_DIR) -> s
     return instance_sync_result(done.returncode, done.stdout, coa_dir)
 
 
+def sync_instance_if_changed(state_dir: str = STATE_DIR, config_dir: str = CONFIG_DIR) -> str:
+    """Send this machine's state when a switch or setting the app shows was changed
+    here since the last sync (RL-35). Returns one line for the log, "" when nothing was sent.
+
+    Lifeline runs the same check on its pass. This one covers a machine whose
+    Lifeline is off, and it runs with Live Link off too: the service is up either
+    way, and the app is then told that Live Link was switched off here.
+    """
+    coa = agent_paths.COA
+    coa_dir = agent_paths.state_dir(coa, state_dir)
+    env = dict(os.environ, AGICTL_CONFIG=agent_paths.config_file(coa, config_dir),
+               AGICTL_TASKS_DB=os.path.join(coa_dir, "tasks.db"),
+               AGICTL_AGENTS_DB=os.path.join(state_dir, "agents.db"))
+    done = subprocess.run([AGICTL, "system", "sync-instance", "--if-changed"], env=env,
+                          capture_output=True, text=True, stdin=subprocess.DEVNULL,
+                          timeout=SYNC_TIMEOUT_SECONDS)
+    return changed_sync_result(done.returncode, done.stdout, coa_dir)
+
+
+def changed_sync_result(returncode: int, stdout: str, coa_dir: str) -> str:
+    """The log line for a finished change check: "" unless a sync was sent or it failed."""
+    try:
+        answer = json.loads(stdout or "{}")
+    except ValueError:
+        answer = {}
+    if not isinstance(answer, dict):
+        answer = {}
+    if returncode == 0 and answer.get("success") and not answer.get("sent"):
+        return ""
+    return instance_sync_result(returncode, stdout, coa_dir)
+
+
 def instance_sync_result(returncode: int, stdout: str, coa_dir: str) -> str:
     """One log line for a finished instance sync; writes Lifeline's stamp when it worked."""
     try:
@@ -633,11 +665,24 @@ def run(lifeline: str, *, stop: threading.Event | None = None,
         log: Callable[[str], None] = log_line,
         clock: Callable[[], float] = time.monotonic,
         drafts: DraftSender | None = None,
-        drafts_on: Callable[[], bool] = drafts_enabled) -> None:
+        drafts_on: Callable[[], bool] = drafts_enabled,
+        state_check: Callable[[], str] | None = None) -> None:
     """Serve until ``stop`` is set. The agents of the first token found are served;
     every agent of an install shares its Primary User's token. ``drafts``, when
-    given, passes reply drafts on in a thread of its own."""
+    given, passes reply drafts on in a thread of its own. ``state_check``, when
+    given, runs once a minute off the wait loop, with Live Link on or off: it
+    sends this machine's state when it was changed here (RL-35)."""
     stop = stop or threading.Event()
+
+    def check_state() -> None:
+        try:
+            line = state_check() if state_check is not None else ""
+        except Exception as error:
+            line = f"failed ({type(error).__name__})"
+        if line:
+            log(f"changed on this machine — instance sync {line}")
+
+    checks = OneAtATime(check_state, log) if state_check is not None else None
     served: list[Agent] = []
     if drafts is not None:
         threading.Thread(target=drafts.serve, args=(stop, lambda: list(served)),
@@ -652,6 +697,8 @@ def run(lifeline: str, *, stop: threading.Event | None = None,
         now = clock()
         if loaded_at is None or now - loaded_at >= AGENT_REFRESH_SECONDS:
             loaded_at = now
+            if checks is not None:
+                checks.signal()
             try:
                 found = agents_of() if enabled() else []
             except Exception as error:
@@ -695,7 +742,7 @@ def main() -> int:
         signal.signal(number, on_stop)
     log_line("service started")
     try:
-        run(lifeline, stop=stop, drafts=DraftSender())
+        run(lifeline, stop=stop, drafts=DraftSender(), state_check=sync_instance_if_changed)
     except SystemExit:
         pass
     finally:

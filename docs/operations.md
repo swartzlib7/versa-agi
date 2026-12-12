@@ -35,8 +35,8 @@ Token usage is tracked per cycle and totaled monthly in agitop.
 |---|---|
 | Whether it is running | `systemctl status versa-agi-link` |
 | Whether the link is up | agitop, System column: `LINK: ● up` with the number of agents, `down` with the reason, or `off`. The same from a shell: `cat /var/lib/versa-agi/link_state` |
-| What it did | `grep '\[LINK\]' /var/log/versa-agi-lifeline.log` — up, down, and one line per mail signal |
-| Switch it on or off | The **Enable Live Link?** question during `setup.sh` / `setup.sh --update`, or agitop → System Settings → **Live Chat** → **Live Link** (`[features] live_link`; on for a new install from 3.14.0, and an existing install keeps its own answer). Off: the service idles and messages arrive by the fetch (every minute asleep, every 10 seconds awake). The service follows a change within a minute |
+| What it did | `grep '\[LINK\]' /var/log/versa-agi-lifeline.log` — up, down, one line per mail signal, and `changed on this machine` when it sent the machine's state after a change made there (it checks once a minute, with Live Link on or off) |
+| Switch it on or off | The **Enable Live Link?** question during `setup.sh` / `setup.sh --update`, or agitop → System Settings → **Live Link**, its own tab from 3.15.0 (`[features] live_link`; on for a new install from 3.14.0, and an existing install keeps its own answer), or `agictl system live-chat link on|off`. Off: the service holds no request and messages arrive by the fetch (every minute asleep, every 10 seconds awake). The service follows a change within a minute, and the VersaVoice app shows the change within about a minute after that |
 
 **The shutdown guard** (`versa-agi-shutdown-guard`) lets agents hand off before the machine shuts down or restarts. An agent that is working or in a chat is told, gets up to `shutdown_grace_seconds` (default 120) to close its cycle, and Lifeline tells VersaVoice AI the cycle ended, so the app shows the agent resting. The service does its work only when the whole machine is going down; stopping it by hand does nothing.
 
@@ -59,6 +59,19 @@ A power cut or a lost network gives no chance to hand off. For that, a working a
 ## Time
 
 Times are stored in UTC and shown in this machine's time zone, in agitop, in `agictl` output and in what agents are given. A time you or an agent types (a task's due date) is read in the same zone. Nobody converts by hand.
+
+## What the VersaVoice app shows of this machine
+
+The machine sends its state to the VersaVoice API (Lifeline, the link, the settings the app shows, each agent's standing) so the app can show it.
+
+| When | What is sent |
+|---|---|
+| On the schedule in agitop → Settings → General → **Instance Sync to VersaVoice** (`[versavoice] sync_interval`) | The whole state |
+| Within about a minute of a change made on the machine (from 3.15.0) | The whole state, only when what the app shows has changed |
+| On new mail, or on a request from the app | The whole state |
+| `sudo agictl system sync-instance` | The whole state, now |
+
+**Off means off.** With **Instance Sync to VersaVoice** set to Off, the machine sends nothing on a schedule and nothing after a change made on the machine. The app keeps showing what it was last told until new mail or a request from the app starts a sync, or you run the command above. Set a schedule (5min to 1w) if the app should follow the machine.
 
 ## Updates and your COA
 

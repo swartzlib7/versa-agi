@@ -15,13 +15,51 @@ From 3.5.24 on, each heading is the Versa AGi product version, the same number `
 - **Versa AGi's dashboard as an app** — Click the shield on the top bar, or pick Versa AGi under Apps, and the dashboard (`agitop`) opens in a terminal in the app box. It asks for your password there, as `sudo` does. Quit the dashboard and the box closes.
 
 #### Changed
-- **Super+Tab goes round a screen's apps** — Hold Super and press Tab: the next screen's apps appear side by side, with the one it shows marked. Press Tab again for the next app on that screen, minimized ones included, or Shift+Tab for the other screen. Let go of Super and the marked app comes forward.
+- **Super+Tab goes round a screen's apps** — Hold Super and press Tab: the apps of the screen you are working on appear side by side, with the next one marked. Press Tab again for the next app on that screen, minimized ones included, or Shift+Tab for the other screen. Let go of Super and the marked app comes forward, so a quick Super+Tab goes between two apps.
 - **A sleep that waits for an agent says so, and asks the agents to pause** — When you put the computer to sleep while an agent is working, the lock now says that sleep is waiting, for whom, and that the computer sleeps as soon as that has finished. Versa AGi is told at once, so its agents stop at a safe point and write their handover instead of running to the end of the cycle.
-- **The Super overlay shows what is on each screen** — Under Windows, the box is now divided into a block for each screen attached. Each block holds that screen's apps: the one showing there, with its name in bold, and the minimized ones, which stay with the screen they were last on. Click a tile to show the app on its screen, or drag it onto another screen's block to show it there. The tiles keep the order the apps were started in and no longer move about as you open apps.
+- **The running apps at the bottom edge, on every screen** — Every screen now has the thin line at its bottom centre. Rest the pointer on it and that screen's running apps come up: the one it shows and the ones minimized from it. Click one to show it on that screen, or drag it to another screen. The primary screen's bar no longer lists apps that are on another screen.
+- **The Super overlay shows what is on each screen** — Under Windows, the box is now divided into a block for each screen attached. Each block holds that screen's apps: the one showing there, with its name in bold, and the minimized ones, which stay with the screen they were last on. Click a tile to show the app on its screen, or drag it onto another screen's block to show it there. The tiles keep the order the apps were started in and no longer move about as you open apps. A screen with no apps says so in the middle of its own block.
 
 #### Fixed
+- **Calculator on another screen** — Calculator opened on a second screen had no tile in the Super overlay, and dragging its tile to another screen opened a second, empty Calculator. It now has its tile under the screen it is on, and moving it to another screen takes it there with its number.
 - **A file dragged to an app on another screen** — A file dragged from an app on one screen (Files on a monitor) to an app on another (a browser on the laptop's screen) never arrived. It now drops there.
 - **An app's own question as a tab** — A question an app asks in a small window of its own (Cursor's and VS Code's "delete this file?") opened as a tab of the app. It now opens over the app, as a dialog.
+
+## [3.15.0] — 2026-12-12
+
+### VersaVoice app controls
+
+#### Fixed
+- **What you change at the machine now shows in the VersaVoice app within about a minute** — Switching Lifeline, Live Link or Live Call in agitop, changing the listening time or the Sync to VersaVoice schedule, or disabling, re-activating or halting an agent at the machine left the app showing the old state until the next sync, which could be an hour. The machine now sends its state as soon as it sees such a change. It checks once a minute and sends nothing when nothing changed. With Sync to VersaVoice set to Off it sends nothing, as before.
+
+### agitop
+
+#### Changed
+- **Live Link has its own tab in Settings** — `sudo agitop` → System Settings → **Live Link**. The switch was at the bottom of the Live Chat tab, where it was easy to miss. The Live Chat tab now holds the listening time only.
+
+### Models
+
+#### Fixed
+- **COA Setup no longer opens for a COA whose model works** — agitop decided whether to ask for COA Setup from the start of the model's name. A Chief Orchestrator Agent on a local model, or on a model whose name does not start with its vendor's, was asked every time agitop started, also right after an update. agitop now reads the model's provider from the catalog and opens COA Setup only when the COA has no model, or its model cannot run.
+- **COA Setup no longer chooses a model for you** — The window opened with the first Recommended model already chosen, and one press of **Set COA model** replaced the COA's model. When the COA has a model, the window now says why it opened and which model the COA is on, nothing is chosen, and the button changes nothing until you pick a model. **Remind later** keeps the model.
+- **Saving an agent's settings no longer clears its model** — When an agent's model was not in the list the settings window offered, the list stood on System default and any Save put the agent on the system default. The assigned model now stays in the list and stays chosen.
+- **An update keeps the default model of the machine** — An update could write an older default model back from the settings file beside `setup.sh`. It now keeps the one the machine is using.
+
+### Setup and updates
+
+#### Fixed
+- **An update no longer puts an old key or setting back** — A machine has two settings files: the installed one, which agitop and `agictl` change, and the `setup.ini` beside `setup.sh`. An update read the second one first, so a key or setting you had changed in agitop could be replaced by the older value without a word. Setup and every update now compare the two before reading anything, keep whichever side changed since the last run, and list what they found at the start and at the end of the run. Keys and tokens are shown by their last four characters only.
+- **A key you change in `setup.ini` is now the key your agents use** — A provider key or the Gemini key edited by hand in the `setup.ini` beside `setup.sh` was saved, but the agents went on with the old one, because they read their keys from another file. Setup and every update now put such a key in use and say so.
+- **An xAI key entered during setup reaches the agents** — The xAI step of setup saved the key in `setup.ini` and not in the file agents read. It now writes both, and an update repairs a machine where the key is missing there.
+- **Switching a provider off removes its key from the agents** — For xAI, OpenAI and Anthropic the key stayed in the file agents read after the provider was switched off in setup. It is now removed, as it already was for OpenRouter.
+
+#### Changed
+- **Setup no longer asks "Update API key?"** — The question appeared in a full setup run for each provider already on, and a yes only applied the saved key again. Setup now applies the saved key without asking. To change a key use agitop **API Keys** or `sudo agictl system set-key <type> --stdin`.
+
+#### Added
+- **The Hugging Face token can be changed after install** — agitop **API Keys** has a **Hugging Face Token** field, and `sudo agictl system set-key huggingface` does the same from the command line (`off` removes it). The token is checked with Hugging Face before it is saved, and every model download uses it from then on. Before, the only way was to edit `setup.ini`.
+- **A key can be set without it landing in the machine's records** — `sudo agictl system set-key <type> --stdin` reads the key from standard input. A key typed on the command line stays in the journal `sudo` keeps; agitop **API Keys** and the lead agent's search-key command now send keys on standard input. See [Credentials](credentials.md).
+- **A record of every model change** — Each time an agent's model is changed, one line says which agent, from which model to which, by whom and through what: `grep '\[MODEL\]' /var/log/versa-agi-lifeline.log`, or `journalctl -t versa-agi`.
 
 ## [3.14.3] — 2026-12-11
 

@@ -19,7 +19,7 @@
   </p>
   <p>
     <!-- VERSION -->
-    <img src="https://img.shields.io/badge/version-3.14.3-FF9800" alt="Versa AGi version 3.14.3">
+    <img src="https://img.shields.io/badge/version-3.15.0-FF9800" alt="Versa AGi version 3.15.0">
     <!-- /VERSION -->
   </p>
   <p align="center">
@@ -148,7 +148,7 @@ The machine Versa AGi runs on is always Linux:
 > [!WARNING]
 > **Avoid `curl … | sudo bash`.** Piping occupies stdin, so INSTALL ACCEPTANCE cannot read the keyboard. Process substitution also fails in some OrbStack shells. Open `orb` / `ssh orb` first on a Mac.
 
-Setup reads source `setup.ini` (next to `setup.sh`). `/etc/versa-agi/setup.ini` is the deployed sync target.
+A new installation reads the `setup.ini` next to `setup.sh` and creates `/etc/versa-agi/setup.ini` from it. On an installed machine, every later run first compares the two: a value changed since the last run (in agitop, with `agictl`, or by hand in the file) is kept, and the run tells you which ones.
 
 | Type | Description |
 |---|---|
@@ -182,6 +182,8 @@ OrbStack / WSL: `~/.versa-agi/` is the **Linux** home (`/home/<you>`), not macOS
 2. `sudo agitop` — first-login **Set COA model**
 3. First pulse (CRON or `lifeline.sh --force`)
 
+An update never changes an agent's model. COA Setup opens again only when the COA's model cannot run, and every model change is recorded (`grep '\[MODEL\]' /var/log/versa-agi-lifeline.log`).
+
 Details: [Models](docs/models.md).
 
 ### Live chat
@@ -190,7 +192,9 @@ When a person writes to an agent in the VersaVoice app, the agent's cycle stays 
 
 **Setting:** `sudo agitop` → System Settings → **Live Chat** → **Chat listening (minutes)**: Off, 5, 10, 15 or 30 (default 15). Off answers once per cycle, as before.
 
-**Live Link — no waiting for the next fetch:** the machine holds one outbound HTTPS request open to the VersaVoice API (the link service, `versa-agi-link`), and the API responds the moment an agent has new mail. A sleeping agent is woken at once instead of at the next minute; an agent in a chat reads the message at once instead of within 10 seconds. The machine still accepts no inbound connection. If the link is down, messages arrive by the fetch, as before. Live Link is optional and off by default: answer the question during `setup.sh` / `setup.sh --update`, or `sudo agitop` → System Settings → **Live Chat** → **Live Link**.
+**Live Link — no waiting for the next fetch:** the machine holds one outbound HTTPS request open to the VersaVoice API (the link service, `versa-agi-link`), and the API responds the moment an agent has new mail. A sleeping agent is woken at once instead of at the next minute; an agent in a chat reads the message at once instead of within 10 seconds. The machine still accepts no inbound connection. If the link is down, messages arrive by the fetch, as before. Live Link is optional: answer the question during `setup.sh` / `setup.sh --update` (a new install offers Yes), or `sudo agitop` → System Settings → **Live Link**.
+
+**What you change at the machine shows in the app:** a switch or setting changed on the machine (Lifeline, Live Link, Live Call, Chat listening, the Sync to VersaVoice schedule, an agent disabled, re-activated or halted) is sent to the VersaVoice app within about a minute. Lifeline checks on its minute pass and the link service once a minute, so it also works with Lifeline off. With Sync to VersaVoice set to Off nothing is sent.
 
 **Shutting down:** when you shut down or restart the machine while an agent is working or in a chat, the agent is told, hands off and closes its cycle before the machine goes down (up to 2 minutes; `shutdown_grace_seconds` under `[agent]` in `setup.ini`, 30 to 300, `0` = off). The app then shows the agent resting. After a power cut or a lost network it shows resting within about 3 minutes.
 

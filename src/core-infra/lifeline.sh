@@ -1064,6 +1064,42 @@ elif [ -n "${_vv_sync_interval}" ] && [ "${_vv_sync_interval}" != "off" ]; then
   fi
 fi
 
+# A switch or setting the app shows was changed on this machine (in agitop,
+# with agictl, by an update): send the state now, not at the next interval
+# (state_realtime_link.md RL-35). The command compares with what was sent
+# last and makes no API call when nothing changed. Not on a one-agent pass,
+# which is a mail signal and stays short. With Sync to VV off nothing is sent.
+_vv_sync_if_changed() {
+  if [ "${_VV_INSTANCE_SYNCED_THIS_TICK}" = "true" ]; then
+    return 0
+  fi
+  local vv_en cfg out
+  vv_en=$(sed -n '/^\[versavoice\]/,/^\[/{s/^enabled=//p}' "${SETUP_INI}" 2>/dev/null | head -1 | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')
+  if [ "${vv_en:-true}" != "true" ]; then
+    return 0
+  fi
+  cfg="/etc/versa-agi/coa_config.json"
+  if [ ! -f "${cfg}" ]; then
+    return 0
+  fi
+  if ! out=$(AGICTL_CONFIG="${cfg}" AGICTL_TASKS_DB="/var/lib/versa-agi/coa/tasks.db" \
+    AGICTL_AGENTS_DB="${AGENTS_DB}" \
+    /usr/local/bin/agictl system sync-instance --if-changed 2>/dev/null); then
+    log "WARN: VV instance sync (changed on this machine) failed: $(printf '%s' "${out}" | tail -n 1 | cut -c1-200)"
+    return 0
+  fi
+  case "${out}" in
+    *'"sent": true'*)
+      log "VV instance sync (changed on this machine) — sent"
+      date +%s > "/var/lib/versa-agi/coa/.vv_instance_sync_at"
+      _VV_INSTANCE_SYNCED_THIS_TICK=true
+      ;;
+  esac
+}
+if [ -z "${ONLY_AGENT}" ] && [ -n "${_vv_sync_interval}" ] && [ "${_vv_sync_interval}" != "off" ]; then
+  _vv_sync_if_changed
+fi
+
 # An update that could not make its backup: tell the Primary User (§1.8).
 send_update_backup_notice
 

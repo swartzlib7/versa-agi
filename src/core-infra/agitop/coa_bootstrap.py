@@ -420,6 +420,79 @@ def provider_for_model(model: str) -> str:
     return ""
 
 
+def _catalog_row(model: str) -> dict | None:
+    """The live catalog's row for ``model``; None when it has none or the catalog cannot be read."""
+    if not model:
+        return None
+    try:
+        from model_catalog import load_catalog
+        row = (load_catalog() or {}).get(model)
+    except Exception:
+        return None
+    return row if isinstance(row, dict) else None
+
+
+def model_route(model: str) -> tuple[str, str]:
+    """(class, provider) of a model as the live catalog has it.
+
+    The catalog row is the authority: a local model, a model added by hand or
+    one whose key does not start with a vendor's name still has its provider
+    there. Only a model with no row is guessed from its key
+    (``provider_for_model``), with an empty class.
+    """
+    row = _catalog_row(model)
+    if row:
+        cls = str(row.get("class") or "").strip().lower()
+        prov = str(row.get("provider") or "").strip().lower()
+        if cls or prov:
+            return cls, prov
+    return "", provider_for_model(model)
+
+
+def coa_model_problem(coa_model: str, usable: list[str]) -> str:
+    """Why COA's assigned model cannot run, as one sentence; "" when it can.
+
+    A model that can run is never a reason to ask for COA Setup again
+    (state_coa_first_login.md §11, COA-MDL-01): before 3.15.0 the provider was
+    guessed from the key alone, so a COA on a local model, or on any model the
+    guess did not know, was asked to set its model at every start of agitop.
+    """
+    if not _model_in_live_catalog(coa_model):
+        return f"COA is on {coa_model}, which is not in the model catalog."
+    cls, prov = model_route(coa_model)
+    if cls == "local":
+        return ""
+    if not prov:
+        # A catalog that cannot be read is not a reason to ask (as _model_in_live_catalog).
+        return ""
+    if prov in usable:
+        return ""
+    label = PROVIDER_LABELS.get(prov, prov)
+    return f"COA is on {coa_model}, and no API key is saved for its provider ({label})."
+
+
+def coa_setup_reason(
+    *,
+    state_path: Path | None = None,
+    agents_db: Path | None = None,
+    paths_env: Path | None = None,
+    setup_ini: Path | None = None,
+    coa_env: Path | None = None,
+    vault: Path | None = None,
+) -> tuple[str, str]:
+    """(COA's assigned model, why COA Setup is shown). The reason is "" when it is not needed."""
+    usable = usable_providers(setup_ini=setup_ini, coa_env=coa_env, vault=vault)
+    coa_model = _coa_model(agents_db)
+    if coa_model:
+        return coa_model, coa_model_problem(coa_model, usable)
+    if not needs_coa_bootstrap(state_path=state_path, agents_db=agents_db, paths_env=paths_env,
+                               setup_ini=setup_ini, coa_env=coa_env, vault=vault):
+        return "", ""
+    if not usable:
+        return "", "COA has no model yet, and no provider API key is saved."
+    return "", "COA has no model yet."
+
+
 def needs_coa_bootstrap(
     *,
     state_path: Path | None = None,
@@ -431,22 +504,19 @@ def needs_coa_bootstrap(
 ) -> bool:
     """True when first-login bootstrap should run.
 
-    False when COA has an explicit model on a keyed provider (healthy),
-    regardless of the done flag. Remind-later does not clear need.
+    False when COA has an explicit model that can run (in the live catalog,
+    and local or on a keyed provider), regardless of the done flag.
+    Remind-later does not clear need.
     """
     usable = usable_providers(setup_ini=setup_ini, coa_env=coa_env, vault=vault)
     coa_model = _coa_model(agents_db)
     default_model = _read_paths_env("VERSA_DEFAULT_MODEL", "", paths_env=paths_env)
 
-    # Healthy: explicit COA model on a keyed provider *and* in the live catalog.
-    # Setup can sqlite-assign a Recommended key before migrate injects it;
-    # that must not count as done (harness resolve_provider_route will fail).
+    # Healthy: explicit COA model that can run. Setup can sqlite-assign a
+    # Recommended key before migrate injects it; that must not count as done
+    # (harness resolve_provider_route will fail).
     if coa_model:
-        prov = provider_for_model(coa_model)
-        if prov and prov in usable and _model_in_live_catalog(coa_model):
-            return False
-        # Explicit model but provider not keyed, or key not in catalog
-        return True
+        return bool(coa_model_problem(coa_model, usable))
 
     # No usable provider → always need bootstrap
     if not usable:
@@ -542,7 +612,7 @@ def assign_coa_model(model: str) -> tuple[bool, str]:
         return False, "Model required"
     try:
         proc = subprocess.run(
-            ["sudo", "agictl", "agent", "set-model", "coa", model],
+            ["sudo", "agictl", "agent", "set-model", "coa", model, "--source", "agitop COA Setup"],
             capture_output=True,
             text=True,
             timeout=30,

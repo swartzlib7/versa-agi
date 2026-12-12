@@ -1865,6 +1865,17 @@ SystemSettingsModal {
     text-style: bold;
 }
 
+#settings-tabs #--content-tab-settings-live-link-tab {
+    border-top: heavy #0d9488;
+}
+
+#settings-tabs #--content-tab-settings-live-link-tab.-active {
+    background: #0d9488 25%;
+    color: #99f6e4;
+    border: heavy #0d9488;
+    text-style: bold;
+}
+
 #settings-image-processing-scroll {
     height: 100%;
 }
@@ -2014,7 +2025,8 @@ SystemSettingsModal {
 #settings-system-memory-pane,
 #settings-utility-models-pane,
 #settings-live-call-pane,
-#settings-live-chat-pane {
+#settings-live-chat-pane,
+#settings-live-link-pane {
     height: 100%;
     layout: vertical;
 }
@@ -2023,7 +2035,8 @@ SystemSettingsModal {
 #settings-audio-processing-scroll,
 #settings-image-processing-scroll,
 #settings-live-call-scroll,
-#settings-live-chat-scroll {
+#settings-live-chat-scroll,
+#settings-live-link-scroll {
     height: 1fr;
     min-height: 0;
 }

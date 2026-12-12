@@ -22,6 +22,16 @@ import re
 MAX_AGE_SECONDS = 3600
 KEPT_IDS = 300
 DONE_FILE = ".vv_requests_done"
+# What the app was last told about this machine (RL-35): {"sent", "tried", "triedAt"}.
+SHOWN_STATE_FILE = ".vv_instance_state"
+# A changed state that could not be sent is tried again this often, not every minute.
+SHOWN_STATE_RETRY_SECONDS = 300
+# The agent states that stand until someone acts. Every other status is the
+# agent at work or at rest (`active`, `idle`, or a word it wrote itself with
+# `agent status set`) and changes cycle by cycle.
+STANDING_STATUSES = frozenset({
+    "pending_approval", "removal_requested", "circuit_breaker", "halted", "ide", "invalid_config",
+})
 
 AGENT_KINDS = {
     "agent_approve": [["agent", "approve"]],
@@ -254,3 +264,92 @@ def credit(view: dict) -> list:
             "error": str(entry.get("error") or "")[:200],
         })
     return out
+
+
+# ── A change made on this machine reaches the app (RL-35) ──────────────────
+
+def shown_state_fingerprint(system: dict, agents: list) -> str:
+    """One short text for what the app shows about this machine and its agents.
+
+    The sync sends the machine's state when this text differs from the one sent
+    last, so a switch changed in agitop or with agictl shows in the app within a
+    minute. Left out on purpose, because they change without anyone changing a
+    setting: credit, the link's detail text, and an agent going from resting
+    to working and back (only a status in STANDING_STATUSES counts).
+    """
+    import hashlib
+    system = system if isinstance(system, dict) else {}
+    link = system.get("link") if isinstance(system.get("link"), dict) else {}
+    rows = []
+    for agent in agents or []:
+        if not isinstance(agent, dict):
+            continue
+        status = str(agent.get("status") or "")
+        rows.append([
+            str(agent.get("name") or ""),
+            status if status in STANDING_STATUSES else "",
+            bool(agent.get("inactive")),
+            bool(agent.get("protected")),
+            agent.get("pausedUntil"),
+        ])
+    shown = {
+        "version": system.get("version"),
+        "requests": list(system.get("requests") or []),
+        "lifeline": system.get("lifeline"),
+        "link": link.get("state"),
+        "settings": system.get("settings"),
+        "liveCallBlocked": system.get("liveCallBlocked"),
+        "agents": sorted(rows, key=lambda row: row[0]),
+    }
+    text = json.dumps(shown, sort_keys=True, default=str)
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:32]
+
+
+def read_shown_state(path: str) -> dict:
+    """{"sent", "tried", "triedAt"} as last written; {} when there is none or it cannot be read."""
+    try:
+        with open(path, encoding="utf-8") as handle:
+            data = json.load(handle)
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def write_shown_state(path: str, state: dict) -> bool:
+    """Write the file whole, through a new file beside it.
+
+    Lifeline and the link service write it as watchdog, a sync started by hand
+    writes it as root. Replacing the file needs the folder, not the old file,
+    so whoever wrote it last does not matter.
+    """
+    tmp = f"{path}.{os.getpid()}.tmp"
+    try:
+        with open(tmp, "w", encoding="utf-8") as handle:
+            json.dump(state, handle)
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, path)
+        return True
+    except OSError:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        return False
+
+
+def shown_state_due(fingerprint: str, state: dict, now: int,
+                    retry_seconds: int = SHOWN_STATE_RETRY_SECONDS) -> str:
+    """Whether the state is to be sent now: "same", "wait" or "send".
+
+    "same": it is what the app was told last. "wait": it changed, sending it
+    failed less than `retry_seconds` ago. "send": it changed and is due.
+    """
+    if fingerprint and fingerprint == state.get("sent"):
+        return "same"
+    try:
+        tried_at = int(state.get("triedAt") or 0)
+    except (TypeError, ValueError):
+        tried_at = 0
+    if fingerprint == state.get("tried") and 0 <= now - tried_at < retry_seconds:
+        return "wait"
+    return "send"

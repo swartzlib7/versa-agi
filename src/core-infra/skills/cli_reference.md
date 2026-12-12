@@ -75,6 +75,7 @@ sudo agictl system set-key xai <key>                  # Update xAI API key → p
 sudo agictl system set-key openrouter <key>           # Update OpenRouter API key → provider_keys.env, setup.ini
 sudo agictl system set-key brave_search <key>         # Brave Search API key → setup.ini [search], SearXNG refreshed (`off` removes)
 sudo agictl system set-key exa <key>                  # Exa API key → setup.ini [search], SearXNG refreshed (`off` removes)
+sudo agictl system set-key huggingface <token>        # Hugging Face token for model downloads → setup.ini [local_ai] (`off` removes)
 ```
 
 > **Alternative**: The `agitop` dashboard provides a **🔑 API KEYS** button (purple, in System Controls) for GUI-based credential management. Re-running `setup.sh` after editing `setup.ini` is also a valid workaround.

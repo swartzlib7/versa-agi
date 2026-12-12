@@ -173,12 +173,23 @@ class AgentReader:
             return False
         try:
             conn = db_connect.connect_compat(self.agents_db_path, timeout=5)
+            old_model = None
+            if field == "model":
+                row = conn.execute("SELECT model FROM agents WHERE name = ?", (agent_name,)).fetchone()
+                old_model = (row[0] or "") if row else ""
             conn.execute(
                 f"UPDATE agents SET {field} = ?, updated_at = datetime('now') WHERE name = ?",
                 (value, agent_name)
             )
             conn.commit()
             conn.close()
+            if field == "model":
+                # Every model assignment is recorded (state_coa_first_login.md §11, COA-MDL-04).
+                try:
+                    import model_change_log
+                    model_change_log.note(agent_name, old_model or "", value or "", "agitop agent settings")
+                except Exception:
+                    pass
             return True
         except Exception:
             return False

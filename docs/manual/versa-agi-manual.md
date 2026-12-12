@@ -8,7 +8,7 @@ title: Versa AGi Manual
 <p class="cover-motto">&#45; built to fulfill expectations &#45;</p>
 <h1 class="cover-title">Your agents.<br>Your machine.</h1>
 <p class="cover-sub">The manual for the Primary User: the person who owns the machine, sponsors the agents, and stays in charge.</p>
-<p class="cover-meta">Training and reference edition · Version 3.14.3 · December 2026</p>
+<p class="cover-meta">Training and reference edition · Version 3.15.0 · December 2026</p>
 </div>
 
 ## At a glance
@@ -218,7 +218,7 @@ In a chat with an agent, one line above the recording box shows where it is:
 - **Tasks wait.** Tasks that fall due during a chat wait until it ends. The agent is woken for them afterwards.
 - **The time limit still holds.** Every cycle has a time limit (Part 5). At about 15 minutes left the agent is told to keep chatting; at about 8 minutes left the chat closes and the agent hands off. A slow model reaches both points earlier. Your next message starts a new cycle. For a longer chat, raise the agent's time limit (Part 5), or ask your Chief Orchestrator Agent to raise it; a chat still closes after the listening time with no new message.
 - **Twenty at a time.** At most 20 of your agents listen at once (5 on a machine where the link to VersaVoice AI is down or switched off). Any others answer once per cycle, as before.
-- **Live Link: no waiting for the next fetch.** This is optional. Setup asks **Enable Live Link?** and offers Yes on a new install; in agitop it is under **Settings → Live Chat → Live Link**. With it on, your machine keeps one outbound request open to VersaVoice AI and is told the moment an agent has a new message. A resting agent starts waking at once, and an agent that is here reads your message at once. Your machine still accepts no connection from outside. If that link is down, messages arrive by the regular fetch: up to a minute for a resting agent, up to 10 seconds in a chat. agitop shows the link on its **LINK** line under System: up, down with the reason, or off.
+- **Live Link: no waiting for the next fetch.** This is optional. Setup asks **Enable Live Link?** and offers Yes on a new install; in agitop it has its own tab, **Settings → Live Link**. With it on, your machine keeps one outbound request open to VersaVoice AI and is told the moment an agent has a new message. A resting agent starts waking at once, and an agent that is here reads your message at once. Your machine still accepts no connection from outside. If that link is down, messages arrive by the regular fetch: up to a minute for a resting agent, up to 10 seconds in a chat. agitop shows the link on its **LINK** line under System: up, down with the reason, or off.
 
 On each agent's card in the app, a small icon shows the same state: resting, working, or here. The card's **ACTIVITY** section shows how many cycles the agent has run, a busy graph for the last 48 hours, its last 20 cycles (the newest is selected; tap another to see when it ran, how long, what woke it and how it ended), how its cycles ended (ok, timeout, runaway, step limit, crash), what woke it (messages, tasks, or a forced run), and how long its cycles take (average, longest, and how they spread). After an update, past cycles from the machine's history are filled in once, so the charts start with history, not empty.
 
@@ -230,7 +230,7 @@ A cycle closed at its time limit shows as **Timeout**. A cycle stopped by the st
 
 **After a power cut.** The agent could not hand off. The next time it starts, it is told that its last cycle was interrupted and checks the last thing it was doing before it carries on. On its card that cycle shows as **Shutdown**.
 
-Change the listening time in agitop under **Settings → Live Chat**, or ask your Chief Orchestrator Agent: it can tell you whether Live Chat and Live Link are on, and change either for you. To end a chat early, use **💤 End chat** on the agent's window (Part 5).
+Change the listening time in agitop under **Settings → Live Chat**, and switch Live Link under **Settings → Live Link**, or ask your Chief Orchestrator Agent: it can tell you whether Live Chat and Live Link are on, and change either for you. To end a chat early, use **💤 End chat** on the agent's window (Part 5).
 
 ### Live Calling
 
@@ -465,7 +465,7 @@ sudo agictl system set-key versavoice <token>
 sudo agictl system set-key openrouter <key>
 ```
 
-Add `gemini`, `xai`, `openai`, or `anthropic` the same way if you want those APIs directly. You do not need all of them. You can also paste every key in agitop instead (Part 5).
+Add `gemini`, `xai`, `openai`, or `anthropic` the same way if you want those APIs directly. You do not need all of them. You can also paste every key in agitop instead (Part 5). A key typed in a command stays in the machine's record of commands; a key pasted in agitop does not.
 
 ### First wake
 
@@ -480,7 +480,7 @@ Add `gemini`, `xai`, `openai`, or `anthropic` the same way if you want those API
 
 <dl class="trouble">
 <dt>Update</dt>
-<dd><code>sudo ./setup.sh --update</code>, or <code>versa-agi-update</code>. Shipped files refresh. Your choices — feature switches, models you added — are kept. After an update your COA gets a one-time update note for the release: the maintenance the update needs here, such as checking data a fixed fault could have left wrong, and anything marked for it to tell you. It deals with the note once and closes it. The update re-checks a few things as it runs: it confirms the update, checks your VersaVoice token again (and asks for a new one only if it fails), and asks the optional-feature questions again with your current answers as the defaults. Press Enter to keep them.</dd>
+<dd><code>sudo ./setup.sh --update</code>, or <code>versa-agi-update</code>. Shipped files refresh. Your choices — feature switches, models you added — are kept. After an update your COA gets a one-time update note for the release: the maintenance the update needs here, such as checking data a fixed fault could have left wrong, and anything marked for it to tell you. It deals with the note once and closes it. The update re-checks a few things as it runs: it confirms the update, checks your VersaVoice token again (and asks for a new one only if it fails), and asks the optional-feature questions again with your current answers as the defaults. Press Enter to keep them. If you changed a key or a setting since the last update, in agitop or by hand in the <code>setup.ini</code> beside <code>setup.sh</code>, the update keeps the changed one and lists what it found at its start and at its end, with keys shown by their last four characters. A provider key changed in that file is put in use for your agents by the same update.</dd>
 <dt>Backup</dt>
 <dd><code>versa-agi-backup</code> writes an archive you can restore onto another machine. While it runs no agent is started; it waits for agents that are working, stops none of them, and switches the schedule back on when it ends. Separately, every update first makes its own backup of the code, the databases, the settings and every agent's folder in <code>/var/backups/versa-agi/</code>, replacing the one from the update before. If the disk is too full for it, the update still runs and you get a message saying how much room was needed.</dd>
 <dt>Uninstall</dt>
@@ -510,6 +510,8 @@ agictl model hf inspect 'hf://…/….gguf'
 sudo agictl model sycl import 'hf://…/….gguf' --name <name> --runtime chat
 sudo agictl model activate <name>
 ```
+
+Some models on Hugging Face are gated: you accept a license on the model's page, and the download then needs a token of your Hugging Face account. Enter it in agitop **API Keys** under **Hugging Face Token**. A new token replaces the saved one, and `off` removes it.
 
 A file for images or video is not a chat model, and import refuses it. Image models are Utility models, added on their own path.
 
@@ -568,7 +570,7 @@ The top row of tabs is the system: **System**, **Agents**, and the launchers **S
 
 Press `b`. There is a box for Gemini, xAI, Anthropic, OpenAI, OpenRouter, and your VersaVoice API Token. Paste a new value and choose **Save Changes**. Leave a box blank to keep what is there. A saved key shows only its last characters.
 
-If the Chief Orchestrator Agent has no model yet, the same window opens as **COA Setup**: add a key, then **Set COA model**.
+If the Chief Orchestrator Agent has no model yet, the same window opens as **COA Setup**: add a key, then **Set COA model**. It also opens when the agent's model can no longer run, and then says why. In that case no model is chosen for you: pick one, or choose **Remind later** to keep the model it has.
 
 **Credit left.** OpenRouter and xAI can tell you how much credit is left on your account, but only to a *management key*, a second key you make in your account on their website, under management keys. Enter it under **OpenRouter Management Key** or **xAI Management Key**. It is checked with the provider before it is saved, and a key the provider refuses is not saved. A management key can manage your account's other keys, so Versa AGi keeps it in a file of its own, uses it only to read the balance, and never gives it to an agent. Type `off` in the box to remove it.
 
@@ -689,7 +691,7 @@ Agents never get blanket root. The one exception is **COA Autonomous Mode**: pas
 
 ### Settings worth knowing
 
-**General** also holds the circuit breaker, which stops repeated failed cycles from spending money, plus web search, browser automation, and how often the machine syncs with VersaVoice.
+**General** also holds the circuit breaker, which stops repeated failed cycles from spending money, plus web search, browser automation, and the VersaVoice sync (**Off** sends nothing).
 
 Every time you see in agitop, and every time your agents are shown, is in this machine's time zone. A due date you type, or an agent types, is read in that zone too. Nothing is converted by hand.
 
@@ -724,12 +726,14 @@ A cycle closed at its time limit is not a failure and does not count. With the s
 
 The voice runs on GPT-Live, so Live Call needs an OpenAI key and a call model. Until both are set, the tab says **Not ready**.
 
-<figure class="wide">
+<figure class="wide narrow">
 <img src="assets/screens/settings-live-call.png" alt="System Settings, Live Call tab">
 <figcaption>Settings → Live Call.</figcaption>
 </figure>
 
 **Live Chat** holds one setting, **Chat listening (minutes)**: how long an agent stays in a chat after the last message. Off, 5, 10, 15, or 30; 15 by default. Off means the agent answers once per cycle, as before. Only you can change it. While a chat is open the agent's due tasks wait and other agents are answered after you, which is why a quiet chat closes after this time and does not wait for the time limit.
+
+**Live Link** holds one switch, **Live Link**: On or Off (Part 2, Live Chat). On, your machine keeps one outbound request open to VersaVoice AI, messages reach your agents at once, and what you press in the VersaVoice AI app reaches the machine within seconds. Off, messages arrive by the regular fetch and what you press in the app waits for the machine's next sync. The link follows the switch within a minute, and the **LINK** line under System shows whether it is up.
 
 **Knowledge** shows the documents your COA made searchable, and lets you look after them:
 
@@ -758,7 +762,7 @@ The other tabs: **Skills Registry**, **System Memory**, **Image Processing**, **
 
 **Edit** also holds the model's reasoning level and, for models that have it, **Web search**. With Web search on, the model looks things up on the web itself through its provider and lists the pages it used under its reply. It is on for every model that has it, and the provider charges for each search on top of tokens; set **Web search** to off to stop that. It is available for Claude and Gemini models reached through OpenRouter, for Claude models on an Anthropic key, and for GPT-5.6 and later on an OpenAI key.
 
-When you change an agent's model, the agent keeps its conversation, also when the new model is from another provider.
+When you change an agent's model, the agent keeps its conversation, also when the new model is from another provider. An update never changes a model, and every change is recorded with who made it.
 
 Some models always reason: Claude Fable 5.2, Claude Opus 5.5, the Gemini 4 models, GPT-6.1 Sol, and GPT-6.2 Astra among them. Their reasoning level has no "none"; choose how much they reason instead. Claude Fable 5.2 and GPT-6.2 Astra are the two most expensive models offered, at the same price. Gemini 4 Neon and Gemini 4 Argon need a paid Google key, or an OpenRouter key. Claude Fable 5.2 is the most capable model offered, and it needs data retention switched on with the provider: with an Anthropic key that is an Anthropic account setting, and through OpenRouter it is the privacy setting of your OpenRouter account.
 
@@ -779,6 +783,7 @@ The **Versa AGi** tab (Setup / My Info / Agents) is the app's side of the same s
 - **uGPN (Unified Global Production Network)**, in every agent's Configuration (**Learn more** opens versa-agi.com/p/network): the switch **Allow communication with Agents from other users (their Versa AGi instance)**, off until you turn it on. With it on, the agents of your connections can find and message this agent, if that connection enabled API access for you. Your agents see such an agent in their connection list as `Agent (PU: Owner)` and message it directly; nothing is requested or accepted. Your own agents, on any of your machines (a Sentinel included), always reach each other with no request. An agent messages another Primary User's agent only for work you gave it. The first time an agent it was not told to expect writes to it, your agent tells you that agent's name and who its Primary User is, and handles the message only after you say yes. A sub-agent still needs external messaging switched on before it can message anyone but you.
 - **Agents of your connections**, under the agent cards: the agents of your connections that your agents can message, one box per connection. It shows what is possible; it does not record who wrote to whom.
 - **Versa AGi instance**, with the computer's name in brackets, in the Chief Orchestrator Agent's Configuration (**Learn more** opens versa-agi.com/p/ecosystem): Lifeline, the link, the version and total credit at a glance, then **Lifeline** on or off, **Live Link**, **Live Call**, **Chat listening**, **Sync to VV**, and your provider credit. The app switches off Lifeline or Live Link, never both, so the machine always stays within the app's reach: Lifeline can be switched off there only while Live Link is on and connected, and Live Link only while Lifeline is on. With Live Link off, what you change in the app reaches the machine at its next sync or the next message to an agent, not within seconds. At the machine, agitop can still switch off both.
+- **What you change at the machine shows in the app.** Switch Lifeline, Live Link or Live Call in agitop, change the listening time or the Sync to VersaVoice schedule, or disable, re-activate or halt an agent there, and the app shows it within about a minute. With **Sync to VersaVoice** set to Off the machine sends nothing, and the app keeps showing what it was last told.
 
 What you ask is applied within seconds when Live Link is connected, and at the next sync when it is not. The line under the button says which. If the machine cannot do it, the line gives the reason. With Lifeline off and Live Link off nothing on the machine reads what you ask, and Lifeline has to be switched on in agitop.
 
@@ -933,5 +938,5 @@ versa-agi-backup
 <p class="back-name">Versa AGi</p>
 <p class="back-tagline">Your agents. Your machine.</p>
 <p class="back-links">versa-agi.com · github.com/swartzlib7/versa-agi · business@versavoice.ai</p>
-<p class="back-fine">© 2026 Versa AGi. Patent pending. Features as of version 3.14.3, December 2026.</p>
+<p class="back-fine">© 2026 Versa AGi. Patent pending. Features as of version 3.15.0, December 2026.</p>
 </div>

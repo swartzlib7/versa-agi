@@ -1293,6 +1293,12 @@ class SystemSettingsModal(ModalScreen):
                                                     id="select-vv-profile-sync",
                                                     allow_blank=False,
                                                 )
+                                        yield Static(
+                                            "[dim]Instance Sync Off: nothing is sent on a schedule or after a "
+                                            "change made on this machine. The VersaVoice app then shows what it "
+                                            "was last told.[/]",
+                                            id="vv-sync-off-note",
+                                        )
 
                                     yield Static("")
                                     with Vertical(classes="settings-section-box"):
@@ -1720,30 +1726,50 @@ class SystemSettingsModal(ModalScreen):
                                         id="select-live-chat-minutes",
                                         allow_blank=False,
                                     )
-                            yield Static("")
-                            yield Static("[bold #60a5fa]Live Link[/]")
+                        with Horizontal(classes="settings-tab-actions"):
+                            yield Button("Save", variant="success", id="btn-save-settings-live-chat")
+                            yield Button(
+                                "Close", variant="default", id="btn-settings-close-live-chat",
+                                classes="dismiss-btn",
+                            )
+
+                # Live Link has a tab of its own (state_realtime_link.md RL-34): under
+                # Live Chat it shared that tab's Save button and was easy to miss.
+                with TabPane("Live Link", id="settings-live-link-tab"):
+                    with Vertical(id="settings-live-link-pane"):
+                        with VerticalScroll(id="settings-live-link-scroll"):
+                            yield Static("", classes="modal-tab-spacer")
+                            yield Static("[bold #2dd4bf]Live Link[/]")
                             yield Static(
                                 "[dim]On: this machine keeps one outbound request open to the "
                                 "VersaVoice API and is told the moment an agent has a new message, "
                                 "so a resting agent starts waking at once and an agent in a chat "
-                                "reads it at once. No port is opened. Off: messages arrive by the "
-                                "regular fetch, up to a minute resting and up to 10 seconds in a "
-                                "chat. The LINK line under System shows whether it is up.[/]"
+                                "reads it at once. A switch or button pressed in the VersaVoice app "
+                                "reaches this machine within seconds. No port is opened. Off: "
+                                "messages arrive by the regular fetch, up to a minute resting and "
+                                "up to 10 seconds in a chat, and what is pressed in the app waits "
+                                "for Lifeline's next sync. The LINK line under System shows "
+                                "whether it is up.[/]"
                             )
                             yield Static("")
                             with Horizontal(classes="task-field-row"):
                                 with Vertical(classes="task-field-col"):
-                                    yield Static("[#60a5fa]Live Link[/]")
+                                    yield Static("[#2dd4bf]Live Link[/]")
                                     yield Select(
                                         [("On", "true"), ("Off", "false")],
                                         value="true" if _live_link_on() else "false",
                                         id="select-live-link",
                                         allow_blank=False,
                                     )
+                            yield Static("")
+                            yield Static(
+                                "[dim]The link follows within a minute; the VersaVoice app shows "
+                                "the change about a minute later.[/]"
+                            )
                         with Horizontal(classes="settings-tab-actions"):
-                            yield Button("Save", variant="success", id="btn-save-settings-live-chat")
+                            yield Button("Save", variant="success", id="btn-save-settings-live-link")
                             yield Button(
-                                "Close", variant="default", id="btn-settings-close-live-chat",
+                                "Close", variant="default", id="btn-settings-close-live-link",
                                 classes="dismiss-btn",
                             )
 
@@ -1989,15 +2015,20 @@ class SystemSettingsModal(ModalScreen):
             self.app.notify(err or "Failed to save live_chat.idle_minutes", severity="error",
                             title="Live Chat")
             return False
+        label = "Off" if minutes == "0" else f"{minutes} minutes"
+        self.app.notify(f"Chat listening: {label}", title="Settings Saved")
+        return True
+
+    def _save_live_link(self) -> bool:
+        """Persist [features] live_link (own tab, own Save button)."""
         link = "true" if str(self.query_one("#select-live-link", Select).value) == "true" else "false"
         ok, err = _write_ini_value_err("features", "live_link", link)
         if not ok:
             self.app.notify(err or "Failed to save features.live_link", severity="error",
                             title="Live Link")
             return False
-        label = "Off" if minutes == "0" else f"{minutes} minutes"
         self.app.notify(
-            f"Chat listening: {label} · Live Link {'on' if link == 'true' else 'off'} "
+            f"Live Link {'on' if link == 'true' else 'off'} "
             "(the link service follows within a minute)",
             title="Settings Saved",
         )
@@ -2212,6 +2243,11 @@ class SystemSettingsModal(ModalScreen):
             if self._save_live_chat():
                 self.app.pop_screen()
         elif event.button.id == "btn-settings-close-live-chat":
+            self.app.pop_screen()
+        elif event.button.id == "btn-save-settings-live-link":
+            if self._save_live_link():
+                self.app.pop_screen()
+        elif event.button.id == "btn-settings-close-live-link":
             self.app.pop_screen()
         elif event.button.id in (
             "btn-save-settings-general",

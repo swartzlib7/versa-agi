@@ -40,12 +40,22 @@ COA with an empty model after a fresh install is **held** until first-login assi
 
 A message should wake a sleeping agent at once and reach an agent in a chat within a second or two. If it takes up to a minute (asleep) or up to 10 seconds (in a chat), the link to VersaVoice is down and messages are arriving by the fetch. Nothing is lost.
 
-1. Look at the `LINK` line in agitop's System column, or `cat /var/lib/versa-agi/link_state` — `up` is healthy. `down` names the reason. `off` means Live Link is off (agitop → System Settings → Live Chat → Live Link) or no agent has a VersaVoice account.
+1. Look at the `LINK` line in agitop's System column, or `cat /var/lib/versa-agi/link_state` — `up` is healthy. `down` names the reason. `off` means Live Link is off (agitop → System Settings → Live Link) or no agent has a VersaVoice account.
 2. `systemctl status versa-agi-link` — the service should be active. `sudo systemctl restart versa-agi-link` starts it again.
 3. `grep '\[LINK\]' /var/log/versa-agi-lifeline.log | tail` — `the VersaVoice API answered 404` means VersaVoice does not have the link route yet; the service asks again every 30 minutes. `the VersaVoice API answered 401` means the API token is refused.
 4. No `versa-agi-link` service at all: the machine has no systemd (some WSL installs). The fetch is the only path there.
 
 A woken agent still needs its pass and its model: the link removes the wait before those, not the work itself.
+
+## The VersaVoice app shows an old state of the machine
+
+A switch or setting changed on the machine (Lifeline, Live Link, Live Call, Chat listening, the Sync to VersaVoice schedule, an agent disabled, re-activated or halted) should show in the app within about a minute (from 3.15.0). If the app still shows the old state:
+
+1. `sudo agictl system sync-instance` sends the state now.
+2. `grep 'changed on this machine' /var/log/versa-agi-lifeline.log | tail` — one line per change that was sent, or a `WARN` with the reason it was not. After a failed send the same state is tried again 5 minutes later.
+3. agitop → Settings → General → **Instance Sync to VersaVoice** (**Sync to VV** in the app): with it set to Off the machine sends nothing after a change. That is how Off is meant to work. The app then shows what it was last told.
+4. Lifeline off on a machine without the `versa-agi-link` service (no systemd): nothing runs the check until Lifeline is on again.
+5. The link's own state (`up`, `down`) can follow one minute after the switch: the link service connects first, and the next check sends it.
 
 ## The machine was offline
 
@@ -145,6 +155,16 @@ The cycle log shows `422 … data did not match any variant of untagged enum Con
 **Cause.** Before 3.10.2 the conversation Gemini had written on a Google key was sent on in a form xAI and OpenRouter refuse.
 
 **Fix.** Update to 3.10.2 or later; the conversation then carries over. Clear the circuit breaker if it paused the agent (agent → **Clear Circuit Breaker**). On an earlier version, drain the agent's thread (agent → Threads → **Drain Selected**) or change the model back.
+
+## An agent's model changed and you did not change it
+
+An update assigns no model. A model changes in one of three ways: `agictl agent set-model`, **Set COA model** in agitop's COA Setup, or **Save** in agitop's agent settings.
+
+1. From 3.15.0: `grep '\[MODEL\]' /var/log/versa-agi-lifeline.log | tail` — one line per change: the agent, the old and the new model, who did it and through what (`agitop COA Setup`, `agitop agent settings`, or nothing for the command).
+2. Before 3.15.0 there is no such line. `sudo journalctl _COMM=sudo | grep set-model` shows each time the command was run through `sudo`, which includes COA Setup's button.
+3. `agictl agent show <name>` — an empty `model` means the agent runs on the system default (`VERSA_DEFAULT_MODEL` in `/etc/versa-agi/paths.env`).
+4. Updating with the Versa AGi Installer and Runner 1.2.2 or earlier: it assigned the COA model saved in the installer at the end of every update, and sent its saved switches (Live Link, Live Call and the others) over what the machine had. Use 1.2.3 or later: it keeps the machine's settings and sends only what you changed in the installer. With an older installer, choose the model you want in the installer before you press **Update**.
+5. Before 3.15.0, COA Setup could open after an update with a model already chosen, for a COA on a local model or on a model whose name does not start with its vendor's. One press of **Set COA model** replaced the model. Update to 3.15.0 and set the model back: `sudo agictl agent set-model coa <catalog_key>`.
 
 ## A Google key is refused for Gemini 4 Neon or Gemini 4 Argon
 

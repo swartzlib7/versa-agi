@@ -11,9 +11,31 @@ sudo agictl system set-key xai <new-api-key>
 sudo agictl system set-key openai <new-api-key>
 sudo agictl system set-key anthropic <new-api-key>
 sudo agictl system set-key openrouter <new-api-key>
+sudo agictl system set-key huggingface <new-token>     # or: off
 ```
 
 `set-key` enables the provider in `[providers_site]`, migrates, and live-imports shipped catalog keys still missing for that provider.
+
+### Keeping a key out of the machine's records
+
+`sudo` records every command line it runs, so a key typed as above stays in the machine's journal, where anyone who can read the journal can read it. To keep it out, send the key on standard input with `--stdin`:
+
+```bash
+read -rs KEY && printf '%s\n' "$KEY" | sudo agictl system set-key openrouter --stdin; unset KEY
+```
+
+`read -rs` takes the key without showing it and without putting it in your shell history. agitop **API Keys**, the lead agent's `agictl search set-key` and the Versa AGI installer send keys this way.
+
+### The Hugging Face token
+
+Local models that Hugging Face gates (you accept a license on the model's page first) download only with a token of your account. Setup asks for one when it installs local models on an Intel card. To set, change or remove it later, use **Hugging Face Token** in agitop **API Keys**, or:
+
+```bash
+read -rs KEY && printf '%s\n' "$KEY" | sudo agictl system set-key huggingface --stdin; unset KEY
+sudo agictl system set-key huggingface off        # remove it
+```
+
+The token is checked with Hugging Face before it is saved: a token Hugging Face refuses changes nothing, and when Hugging Face cannot be reached the token is saved and the answer says it was not checked. Every download uses the saved token from then on. `off` also signs the Hugging Face tool out, so a removed token is not used through the sign-in setup made.
 
 Re-running `setup.sh` after editing `setup.ini` also rotates credentials.
 

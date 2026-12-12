@@ -12,6 +12,17 @@ Until a catalog model is assigned, COA is held (`invalid_config`, empty model). 
 
 Stock system default (`[system] model=` / `VERSA_DEFAULT_MODEL`) is **blank** until this assign. There is no `coa_approved_models` list.
 
+## Which model an agent runs on
+
+| Question | Answer |
+|---|---|
+| Which model does an agent use? | Its own, set with `agictl agent set-model` or in agitop's agent settings. An agent with no model of its own uses the **system default** |
+| Where is the system default? | `[system] model=` in `/etc/versa-agi/setup.ini`. Setup writes it to `/etc/versa-agi/paths.env` as `VERSA_DEFAULT_MODEL` |
+| What sets it? | A fresh install with a provider key, **Set COA model** at first login, or you, by editing `setup.ini` and running `setup.sh --update` |
+| Does an update change a model? | No. An update assigns no model to any agent, and from 3.15.0 it keeps the default model the machine is using. The Versa AGi Installer and Runner up to 1.2.2 was the exception: it assigned the COA model saved in the installer at the end of every update. From 1.2.3 it does that only when you chose another model there |
+| When does COA Setup open again? | Only when the COA has no model, or its model cannot run: it is no longer in the catalog, or no key is saved for its provider. The window says which. From 3.15.0 it has no model chosen in advance, and **Remind later** keeps the COA's model |
+| Who changed a model? | From 3.15.0 every change leaves a line: `grep '\[MODEL\]' /var/log/versa-agi-lifeline.log` (or `journalctl -t versa-agi`). It names the agent, the old and the new model, who did it and through what |
+
 ## Catalog layers
 
 | Layer | Where | On `--update` |

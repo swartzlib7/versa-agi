@@ -81,7 +81,7 @@ class AgentPromptMenu(ModalScreen):
 
     def compose(self) -> ComposeResult:
         from agitop.panels.agents import (
-            _load_models_ini, _read_file, _utc_to_local, _triage_model_kwargs,
+            _load_models_ini, _read_file, _utc_to_local, _triage_model_kwargs, with_assigned_model,
             compose_technical_setup_fields,
         )
 
@@ -128,7 +128,8 @@ class AgentPromptMenu(ModalScreen):
             coa_allowed = set(panel.system_reader.get_coa_approved_models())
             model_options = [(label, key) for label, key in model_options if key in coa_allowed]
         model_kwargs = {"id": "select-model", "allow_blank": True, "prompt": "System default"}
-        if current_model and any(k == current_model for _, k in model_options):
+        model_options = with_assigned_model(model_options, current_model)
+        if current_model:
             model_kwargs["value"] = current_model
         triage_model_options, triage_kwargs = _triage_model_kwargs(panel, self.agent_name)
 

@@ -25,6 +25,12 @@ if [ "${1:-}" = "--uninstall" ]; then
   provider_ini_set third_party anthropic_api_key ""
   ok "Anthropic disabled and API key cleared from setup.ini"
 
+  # The key agents run on: gone with the provider (as openrouter.sh does).
+  if [ -f "/etc/versa-agi/provider_keys.env" ]; then
+    sed -i '/^ANTHROPIC_API_KEY=/d' "/etc/versa-agi/provider_keys.env"
+    ok "ANTHROPIC_API_KEY removed from /etc/versa-agi/provider_keys.env"
+  fi
+
   # Update paths.env — re-aggregate remaining third-party models
   if [ -f "${PATHS_ENV}" ]; then
     PROVIDERS="$(provider_ini_get third_party providers 'xai,openai,anthropic')"

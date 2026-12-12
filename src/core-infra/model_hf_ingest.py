@@ -958,13 +958,22 @@ def read_hf_token() -> str:
     return ""
 
 
-def default_hf_download(repo: str, filename: str, dest_dir: str, hf_cmd: str) -> str:
-    os.makedirs(dest_dir, exist_ok=True)
+def hf_download_env() -> dict:
+    """The environment for a Hugging Face download, with the token from
+    `read_hf_token` in it. The tool prefers a token in its environment to a
+    sign-in kept from setup, so a token changed with `set-key huggingface`
+    is the one used."""
     env = os.environ.copy()
     token = read_hf_token()
     if token:
         env["HF_TOKEN"] = token
         env["HUGGING_FACE_HUB_TOKEN"] = token
+    return env
+
+
+def default_hf_download(repo: str, filename: str, dest_dir: str, hf_cmd: str) -> str:
+    os.makedirs(dest_dir, exist_ok=True)
+    env = hf_download_env()
     result = subprocess.run(
         [hf_cmd, "download", repo, "--include", filename, "--local-dir", dest_dir],
         check=False,
@@ -975,11 +984,14 @@ def default_hf_download(repo: str, filename: str, dest_dir: str, hf_cmd: str) ->
         if "black-forest-labs/" in (repo or "").lower():
             extra = (
                 " That Hub repo is gated. Accept the license on the model card "
-                "with the same Hugging Face account as setup.ini [local_ai] hf_token, "
+                "with the Hugging Face account the saved token belongs to, "
                 "then retry."
             )
-        if not token:
-            extra += " No Hugging Face token was available (set [local_ai] hf_token)."
+        if not (env.get("HF_TOKEN") or env.get("HUGGING_FACE_HUB_TOKEN")):
+            extra += (
+                " No Hugging Face token is saved. Save one in agitop API Keys, or with "
+                "`sudo agictl system set-key huggingface --stdin`."
+            )
         raise HfIngestError(
             f"HuggingFace download failed for {repo}/{filename}.{extra}",
             "download_failed",

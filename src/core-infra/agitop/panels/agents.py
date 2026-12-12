@@ -1503,6 +1503,23 @@ class SyclActivationModal(ModalScreen):
             self.app.pop_screen()
 
 
+def with_assigned_model(model_options, current_model):
+    """The model select's options, with the agent's assigned model always among them.
+
+    Saving the settings form writes the select's value. When the assigned model
+    was not in the list offered (not flagged for COA, filtered by the execution
+    mode, a list not yet refreshed after an update), the select stood on
+    "System default" and any Save cleared the agent's model, so the agent ran
+    on the system default from then on (state_coa_first_login.md §11,
+    COA-MDL-03). Now the assigned model is listed, marked, and selected, and a
+    Save that did not touch the select leaves it as it is.
+    """
+    options = list(model_options or [])
+    if current_model and not any(key == current_model for _, key in options):
+        options.insert(0, (f"{current_model}  (assigned · not in the list offered)", current_model))
+    return options
+
+
 class AgentEditModal(ModalScreen):
     """Modal to edit agent timeout, runaway threshold, model, and inactive flag."""
 
@@ -1564,7 +1581,8 @@ class AgentEditModal(ModalScreen):
 
         # Build Select kwargs — only set value when model matches an option
         model_kwargs = {"id": "select-model", "allow_blank": True, "prompt": "System default"}
-        if current_model and any(k == current_model for _, k in model_options):
+        model_options = with_assigned_model(model_options, current_model)
+        if current_model:
             model_kwargs["value"] = current_model
 
         # Status options removed — all statuses are system-managed

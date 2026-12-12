@@ -69,6 +69,7 @@ from model_hf_ingest import (
     activation_block_reason,
     atomic_move_into,
     default_hf_download,
+    hf_download_env,
     inspect_hf_source,
     load_sycl_meta,
     meta_value,
@@ -781,6 +782,48 @@ def search_key_ok(value: str) -> bool:
     return bool(re.fullmatch(r"[A-Za-z0-9_.:/@+=-]*", value or "")) and len(value or "") <= 256
 
 
+def hf_token_ok(value: str) -> bool:
+    """Blank (remove) or the shape of a Hugging Face token: hf_ then letters and digits."""
+    return value == "" or bool(re.fullmatch(r"hf_[A-Za-z0-9]{8,200}", value or ""))
+
+
+def _check_hf_token(token: str) -> tuple:
+    """Ask Hugging Face whose token this is.
+
+    (True, account name) when it is accepted, (False, "") when Hugging Face
+    refuses it, (None, "") when Hugging Face could not be asked. The token
+    travels in a header, never in a command line or a log.
+    """
+    import urllib.error
+    import urllib.request
+
+    req = urllib.request.Request(
+        "https://huggingface.co/api/whoami-v2",
+        headers={"Authorization": f"Bearer {token}", "User-Agent": "agictl/1.0"},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            data = json.loads(resp.read().decode("utf-8", "replace") or "{}")
+        return True, str((data or {}).get("name") or "")
+    except urllib.error.HTTPError as e:
+        return (False, "") if e.code in (401, 403) else (None, "")
+    except Exception:
+        return None, ""
+
+
+def _hf_sign_out() -> None:
+    """Drop the sign-in setup made for the Hugging Face tool, so a removed
+    token is not still used through it. Best effort."""
+    hf_cmd = _resolve_hf_cli()
+    if not hf_cmd:
+        return
+    args = ["logout"] if os.path.basename(hf_cmd) == "huggingface-cli" else ["auth", "logout"]
+    try:
+        subprocess.run([hf_cmd, *args], stdin=subprocess.DEVNULL, capture_output=True, timeout=30)
+    except Exception:
+        pass
+
+
 def _apply_search_settings(script: str = "") -> tuple[bool, str]:
     """Rewrite SearXNG's settings and recreate its container. Root only.
 
@@ -846,10 +889,17 @@ def _set_balance_key(key_type: str, value: str) -> None:
 @system.command("set-key", hidden=True)
 @click.argument("key_type", type=click.Choice(
     ["gemini", "versavoice", "xai", "openai", "anthropic", "openrouter", "brave_search", "exa",
-     "openrouter_management", "xai_management"]))
-@click.argument("value")
-def system_set_key(key_type, value):
+     "openrouter_management", "xai_management", "huggingface"]))
+@click.argument("value", required=False, default=None)
+@click.option("--stdin", "from_stdin", is_flag=True,
+              help="Read the value from standard input (one line) instead of the command line.")
+def system_set_key(key_type, value, from_stdin):
     """Update an API key/token and propagate to all locations. Requires root.
+
+    The value is the second argument, or one line on standard input with
+    --stdin. `sudo` records every command line it runs, so a key given as an
+    argument stays in the machine's journal; with --stdin it does not
+    (state_coa_first_login.md §11, COA-MDL-09).
 
     Key types:
       gemini     - Gemini API Key → coa.env, *.env, .bashrc, setup.ini
@@ -866,6 +916,9 @@ def system_set_key(key_type, value):
                  - Management key, used only to read the account's credit left →
                    balance_keys.env (watchdog 600), never given to an agent. Checked
                    with the provider first; `off` removes it (state_provider_balances.md)
+      huggingface - Hugging Face token for model downloads → setup.ini [local_ai]
+                   hf_token. Checked with Hugging Face first; every download uses it
+                   from then on. `off` removes it (state_coa_first_login.md COA-MDL-11)
     """
     import glob
     import re
@@ -873,6 +926,16 @@ def system_set_key(key_type, value):
 
     if os.geteuid() != 0:
         json_response(False, error="system set-key requires root. Use: sudo agictl system set-key ...")
+        sys.exit(1)
+
+    if from_stdin:
+        if value is not None:
+            json_response(False, error="Give the value on standard input (--stdin) or as an argument, not both.")
+            sys.exit(1)
+        # One line: a password line `sudo -S` read before it is already gone.
+        value = sys.stdin.readline().strip()
+    elif value is None:
+        json_response(False, error="No value given. Pass it as an argument, or use --stdin and send it on standard input.")
         sys.exit(1)
 
     if not value.strip():
@@ -889,7 +952,7 @@ def system_set_key(key_type, value):
     # ── Resolve setup.ini path ──
     # Canonical location: /etc/versa-agi/setup.ini
     # Fallback: relative to script (works in source tree during development)
-    _ini_canonical = "/etc/versa-agi/setup.ini"
+    _ini_canonical = SETUP_INI_CANONICAL
     _ini_dev = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "setup.ini")
     setup_ini = _ini_canonical if os.path.isfile(_ini_canonical) else _ini_dev
 
@@ -1165,6 +1228,38 @@ def system_set_key(key_type, value):
                           updated_files=updated_files, key_set=bool(new_value), applied=applied, note=note)
             return
 
+    # ════════════════════════════════════════════════
+    # HUGGING FACE TOKEN (state_coa_first_login.md COA-MDL-11)
+    # ════════════════════════════════════════════════
+    elif key_type == "huggingface":
+        new_value = "" if value.strip().lower() == "off" else value.strip()
+        if not hf_token_ok(new_value):
+            json_response(False, key_type=key_type,
+                          error="That does not look like a Hugging Face token (it starts with hf_ and holds letters and digits only).")
+            sys.exit(1)
+        note = "Token removed. Gated Hugging Face models can no longer be downloaded."
+        if new_value:
+            accepted, account = _check_hf_token(new_value)
+            if accepted is False:
+                json_response(False, key_type=key_type,
+                              error="Hugging Face refused this token. Nothing was changed. "
+                                    "Create or copy one at https://huggingface.co/settings/tokens (type: Read).")
+                sys.exit(1)
+            if accepted:
+                note = f"Token saved for the Hugging Face account {account}. Downloads use it from now on." \
+                    if account else "Token saved. Downloads use it from now on."
+            else:
+                note = "Token saved. Hugging Face could not be reached to check it; a download will show whether it works."
+        _ini_set("local_ai", "hf_token", new_value)
+        if not errors and setup_ini not in updated_files:
+            errors.append(f"{setup_ini}: no [local_ai] section to hold the token (this machine has no local models set up)")
+        if not errors:
+            if not new_value:
+                _hf_sign_out()
+            json_response(True, key_type=key_type, files_updated=len(updated_files),
+                          updated_files=updated_files, key_set=bool(new_value), note=note)
+            return
+
     # ── Report result ──
     if errors:
         json_response(False, key_type=key_type, updated_files=updated_files, errors=errors)
@@ -1302,7 +1397,7 @@ def _live_chat_ini_path() -> str:
 
 
 def _live_chat_state() -> dict:
-    """Both settings of agitop → System Settings → Live Chat, as they are stored."""
+    """The settings of agitop → System Settings → Live Chat and → Live Link, as they are stored."""
     import agent_limits
     minutes = agent_limits.snap_listen_minutes(
         _read_ini_value("live_chat", "idle_minutes", str(agent_limits.DEFAULT_LISTEN_MINUTES))
@@ -1352,8 +1447,9 @@ def _live_chat_write(section: str, key: str, value: str) -> str:
 def system_live_chat(ctx):
     """Live Chat: whether it is on, the listening time, and Live Link.
 
-    The same two settings as agitop → System Settings → Live Chat. With no
-    subcommand, shows them. COA changes them only when the Primary User asks.
+    The same settings as agitop → System Settings → Live Chat (the listening
+    time) and → Live Link (the switch). With no subcommand, shows them. COA
+    changes them only when the Primary User asks.
     """
     if ctx.invoked_subcommand is None:
         json_response(True, **_live_chat_state())
@@ -1925,6 +2021,32 @@ def _vv_system_state():
     sync still goes.
     """
     import vv_requests
+    state = _vv_machine_state()
+    try:
+        # Credit travels with the sync: no button in the app (the Primary User, 2026-12-09).
+        import provider_balances as pb
+        settings = pb.read_settings()
+        keys = pb.read_keys()
+        cache = pb.load_cache()
+        if keys and pb.is_due(cache, keys, settings):
+            cache = pb.refresh(keys, settings, cache)
+            try:
+                pb.save_cache(cache)
+            except OSError:
+                pass
+        state["credit"] = vv_requests.credit(pb.view(cache, settings)) if keys else []
+    except Exception:
+        pass
+    return state
+
+
+def _vv_machine_state():
+    """The switches and settings of this machine, read here and nowhere else.
+
+    No provider is asked for anything: the check for a change made on this
+    machine (RL-35) reads this every minute.
+    """
+    import vv_requests
     state = {"version": _product_version(), "requests": list(vv_requests.KINDS)}
     try:
         import lifeline_switch
@@ -1950,22 +2072,42 @@ def _vv_system_state():
     blocked = _vv_live_call_blocked()
     if blocked is not None:
         state["liveCallBlocked"] = blocked
-    try:
-        # Credit travels with the sync: no button in the app (the Primary User, 2026-12-09).
-        import provider_balances as pb
-        settings = pb.read_settings()
-        keys = pb.read_keys()
-        cache = pb.load_cache()
-        if keys and pb.is_due(cache, keys, settings):
-            cache = pb.refresh(keys, settings, cache)
-            try:
-                pb.save_cache(cache)
-            except OSError:
-                pass
-        state["credit"] = vv_requests.credit(pb.view(cache, settings)) if keys else []
-    except Exception:
-        pass
     return state
+
+
+def _vv_shown_state_path():
+    import vv_requests
+    return os.path.join(os.path.dirname(_vv_instance_sync_stamp_path()), vv_requests.SHOWN_STATE_FILE)
+
+
+def _vv_shown_state_now():
+    """The fingerprint of what the app shows about this machine, as it is now."""
+    import vv_requests
+    agents = vv_requests.agent_states(_vv_registry_rows(), {}, vv_requests.spawn_holds())
+    return vv_requests.shown_state_fingerprint(_vv_machine_state(), agents)
+
+
+def _vv_sent_shown_state(payload):
+    """The sync went up: keep the fingerprint of what it carried. False when it could not be kept."""
+    import vv_requests
+    try:
+        sent = vv_requests.shown_state_fingerprint(payload.get("system"), payload.get("agents"))
+    except Exception:
+        return False
+    return _vv_remember_shown_state(sent=sent)
+
+
+def _vv_remember_shown_state(sent=None, tried=None):
+    """Keep what the app was told (`sent`), or what could not be sent yet (`tried`)."""
+    import vv_requests
+    path = _vv_shown_state_path()
+    state = vv_requests.read_shown_state(path)
+    if sent is not None:
+        state = {"sent": sent}
+    if tried is not None:
+        state["tried"] = tried
+        state["triedAt"] = int(time.time())
+    return vv_requests.write_shown_state(path, state)
 
 
 def _vv_live_call_blocked():
@@ -2351,7 +2493,14 @@ def system_apply_requests():
     is_flag=True,
     help="PUT still sends local coaAutonomous; do not apply GET sudo (disarm hop).",
 )
-def system_sync_instance(status_only, skip_coa_autonomous_apply):
+@click.option(
+    "--if-changed",
+    "if_changed",
+    is_flag=True,
+    help="Sync only when a switch or setting the app shows was changed on this machine "
+         "since the last sync. No API call otherwise.",
+)
+def system_sync_instance(status_only, skip_coa_autonomous_apply, if_changed):
     """Push projects/tasks/packages/coaAutonomous to VersaVoice and pull decisions.
 
     PUT /agi/instances/{hostname_hash} then GET …/package-decisions.
@@ -2360,6 +2509,11 @@ def system_sync_instance(status_only, skip_coa_autonomous_apply):
     via set-ini coa autonomous unless --skip-coa-autonomous-apply (disarm hop).
     Lifeline runs this on new inbox inserts, the PU Sync to VV schedule, or --force.
     --status reports last-fired; do not loop the full command.
+
+    --if-changed is what Lifeline and the link service run every minute (RL-35):
+    it compares what the app shows about this machine (Lifeline, Live Link and
+    its state, the settings, each agent's switch) with what was sent last, and
+    syncs only when they differ. With Sync to VV off it sends nothing.
     """
     from datetime import datetime, timezone
     from urllib.parse import quote
@@ -2380,12 +2534,43 @@ def system_sync_instance(status_only, skip_coa_autonomous_apply):
     vv = config.get("versavoice", {})
     token = vv.get("api_token")
     if not token:
+        if if_changed:
+            json_response(True, changed=False, reason="no VersaVoice API token")
+            return
         json_response(False, error="VersaVoice API token not configured")
         sys.exit(1)
 
     if not skip_coa_autonomous_apply:
         from comms import hold_instance_sync_lock
         hold_instance_sync_lock(os.path.dirname(os.path.abspath(tasks_db)))
+
+    if if_changed:
+        # Compared with the lock held: of two checks in the same minute, the
+        # second one sees what the first one sent.
+        import vv_requests
+        if _vv_read_sync_interval() == "off":
+            json_response(True, changed=False, reason="Sync to VV is off")
+            return
+        try:
+            shown = _vv_shown_state_now()
+        except Exception as e:  # noqa: BLE001
+            json_response(False, error=f"state not read: {str(e)[:160]}")
+            sys.exit(1)
+        due = vv_requests.shown_state_due(
+            shown, vv_requests.read_shown_state(_vv_shown_state_path()), int(time.time()))
+        if due == "same":
+            json_response(True, changed=False)
+            return
+        if due == "wait":
+            json_response(True, changed=True, sent=False,
+                          reason="the last try failed; tried again every "
+                                 f"{vv_requests.SHOWN_STATE_RETRY_SECONDS // 60} minutes")
+            return
+        if not _vv_remember_shown_state(tried=shown):
+            # Without the file every check would sync again. Say so, send nothing.
+            json_response(False, error=f"cannot write {_vv_shown_state_path()}: a change made on "
+                                       "this machine is not sent until it can be written")
+            sys.exit(1)
 
     instance_id = _vv_instance_id()
     label = _vv_instance_label()
@@ -2455,6 +2640,7 @@ def system_sync_instance(status_only, skip_coa_autonomous_apply):
                 json.dump(config, f, indent=2)
         except Exception as e:
             _vv_write_last_sync()
+            _vv_sent_shown_state(payload)
             json_response(
                 True,
                 instanceId=instance_id,
@@ -2466,6 +2652,7 @@ def system_sync_instance(status_only, skip_coa_autonomous_apply):
             return
 
     _vv_write_last_sync()
+    state_kept = _vv_sent_shown_state(payload)
     json_response(
         True,
         instanceId=instance_id,
@@ -2475,6 +2662,8 @@ def system_sync_instance(status_only, skip_coa_autonomous_apply):
         coaAutonomousApplied=applied_auto,
         appRequests=app_requests,
         syncedAt=datetime.now(timezone.utc).isoformat(),
+        **({"changed": True, "sent": True} if if_changed else {}),
+        **({} if state_kept else {"stateNotKept": True}),
     )
 
 
@@ -4242,8 +4431,10 @@ def model_add(name, no_pull):
                 if not hf_cmd:
                     json_response(False, error="HuggingFace CLI not found. Install: sudo pipx install huggingface_hub[cli]")
                     sys.exit(1)
+                # The saved token goes with the download (set-key huggingface).
                 result = subprocess.run(
                     [hf_cmd, "download", repo, "--include", gguf_file, "--local-dir", SYCL_MODEL_DIR],
+                    env=hf_download_env(),
                 )
                 if result.returncode != 0:
                     json_response(False, error=f"HuggingFace download failed for {repo}")
@@ -9941,10 +10132,14 @@ def agent_set_timeout(name, minutes):
 @click.argument("name")
 @click.argument("model")
 @click.option("--clear", "clear_model", is_flag=True, help="Clear model assignment (use system default)")
-def agent_set_model(name, model, clear_model):
+@click.option("--source", "source", default="", hidden=True,
+              help="What asked for it (agitop's COA Setup passes its name); written to the log.")
+def agent_set_model(name, model, clear_model, source):
     """Assign an AI model to an agent (same effect as agitop Agent Settings → Model).
 
     Restricted to COA or the Primary User (sub-agents cannot reassign models).
+    Every assignment is written to the Lifeline log and the system journal as
+    a `[MODEL]` line: agent, old model, new model, who, and through what.
     """
     name = name.lower()
     new_model = None if clear_model else model
@@ -9961,11 +10156,12 @@ def agent_set_model(name, model, clear_model):
     try:
         conn = db_connect.connect_compat(agents_db, timeout=5)
         conn.row_factory = sqlite3.Row
-        row = conn.execute("SELECT name, protected FROM agents WHERE name=?", (name,)).fetchone()
+        row = conn.execute("SELECT name, protected, model FROM agents WHERE name=?", (name,)).fetchone()
         if not row:
             conn.close()
             json_response(False, error=f"Agent '{name}' not found")
             sys.exit(1)
+        old_model = (row["model"] or "").strip()
 
         if new_model and name == "coa":
             cat = _load_catalog()
@@ -10017,8 +10213,13 @@ def agent_set_model(name, model, clear_model):
                 pass
         conn.commit()
         conn.close()
+        try:
+            import model_change_log
+            model_change_log.note(name, old_model, new_model or "", source)
+        except Exception:  # noqa: BLE001  (the record never stops an assignment)
+            pass
         json_response(
-            True, agent=name, model=new_model or "",
+            True, agent=name, model=new_model or "", was=old_model,
             message=f"Model assigned to '{name}'.",
             **({"context_warning": context_warning} if context_warning else {}),
         )
@@ -15305,11 +15506,12 @@ def search_set_key(service, value):
         json_response(False, error="That does not look like an API key (letters, digits and . _ - only).")
         sys.exit(1)
     env = {k: v for k, v in os.environ.items() if k != "AGICTL_AGENT_USER"}
-    cmd = [_agictl_root_bin(), "system", "set-key", key_type, value.strip()]
+    # The key goes on standard input: `sudo` records the command line it runs.
+    cmd = [_agictl_root_bin(), "system", "set-key", key_type, "--stdin"]
     if os.geteuid() != 0:
         cmd = ["sudo", "-n"] + cmd
     try:
-        proc = subprocess.run(cmd, capture_output=True, text=True,
+        proc = subprocess.run(cmd, input=value.strip() + "\n", capture_output=True, text=True,
                               timeout=SEARXNG_APPLY_TIMEOUT_SECONDS + 30, env=env)
     except subprocess.TimeoutExpired:
         json_response(False, error="Setting the key took too long. Ask the Primary User to run: sudo versa-agi-update")

@@ -25,6 +25,13 @@ if [ "${1:-}" = "--uninstall" ]; then
   provider_ini_set third_party xai_api_key ""
   ok "xAI disabled and API key cleared from setup.ini"
 
+  # The key agents run on (COA-MDL-16): gone with the provider.
+  INFERENCE_ENV="/etc/versa-agi/provider_keys.env"
+  if [ -f "${INFERENCE_ENV}" ]; then
+    sed -i '/^XAI_API_KEY=/d' "${INFERENCE_ENV}"
+    ok "XAI_API_KEY removed from ${INFERENCE_ENV}"
+  fi
+
   # Update paths.env — remove third-party models
   if [ -f "${PATHS_ENV}" ]; then
     sed -i 's/^VERSA_THIRD_PARTY_ENABLED=.*/VERSA_THIRD_PARTY_ENABLED="false"/' "${PATHS_ENV}"
@@ -90,6 +97,23 @@ provider_ini_set third_party xai_enabled true
 provider_ini_set third_party xai_api_key "${api_key}"
 ok "setup.ini updated (xai_enabled=true)"
 echo "  Models: grok-4.5"
+
+# Write API key to provider_keys.env for harness injection. An agent's cycle
+# reads its key from there and nowhere else; until 3.15.0 this script wrote
+# setup.ini only, so a key typed here never reached an agent (COA-MDL-16).
+INFERENCE_ENV="/etc/versa-agi/provider_keys.env"
+if [ -f "${INFERENCE_ENV}" ]; then
+  if grep -q "^XAI_API_KEY=" "${INFERENCE_ENV}"; then
+    sed -i "s|^XAI_API_KEY=.*|XAI_API_KEY=${api_key}|" "${INFERENCE_ENV}"
+  else
+    echo "XAI_API_KEY=${api_key}" >> "${INFERENCE_ENV}"
+  fi
+else
+  echo "XAI_API_KEY=${api_key}" > "${INFERENCE_ENV}"
+  chmod 600 "${INFERENCE_ENV}"
+  chown root:root "${INFERENCE_ENV}"
+fi
+ok "provider_keys.env updated (XAI_API_KEY)"
 
 # Update paths.env
 if [ -f "${PATHS_ENV}" ]; then

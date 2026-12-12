@@ -336,8 +336,10 @@ class TestSearchStatusAndKeys(unittest.TestCase):
             result = CliRunner().invoke(agictl_cli.cli, ["search", "set-key", "brave", "KEY123"])
         self.assertEqual(result.exit_code, 0, result.output)
         cmd = run.call_args.args[0]
+        # The key is sent on standard input, never on the command line `sudo` records.
         self.assertEqual(cmd, ["sudo", "-n", "/usr/local/lib/versa-agi/agictl", "system", "set-key",
-                               "brave_search", "KEY123"])
+                               "brave_search", "--stdin"])
+        self.assertEqual(run.call_args.kwargs["input"], "KEY123\n")
         self.assertNotIn("AGICTL_AGENT_USER", run.call_args.kwargs["env"])
         out = json.loads(result.output)
         self.assertEqual((out["service"], out["key_set"], out["applied"]), ("brave", True, True))

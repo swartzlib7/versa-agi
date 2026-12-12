@@ -69,6 +69,24 @@ def _read_search_key(ini_key: str, ini_path: str = "/etc/versa-agi/setup.ini") -
         return ""
 
 
+def _read_hf_token(ini_path: str = "/etc/versa-agi/setup.ini") -> str:
+    """Read the Hugging Face token from setup.ini [local_ai] (COA-MDL-11)."""
+    import configparser
+    try:
+        config = configparser.ConfigParser()
+        config.read(ini_path)
+        return config.get("local_ai", "hf_token", fallback="").strip()
+    except Exception:
+        return ""
+
+
+def hf_token_status(key: str) -> str:
+    """Status line under the Hugging Face token field."""
+    if key:
+        return f"[green]✅ Set[/] — {_mask_key(key)}  [dim](type off to remove)[/]"
+    return "[dim]Not set — optional. Needed to download gated models.[/]"
+
+
 def search_key_status(key: str) -> str:
     """Status line under a search key field."""
     if key:
@@ -190,6 +208,8 @@ class ApiKeysModal(ModalScreen):
         self._bootstrap = bootstrap
         self._selected_provider = ""
         self._selected_model = ""
+        # The model COA is on when this opens, "" at a true first login.
+        self._coa_current = ""
         self._original: dict[str, str] = {}
 
     def compose(self) -> ComposeResult:
@@ -240,6 +260,13 @@ class ApiKeysModal(ModalScreen):
                             id="input-brave-search-key",
                         )
                         yield Static("", id="status-brave-search")
+                        yield Static("[b]Hugging Face Token[/]  [dim](local model downloads — optional)[/]")
+                        yield Input(
+                            placeholder="Enter Hugging Face Token...",
+                            password=True,
+                            id="input-hf-token",
+                        )
+                        yield Static("", id="status-hf")
 
                     with Vertical(classes="api-keys-col"):
                         yield Static("[b]VersaVoice API Token[/]  [dim](Sponsor Token)[/]")
@@ -334,6 +361,7 @@ class ApiKeysModal(ModalScreen):
         openrouter_key = _read_openrouter_key()
         brave_search_key = _read_search_key("brave_api_key")
         exa_key = _read_search_key("exa_api_key")
+        hf_token = _read_hf_token()
         proxy_enabled = _is_proxy_enabled()
 
         g_status = (
@@ -374,6 +402,7 @@ class ApiKeysModal(ModalScreen):
         self.query_one("#input-balance-minutes", Input).placeholder = f"{balance['check_minutes']}"
         self.query_one("#status-brave-search", Static).update(f"   {search_key_status(brave_search_key)}")
         self.query_one("#status-exa", Static).update(f"   {search_key_status(exa_key)}")
+        self.query_one("#status-hf", Static).update(f"   {hf_token_status(hf_token)}")
 
         if self._bootstrap:
             self.query_one("#api-keys-status", Static).update(
@@ -393,6 +422,7 @@ class ApiKeysModal(ModalScreen):
             "openrouter": openrouter_key,
             "brave_search": brave_search_key,
             "exa": exa_key,
+            "huggingface": hf_token,
             "openrouter_management": mgmt.get("openrouter", ""),
             "xai_management": mgmt.get("xai", ""),
         }
@@ -400,12 +430,31 @@ class ApiKeysModal(ModalScreen):
     async def _rebuild_coa_section(self) -> None:
         from agitop.coa_bootstrap import (
             PROVIDER_LABELS,
+            coa_setup_reason,
             recommended_options,
             usable_providers,
         )
 
         section = self.query_one("#coa-bootstrap-section", Vertical)
         await section.remove_children()
+
+        # Say why this is shown. A COA that already has a model keeps it until
+        # another one is chosen here (state_coa_first_login.md §11, COA-MDL-02).
+        try:
+            self._coa_current, reason = coa_setup_reason()
+        except Exception:
+            self._coa_current, reason = "", ""
+        if self._coa_current:
+            await section.mount(
+                Static(
+                    f"[yellow]{reason or 'COA is on ' + self._coa_current + '.'}[/]\n"
+                    f"[dim]Nothing changes until you choose a model below and press Set COA model. "
+                    f"Remind later keeps {self._coa_current}.[/]",
+                    id="coa-bootstrap-reason",
+                )
+            )
+        elif reason:
+            await section.mount(Static(f"[yellow]{reason}[/]", id="coa-bootstrap-reason"))
 
         providers = usable_providers()
         if not providers:
@@ -451,7 +500,24 @@ class ApiKeysModal(ModalScreen):
                 Static("[red]No Recommended models for this provider.[/]")
             )
             return
-        if not self._selected_model or self._selected_model not in [k for _, k in rec]:
+        if self._selected_model not in [k for _, k in rec]:
+            self._selected_model = ""
+        if self._coa_current:
+            # COA has a model: none is chosen for the person. Before 3.15.0 the
+            # first Recommended model stood here, so the primary button replaced
+            # COA's model with it (for an xAI key: Grok 4.7).
+            chosen = {"value": self._selected_model} if self._selected_model else {}
+            await section.mount(
+                Select(
+                    rec,
+                    id="coa-model-select",
+                    allow_blank=True,
+                    prompt="Choose a model",
+                    **chosen,
+                )
+            )
+            return
+        if not self._selected_model:
             self._selected_model = rec[0][1]
         await section.mount(
             Select(
@@ -489,8 +555,9 @@ class ApiKeysModal(ModalScreen):
             self._selected_provider = str(event.value)
             self._selected_model = ""
             await self._rebuild_coa_section()
-        elif sid == "coa-model-select" and event.value != Select.BLANK:
-            self._selected_model = str(event.value)
+        elif sid == "coa-model-select":
+            # A select with nothing chosen holds a value that is not text.
+            self._selected_model = event.value if isinstance(event.value, str) else ""
 
     def _pending_key_changes(self) -> list[tuple[str, str]]:
         new_gemini = self.query_one("#input-gemini-key", Input).value.strip()
@@ -514,7 +581,12 @@ class ApiKeysModal(ModalScreen):
         if new_openrouter and new_openrouter != self._original.get("openrouter", ""):
             changes.append(("openrouter", new_openrouter))
         # Search keys (state_web_access.md §1.2 rule 8). `off` removes one that is set.
-        for key_type, field in (("brave_search", "input-brave-search-key"), ("exa", "input-exa-key")):
+        # The Hugging Face token follows the same rule (COA-MDL-11).
+        for key_type, field in (
+            ("brave_search", "input-brave-search-key"),
+            ("exa", "input-exa-key"),
+            ("huggingface", "input-hf-token"),
+        ):
             typed = self.query_one(f"#{field}", Input).value.strip()
             change = search_key_change(typed, self._original.get(key_type, ""))
             if change is not None:
@@ -537,8 +609,11 @@ class ApiKeysModal(ModalScreen):
         timeout = 90 if any(t == "versavoice" for t, _ in changes) else 75
         for key_type, value in changes:
             try:
+                # The key goes on standard input: `sudo` records the command
+                # line it runs, and an argument would stay in the journal.
                 proc = subprocess.run(
-                    ["sudo", "agictl", "system", "set-key", key_type, value],
+                    ["sudo", "agictl", "system", "set-key", key_type, "--stdin"],
+                    input=value + "\n",
                     capture_output=True,
                     text=True,
                     timeout=SEARCH_KEY_TIMEOUT if key_type in SEARCH_KEY_TYPES else timeout,
@@ -546,7 +621,7 @@ class ApiKeysModal(ModalScreen):
                 result = json.loads(proc.stdout) if proc.stdout else {}
                 if result.get("success") and key_type in SEARCH_KEY_TYPES:
                     results.append(search_key_result_line(key_type, result))
-                elif result.get("success") and key_type in MANAGEMENT_FIELDS:
+                elif result.get("success") and (key_type in MANAGEMENT_FIELDS or key_type == "huggingface"):
                     results.append(f"[green]✅ {key_type}[/] — {result.get('note', '')}")
                 elif result.get("success"):
                     count = result.get("files_updated", 0)
@@ -570,6 +645,7 @@ class ApiKeysModal(ModalScreen):
             "input-openrouter-key",
             "input-brave-search-key",
             "input-exa-key",
+            "input-hf-token",
             "input-openrouter-mgmt-key",
             "input-xai-mgmt-key",
             *BALANCE_FIELDS.values(),
@@ -641,13 +717,15 @@ class ApiKeysModal(ModalScreen):
         model = self._selected_model
         try:
             sel = self.query_one("#coa-model-select", Select)
-            if sel.value != Select.BLANK:
-                model = str(sel.value)
+            # Nothing chosen is a value that is not text: it must never become a model key.
+            model = sel.value if isinstance(sel.value, str) else ""
         except Exception:
             pass
         if not model:
             feedback.update(
-                "[yellow]Enter a provider key above, then Set COA model.[/]"
+                f"[yellow]Choose a model first. COA stays on {self._coa_current}.[/]"
+                if self._coa_current
+                else "[yellow]Enter a provider key above, then Set COA model.[/]"
             )
             return
         ok, msg = assign_coa_model(model)

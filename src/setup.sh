@@ -70,7 +70,7 @@ fi
 
 # Product semver — do not name this VERSION. detect_os / install_acceptance
 # source /etc/os-release which sets Ubuntu's VERSION= (e.g. "24.04.4 LTS …").
-PRODUCT_VERSION="3.14.3"
+PRODUCT_VERSION="3.15.0"
 _VERSION_FILE="${SCRIPT_DIR_EARLY}/core-infra/VERSION"
 if [ -f "${_VERSION_FILE}" ]; then
   PRODUCT_VERSION="$(tr -d '[:space:]' < "${_VERSION_FILE}")"
@@ -244,6 +244,44 @@ _split_gemini_section() {
 }
 _split_gemini_section "${INI_FILE}"
 [ -n "${INI_FILE_FALLBACK}" ] && _split_gemini_section "${INI_FILE_FALLBACK}"
+
+# ─── The two setup.ini files agree before anything is read ───
+# (state_coa_first_login.md §11.10.) On an installed machine a value may have
+# been changed in agitop or with agictl (the installed file) or by hand in the
+# file beside setup.sh. For each setting that differs, the side that changed
+# since the last run is taken and written to the other file, and the person is
+# told: here, and again in the closing summary. A new installation has no
+# installed file, so nothing is compared. Never stops setup.
+SETUP_INI_AGREED="/etc/versa-agi/setup.ini.agreed"
+# Names (never values) of keys taken from the file, until set-key has them.
+SETUP_INI_PENDING="/etc/versa-agi/setup.ini.pending"
+SETUP_INI_INSTALLED="/etc/versa-agi/setup.ini"
+SETUP_INI_KEYS_ENV="/etc/versa-agi/provider_keys.env"
+SETUP_INI_COMPARE_NOTICE="${SETUP_INI_COMPARE_NOTICE:-}"
+_setup_ini_compare() {
+  [ -n "${INI_FILE_FALLBACK}" ] && [ -f "${INI_FILE}" ] && [ -f "${INI_FILE_FALLBACK}" ] || return 0
+  local out="" dry=""
+  [ "${DRY_RUN}" = true ] && dry="--dry-run"
+  # shellcheck disable=SC2086
+  if out="$(python3 "${SRC_CORE_INFRA}/setup_ini_compare.py" compare \
+      --source "${INI_FILE}" --installed "${INI_FILE_FALLBACK}" \
+      --agreed "${SETUP_INI_AGREED}" --pending "${SETUP_INI_PENDING}" ${dry} 2>&1)"; then
+    chown_repo_config "${INI_FILE}" 600
+    [ -n "${out}" ] || return 0
+    warn "setup.ini: this machine and the file beside setup.sh did not agree"
+    echo "${out}"
+    echo ""
+    # Kept for the closing summary, and across the re-run after a git update.
+    case "${SETUP_INI_COMPARE_NOTICE}" in
+      *"${out}"*) ;;
+      *) SETUP_INI_COMPARE_NOTICE="${SETUP_INI_COMPARE_NOTICE:+${SETUP_INI_COMPARE_NOTICE}$'\n'}${out}" ;;
+    esac
+    export SETUP_INI_COMPARE_NOTICE
+  else
+    warn "setup.ini: the two files could not be compared ($(echo "${out}" | tail -n 1)). Continuing; values are read from ${INI_FILE} first."
+  fi
+}
+_setup_ini_compare
 
 ini_get() {
   local section=$1
@@ -561,6 +599,38 @@ INI_RUNAWAY_THRESHOLD="$(ini_get agent runaway_threshold 2500)"
 INI_GIT_PLATFORMS="$(ini_get git platforms none)"
 INI_WORKSPACE_LINK="$(ini_get git workspace_link)"
 INI_SYSTEM_MODEL="$(ini_get system model '')"
+
+# An update keeps the default model this machine runs on (state_coa_first_login.md
+# §11, COA-MDL-05). ini_get reads the file beside setup.sh first, and that file
+# holds what was true at the end of the last run. agitop's COA Setup writes the
+# default to the deployed file and to paths.env only, so an update put the older
+# default back into paths.env. For an update the deployed file wins, then the
+# default the machine is running on now (paths.env), then the file beside setup.sh.
+# resolve_update_default_model <value from ini_get> [deployed setup.ini] [paths.env]
+resolve_update_default_model() {
+  local from_source="$1" ini="${2:-/etc/versa-agi/setup.ini}" env_file="${3:-/etc/versa-agi/paths.env}" value=""
+  if [ -f "${ini}" ]; then
+    value="$(awk '
+      /^\[/ { section = substr($0, 2, length($0) - 2) }
+      section == "system" && /^model=/ {
+        v = substr($0, index($0, "=") + 1)
+        gsub(/^[ \t]+|[ \t\r]+$/, "", v)
+        print v
+        exit
+      }' "${ini}" 2>/dev/null)"
+  fi
+  if [ -z "${value}" ] && [ -f "${env_file}" ]; then
+    value="$(sed -n 's/^VERSA_DEFAULT_MODEL=//p' "${env_file}" 2>/dev/null | head -1 | tr -d "\"'\r")"
+  fi
+  echo "${value:-${from_source}}"
+}
+if [ "${UPDATE_MODE}" = true ]; then
+  _upd_default_model="$(resolve_update_default_model "${INI_SYSTEM_MODEL}")"
+  if [ "${_upd_default_model}" != "${INI_SYSTEM_MODEL}" ]; then
+    info "Default model kept from this machine: ${_upd_default_model:-(none)} (the file beside setup.sh said: ${INI_SYSTEM_MODEL:-(none)})"
+    INI_SYSTEM_MODEL="${_upd_default_model}"
+  fi
+fi
 INI_EXECUTION_MODE="$(ini_get system mode cloud)"
 INI_INSTALL_ROLE="$(ini_get system install_role normal)"
 
@@ -994,6 +1064,7 @@ _VERSA_LIB_SHARED_PY=(
   ide_probe.py
   agent_paths.py
   system_accounts.py
+  model_change_log.py
 )
 
 _deploy_server_agictl_shared_py() {
@@ -1777,7 +1848,7 @@ VV_TOKEN="${VV_TOKEN:-${INI_VV_TOKEN}}"
 # the live catalog `coa` flag. Per-agent overrides are available via the Dashboard.
 # section "Step 5b — AI Model Selection"
 # ...
-ok "Default model: ${INI_SYSTEM_MODEL} (from setup.ini)"
+ok "Default model: ${INI_SYSTEM_MODEL:-none set} (from setup.ini)"
 
 echo ""
 
@@ -3535,11 +3606,14 @@ if [ -d "${PROVIDERS_DIR}" ]; then
         bash "${script}" --uninstall
         return
       fi
-      if ! confirm "Update API key?" "n"; then
-        ok "${display} — kept (no key change)"
-        _PROVIDER_COUNT=$((_PROVIDER_COUNT + 1))
-        return
-      fi
+      # No "Update API key?" question from 3.15.0. A yes there only applied
+      # again the key setup.ini already held, and a no left a key from a
+      # prepared setup.ini out of the keys file agents run on. The provider's
+      # script now always runs for a provider that stays on: it takes the key
+      # from setup.ini and asks for one only when there is none. A key changed
+      # since the last run is found by the setup.ini comparison and applied by
+      # _setup_ini_apply_keys (state_coa_first_login.md §11.12).
+      info "${display} — kept; applying its key from setup.ini"
     else
       if ! confirm "Enable ${display}?" "n"; then
         info "${display} provider skipped"
@@ -4133,6 +4207,34 @@ REPAIRCFG
   fi
 
 fi  # end UPDATE_MODE post-deploy steps
+
+# ─── Keys changed in setup.ini reach the places agents read (fresh + --update) ──
+# (state_coa_first_login.md §11.12.) setup.ini is not where an agent's cycle
+# gets a key: provider keys come from provider_keys.env, the Gemini key from
+# coa.env. `agictl system set-key` writes them all, so it is given, on standard
+# input: (1) each key the comparison at the start of this run took from the
+# file beside setup.sh, (2) a provider key setup.ini holds and the keys file
+# lacks. Runs here because the new agictl is in place by now. No question is
+# asked; the lines are shown now and again in the closing summary.
+_setup_ini_apply_keys() {
+  [ "${DRY_RUN:-false}" != true ] || return 0
+  [ -f "${SETUP_INI_INSTALLED}" ] || return 0
+  command -v agictl >/dev/null 2>&1 || return 0
+  local out=""
+  if out="$(python3 "${SRC_CORE_INFRA}/setup_ini_compare.py" apply \
+      --installed "${SETUP_INI_INSTALLED}" --pending "${SETUP_INI_PENDING}" \
+      --keys-env "${SETUP_INI_KEYS_ENV}" --agictl "$(command -v agictl)" 2>&1)"; then
+    [ -n "${out}" ] || return 0
+    info "Keys from setup.ini put in use:"
+    echo "${out}"
+    echo ""
+    SETUP_INI_COMPARE_NOTICE="${SETUP_INI_COMPARE_NOTICE:+${SETUP_INI_COMPARE_NOTICE}$'\n'}Keys from setup.ini:"$'\n'"${out}"
+    export SETUP_INI_COMPARE_NOTICE
+  else
+    warn "setup.ini: keys could not be put in use ($(echo "${out}" | tail -n 1)). The next run tries again."
+  fi
+}
+_setup_ini_apply_keys
 
 # ─── Heal keyed third-party providers (fresh + --update) ──
 # Step 9d is skipped on --update, and OrbStack historically dropped read -n 1
@@ -5282,6 +5384,20 @@ if [ "${UPDATE_MODE}" != true ] \
     || warn "Feature flag re-persist after Step 13 skipped (non-fatal)"
 fi
 
+# The installed setup.ini now holds what this run decided. The file beside
+# setup.sh takes any value it still holds differently, and what the two agree
+# on is noted (one hash per value, never the value) for the next run's
+# comparison (state_coa_first_login.md §11.10).
+if [ "${DRY_RUN:-false}" != true ] && [ -f "/etc/versa-agi/setup.ini" ]; then
+  if python3 "${SRC_CORE_INFRA}/setup_ini_compare.py" record \
+      --source "${SCRIPT_DIR}/setup.ini" --installed "/etc/versa-agi/setup.ini" \
+      --agreed "${SETUP_INI_AGREED}" 2>/dev/null; then
+    chown_repo_config "${SCRIPT_DIR}/setup.ini" 600
+  else
+    warn "setup.ini: could not note what the two files agree on — the next run compares by which file was written last"
+  fi
+fi
+
 if [ -f "${REGISTRATION_CONF_SRC}" ]; then
   cp -f "${REGISTRATION_CONF_SRC}" "/etc/versa-agi/registration.conf"
   chown "${WATCHDOG_USER}:${WATCHDOG_USER}" "/etc/versa-agi/registration.conf" 2>/dev/null || true
@@ -5386,6 +5502,13 @@ echo -e "  ${DIM:-}You are now running a production infrastructure featuring:${R
   echo -e "  ${DIM:-} • OS-Level Space Sandboxing       • Cross-Lingual Bridges${RESET:-}"
   echo ""
 fi  # end install/update summary branch
+
+# Said once at the start of the run; said again here, where it is still on screen.
+if [ -n "${SETUP_INI_COMPARE_NOTICE:-}" ]; then
+  warn "setup.ini: what this run found and did"
+  echo "${SETUP_INI_COMPARE_NOTICE}"
+  echo ""
+fi
 
 license_notice
 echo ""
