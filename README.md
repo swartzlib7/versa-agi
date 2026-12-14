@@ -19,7 +19,7 @@
   </p>
   <p>
     <!-- VERSION -->
-    <img src="https://img.shields.io/badge/version-3.15.1-FF9800" alt="Versa AGi version 3.15.1">
+    <img src="https://img.shields.io/badge/version-3.15.2-FF9800" alt="Versa AGi version 3.15.2">
     <!-- /VERSION -->
   </p>
   <p align="center">
@@ -265,7 +265,7 @@ New here? Start with the **[Versa AGi Manual](https://versavoice.ai/manual/versa
 | [Directories](docs/directories.md) | Deployed paths + COA doc copy |
 | [Troubleshooting](docs/troubleshooting.md) | Spawn, halt, stopped cycles, agent history reset, packages, emergency stop |
 | [Backup and restore](docs/backup-restore.md) | `versa-agi-backup` / `restore.sh` |
-| [WSL server](docs/install-wsl-server.md) | Mirrored networking, firewall, tunnel |
+| [WSL server](docs/install-wsl-server.md) | Local AI Server on Windows: port forward, firewall, tunnel |
 | [Roadmap](docs/roadmap.md) | Implemented surface + next |
 
 ## Platform limits

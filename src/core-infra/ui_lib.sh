@@ -82,6 +82,52 @@ detect_os() {
   export VERSA_OS VERSA_DISTRO VERSA_OS_VERSION VERSA_PKG_MGR
 }
 
+# True when a kernel release (uname -r) is WSL 2's: "…-microsoft-standard-WSL2".
+# WSL 1 reports "…-Microsoft" with no WSL2 in it.
+kernel_is_wsl2() {
+  case "${1:-}" in
+    *WSL2*|*wsl2*) return 0 ;;
+  esac
+  return 1
+}
+
+# The rules an agent gets for the machine it runs on, for the cycle prompt.
+# $1 host class (native_linux | wsl2 | wsl1 | other), $2 "true" when Windows
+# programs and files can be used from this machine (state_wsl_network.md).
+host_runtime_rules() {
+  local class="${1:-}" interop="${2:-false}"
+  case "${class}" in
+    wsl2)
+      cat <<'RULES'
+- wsl2: Prefer developing *inside* WSL. Do not propose nested Vagrant/VirtualBox as the default. If a full VM is required, prefer a Windows-side hypervisor workflow over nesting inside WSL.
+- Project files: prefer the Linux filesystem home/workspace; avoid heavy I/O on /mnt/c unless necessary.
+- Hosting a page or service for other devices (phones, other computers on the network) needs no network configuration from you. Make it listen on `0.0.0.0` and give the Primary User the port number: they open that port themselves in the **Versa AGi Installer and Runner** on this PC, under **Settings**, "Reachable on the Network", and the app shows them the address to use. On a WSL that was set up by hand, without that app, say that the port needs a Windows forward and a firewall rule, set by the Primary User on Windows.
+- Never change `.wslconfig`, Windows network or firewall settings, and never run `wsl --shutdown`.
+- Every visitor from the network reaches your program as `127.0.0.1`, the same as a program on this machine. Do not give `127.0.0.1` any special trust: whatever a visitor from the network must not see or change needs its own login, also for `127.0.0.1`. A page that is meant for everyone on the network needs none.
+RULES
+      if [ "${interop}" = "true" ]; then
+        cat <<'RULES'
+- Windows programs and files are available from this machine (`/mnt/c`, `.exe`). The Primary User can switch that off in the Versa AGi Installer and Runner (**Settings**, "Windows Programs and Files"); use them only when the task needs them.
+RULES
+      else
+        cat <<'RULES'
+- Windows programs and files are switched off for this machine: there is no `/mnt/c` and no Windows program can be run. Do not look for a way around it. When a task needs them, say what you need; the Primary User decides whether to switch it on in the Versa AGi Installer and Runner (**Settings**, "Windows Programs and Files").
+RULES
+      fi ;;
+    wsl1)
+      cat <<'RULES'
+- wsl1: Avoid assuming full systemd/Docker compatibility; keep guidance conservative.
+- Project files: prefer the Linux filesystem home/workspace; avoid heavy I/O on /mnt/c unless necessary.
+RULES
+      ;;
+    *)
+      cat <<'RULES'
+- native_linux: OK to recommend apt, systemd services, Vagrant/VirtualBox, or containers for isolation.
+RULES
+      ;;
+  esac
+}
+
 # Host runtime class for agent CYCLE PARAMETERS (native Linux vs WSL).
 # Sets: HOST_CLASS, HOST_ARCH, HOST_VIRT, WINDOWS_INTEROP, HOST_OS_PRETTY,
 #        HOST_NESTED_VIRT_POLICY
@@ -112,7 +158,11 @@ detect_host_runtime() {
   fi
 
   if [ "${_is_wsl}" = true ]; then
-    if [ -e /proc/sys/fs/binfmt_misc/WSLInterop ] || [ -n "${WSL_INTEROP:-}" ]; then
+    # The kernel name is the fact that stays when Windows programs are switched
+    # off for the machine ([interop] enabled=false): the two interop marks may
+    # be gone then, and a WSL 2 machine must not be taken for WSL 1.
+    if kernel_is_wsl2 "$(uname -r 2>/dev/null)" || [ -e /proc/sys/fs/binfmt_misc/WSLInterop ] \
+       || [ -n "${WSL_INTEROP:-}" ]; then
       HOST_CLASS="wsl2"
       HOST_VIRT="wsl2"
     else

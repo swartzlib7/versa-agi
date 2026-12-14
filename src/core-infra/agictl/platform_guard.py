@@ -27,8 +27,11 @@ def detect_host_class() -> dict:
 
     is_wsl = bool(os.environ.get("WSL_DISTRO_NAME")) or _proc_version_is_wsl()
     if is_wsl:
+        # The kernel name stays when Windows programs are switched off for the
+        # machine; the two interop marks may not (ui_lib.sh kernel_is_wsl2).
         wsl2 = (
-            os.path.exists("/proc/sys/fs/binfmt_misc/WSLInterop")
+            "wsl2" in platform.release().lower()
+            or os.path.exists("/proc/sys/fs/binfmt_misc/WSLInterop")
             or bool(os.environ.get("WSL_INTEROP"))
         )
         return {

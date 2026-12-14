@@ -6,6 +6,30 @@ All notable changes to this project are documented here. This changelog follows 
 
 From 3.5.24 on, each heading is the Versa AGi product version, the same number `agictl --version` and the installer show. Entries up to 0.15.0 used a separate milestone number.
 
+## [3.15.2] — 2026-12-14
+
+### Lifeline
+
+#### Fixed
+- **Agents work again after 3.15.1** — In 3.15.1 every Lifeline pass stopped before it reached an agent, so no agent was started, no script task ran, and nobody was woken for a message or a due task. The log showed "Lifeline fired" each minute and nothing else. Update to 3.15.2; your Chief Orchestrator Agent then tells you from when to when nothing ran and what was waiting.
+- **A pass that stops says so** — If a Lifeline pass ever stops on an error again, the Lifeline log gets a line naming where: `ERROR: Lifeline stopped at line …`.
+
+### IDE Mode
+
+#### Fixed
+- **Turning IDE mode on either works or leaves it off** — When the session file could not be made, the agent stayed held with no session to attach to. A failed turn-on now undoes itself and says "IDE mode was not turned on".
+- **The check-in no longer reports "nothing waiting" when it read nothing** — With the mode off, `agictl agent ide tick` returns no message or task counts and says they were not read.
+
+### Windows (WSL)
+
+#### Changed
+- **Agents on Windows know how a page becomes reachable** — An agent that sets up a page or service for your phone or another computer now gives you the port number and asks you to open it in the Versa AGi Installer and Runner (Settings, "Reachable on the Network"). It knows that this is all the network setup a page needs, and it never touches Windows network settings. It is also told that every visitor from the network looks like a program on the machine itself, so anything private on a page needs its own login.
+- **Windows programs and files may be off** — When they are switched off for the machine in the Versa AGi Installer and Runner, agents are told so, say what they need, and do not look for a way around it.
+- **Local AI Server on Windows without mirrored networking** — The page for a server in a WSL you set up yourself now passes the SSH port on with one Windows forward and one firewall rule for your own network. WSL stays in its default network mode, and the inference port is no longer opened: clients use it through the SSH tunnel. Setup prints the same steps.
+
+#### Fixed
+- **A WSL 2 machine with Windows programs switched off is still WSL 2** — It could be taken for WSL 1, and agents were then told not to rely on systemd or Docker.
+
 ## [3.15.1] — 2026-12-13
 
 ### Versa Desktop

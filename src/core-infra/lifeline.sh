@@ -79,6 +79,13 @@ else
   log() { :; }  # no-op
 fi
 
+# A pass that stops on a failing command says so in the log. Cron throws the
+# error text away, so without this line a pass that dies looks like a quiet one:
+# "Lifeline fired" every minute and nothing after it (3.15.1, 2026-12-13: an
+# unescaped backtick in the prompt text ran as a command and stopped every pass
+# for all agents). The trap fires where `set -e` ends the script, nowhere else.
+trap '_lifeline_rc=$?; log "ERROR: Lifeline stopped at line ${LINENO} (exit ${_lifeline_rc}) — this pass did no further work. Report this line to support."' ERR
+
 # ─── Hard OFF gate (agitop LIFELINE toggle) ──────────
 # Present = operator disabled Lifeline. Blocks CRON, Fetch/--force,
 # and File Monitor invokes — not only the crontab line.
@@ -1222,17 +1229,11 @@ $(cat "${TASK_PROTOCOL}")"
 
     # Host runtime rules — scoped to the detected host_class (native hosts do
     # not need WSL guidance and vice versa; irrelevant rules waste tokens).
+    # The text is in ui_lib.sh (host_runtime_rules), with its test.
     HOST_CLASS_RULES=""
-    case "${HOST_CLASS}" in
-      wsl2)
-        HOST_CLASS_RULES="- wsl2: Prefer developing *inside* WSL. Do not propose nested Vagrant/VirtualBox as the default. If a full VM is required, prefer a Windows-side hypervisor workflow over nesting inside WSL.
-- Project files: prefer the Linux filesystem home/workspace; avoid heavy I/O on /mnt/c unless necessary." ;;
-      wsl1)
-        HOST_CLASS_RULES="- wsl1: Avoid assuming full systemd/Docker compatibility; keep guidance conservative.
-- Project files: prefer the Linux filesystem home/workspace; avoid heavy I/O on /mnt/c unless necessary." ;;
-      *)
-        HOST_CLASS_RULES="- native_linux: OK to recommend apt, systemd services, Vagrant/VirtualBox, or containers for isolation." ;;
-    esac
+    if declare -F host_runtime_rules >/dev/null; then
+      HOST_CLASS_RULES="$(host_runtime_rules "${HOST_CLASS}" "${WINDOWS_INTEROP}")"
+    fi
 
     CYCLE_PARAMS_CONTENT="## ── CYCLE PARAMETERS ──
 
@@ -1245,7 +1246,7 @@ $(cat "${TASK_PROTOCOL}")"
 - **Timezone**: ${SYSTEM_TZ}. Every time you are shown is in this zone, and every time you give to \`agictl\` (for example \`--due-date \"YYYY-MM-DD HH:MM\"\`) is read in this zone. Do not convert to UTC and do not add an offset. The current date/time arrives in your wake prompt.
 - **SSH key**: ~/.ssh/versa_agi_ed25519 (public: ~/.ssh/versa_agi_ed25519.pub). For first-time git project assignments, send the public key to the Primary User for deploy key setup.
 - **Message addressing**: Address EVERY part of EACH new message. Satisfy requests in a SINGLE message. Long-form content, code and commands → a Markdown file in your workspace, attached with \`--markdown <path>\`; never in the message text.
-- **Efficiency**: Be decisive. Avoid lengthy monologues. Execute multiple tool actions concurrently when possible. Write every message in your own language; a person of another language gets it through a translated mode (`translate`, `speak_translated`), unless your Primary User asked you to write in a particular language.
+- **Efficiency**: Be decisive. Avoid lengthy monologues. Execute multiple tool actions concurrently when possible. Write every message in your own language; a person of another language gets it through a translated mode (\`translate\`, \`speak_translated\`), unless your Primary User asked you to write in a particular language.
 
 ## HOST RUNTIME ORIENTATION
 - host_class: ${HOST_CLASS}          # native_linux | wsl2 | wsl1 | other

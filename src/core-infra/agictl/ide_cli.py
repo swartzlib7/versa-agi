@@ -137,21 +137,42 @@ def register(agent_group, json_response, waiting=None):
 
         gap = _autonomous_gap()
         banner = gap.get("banner") or ""
+
+        def _undo():
+            """The mode did not come on: put back what this call changed.
+
+            Without this the agent stays held with no seed and no door (found
+            2026-12-14: status `ide`, `tick` saying off, nothing to attach to).
+            A mode that was already on is left on.
+            """
+            if already:
+                return
+            _remove_ide_session_files()
+            _set_status(name, status, row["status_message"])
+            undone = _read_state()
+            undone.pop("last_on", None)
+            _write_state(undone)
+
         rc, gen_err = _run_lifeline_generate(name, banner)
         if rc != 0:
+            _undo()
             json_response(
                 False,
-                error=gen_err or f"lifeline --ide-prompt failed (exit {rc})",
+                error=(gen_err or f"lifeline --ide-prompt failed (exit {rc})")
+                + ("" if already else " IDE mode was not turned on."),
                 ide_file=str(IDE_FILE),
                 **host,
             )
             sys.exit(1)
         if not IDE_FILE.is_file() or IDE_FILE.stat().st_size < 200:
-            json_response(False, error="Seed file missing or too small after generate")
+            _undo()
+            json_response(False, error="Seed file missing or too small after generate"
+                          + ("" if already else ". IDE mode was not turned on."))
             sys.exit(1)
         door_err = _install_agents_door()
         if door_err:
-            json_response(False, error=door_err)
+            _undo()
+            json_response(False, error=door_err + ("" if already else " IDE mode was not turned on."))
             sys.exit(1)
 
         identity = _pu_identity_path()
@@ -309,6 +330,19 @@ def register(agent_group, json_response, waiting=None):
             payload["notice"] = notice
         if found["error"]:
             payload["warning"] = found["error"]
+        if not mode_on:
+            # Off means nothing was read: the empty lists are not a count.
+            payload["messages"] = None
+            payload["tasks_due"] = None
+            payload["next_task_due"] = None
+            half = bool(row) and (row["status"] or "").strip() == IDE_STATUS
+            payload["warning"] = (
+                "Messages and tasks were not read: IDE mode is off."
+                if not half else
+                "Messages and tasks were not read. The agent's status is 'ide' but there is no session "
+                f"file ({IDE_FILE}): the mode did not come on properly. The Primary User runs "
+                f"`sudo agictl agent ide off {name}`, then turns it on again."
+            )
         json_response(True, **payload)
 
     @ide.group("loop")

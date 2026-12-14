@@ -875,7 +875,7 @@ if [ "${TOPOLOGY}" != "server" ]; then
     _TUNNEL_SERVICE="versa-agi-tunnel"
 
     # Network preflight — fail early when the host is not on the LAN at all
-    # (common with WSL servers: wrong IP, host asleep, mirrored net/firewall missing).
+    # (common with WSL servers: wrong IP, host asleep, port forward or firewall rule missing).
     info "Checking network reachability to ${_TUNNEL_HOST} (SSH port 22)..."
     _ssh_port_ok=false
     if command -v nc &>/dev/null; then
@@ -891,12 +891,12 @@ if [ "${TOPOLOGY}" != "server" ]; then
       echo "  Common causes when the server is WSL on Windows:"
       echo "    1. Wrong/stale Windows LAN IP — on Windows run: ipconfig"
       echo "       (use the Wi-Fi/Ethernet IPv4, not a 172.x WSL address)"
-      echo "    2. Mirrored networking not enabled — on Windows PowerShell:"
-      echo '         notepad $env:USERPROFILE\.wslconfig'
-      echo "         # [wsl2] / networkingMode=mirrored  then: wsl --shutdown"
-      echo "    3. Windows Firewall blocking SSH — Admin PowerShell:"
-      echo "         New-NetFirewallRule -DisplayName 'Versa AGi Inference (SSH)' \\"
-      echo "           -Direction Inbound -Protocol TCP -LocalPort 22 -Action Allow"
+      echo "    2. Windows does not pass port 22 on to WSL — Admin PowerShell on the server PC:"
+      echo "         netsh interface portproxy show v4tov4"
+      echo "         netsh interface portproxy add v4tov4 listenaddress=<PC-IP> listenport=22 connectaddress=127.0.0.1 connectport=22"
+      echo "       (<PC-IP> is the IPv4 address from ipconfig; after it changed, delete the old forward and add it again)"
+      echo "    3. Windows Firewall blocking SSH — Admin PowerShell, one line:"
+      echo "         New-NetFirewallRule -DisplayName 'Versa AGi Server SSH' -Direction Inbound -Protocol TCP -LocalPort 22 -Action Allow -Profile Private,Domain -RemoteAddress LocalSubnet"
       echo "    4. sshd not running inside WSL — on the server:"
       echo "         sudo service ssh start && sudo ss -tlnp | grep ':22'"
       echo "    5. Host offline / different subnet (this client is on $(ip -4 route show default 2>/dev/null | awk '{print $3}' | head -1 || echo '?') gateway)"

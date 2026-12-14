@@ -422,12 +422,48 @@ class TestCommands(unittest.TestCase):
         self.status = "idle"
         self.waiting = {"messages": [{"display_name": "x", "created_at": ""}], "tasks": [], "next_task": None}
         code, out = self.run_cli("tick")
-        self.assertEqual((out["mode"], out["do"], out["messages"]["unread"]), ("off", "stop", 0))
+        self.assertEqual((out["mode"], out["do"]), ("off", "stop"))
+        # Off means nothing was read: no count that could be taken for "nothing waiting".
+        self.assertIsNone(out["messages"])
+        self.assertIsNone(out["tasks_due"])
+        self.assertIn("were not read", out["warning"])
         self.assertIsNone(self.stored_loop())
 
     def test_a_missing_seed_counts_as_off(self):
         self.seed.unlink()
         self.assertEqual(self.run_cli("tick")[1]["mode"], "off")
+
+    def test_a_half_on_mode_is_named(self):
+        # Status `ide` with no session file: the mode did not come on properly (found 2026-12-14).
+        self.seed.unlink()
+        self.waiting = {"messages": [{"display_name": "x", "created_at": ""}], "tasks": [], "next_task": None}
+        code, out = self.run_cli("tick")
+        self.assertEqual(out["mode"], "off")
+        self.assertIsNone(out["messages"])
+        self.assertIn("did not come on properly", out["warning"])
+        self.assertIn("sudo agictl agent ide off coa", out["warning"])
+
+    def test_on_that_fails_leaves_the_mode_off(self):
+        # The session file could not be made: the status goes back, no seed, no door, no last_on.
+        self.status = "idle"
+        self.seed.unlink()
+        door = Path(self.tmp.name) / "AGENTS.md"
+        written = []
+        with patch.object(ide_cli.os, "geteuid", return_value=0), \
+             patch.object(ide_cli, "detect_host_class", return_value={"host_class": "native_linux", "host_virt": "none"}), \
+             patch.object(ide_cli, "_provision_ssh", return_value=None), \
+             patch.object(ide_cli, "_autonomous_gap", return_value={}), \
+             patch.object(ide_cli, "_run_lifeline_generate", return_value=(127, "translate: command not found")), \
+             patch.object(ide_cli, "_set_status", lambda name, status, message: written.append(status)), \
+             patch.object(ide_cli, "AGENTS_DOOR", door), \
+             patch.object(ide_cli, "AGENTS_STRAY", Path(self.tmp.name) / "stray.md"):
+            code, out = self.run_cli("on", caller="")
+        self.assertEqual(code, 1)
+        self.assertIn("IDE mode was not turned on", out["error"])
+        self.assertEqual(written, ["ide", "idle"])
+        self.assertFalse(self.seed.exists())
+        self.assertFalse(door.exists())
+        self.assertNotIn("last_on", json.loads(self.state.read_text(encoding="utf-8")))
 
     def test_on_message_is_not_counted(self):
         self.run_cli("loop", "start", "--every", "15", "--idle-ticks", "3")

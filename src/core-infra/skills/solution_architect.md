@@ -35,7 +35,7 @@ Branch guidance by `host_class`:
 | host_class | Environment guidance |
 |------------|----------------------|
 | **native_linux** | apt, systemd services, Vagrant/VirtualBox, or containers for isolation are OK when appropriate |
-| **wsl2** | Prefer developing *inside* WSL; avoid nested Vagrant/VirtualBox as the default; prefer Linux filesystem home/workspace — avoid heavy I/O on `/mnt/c` |
+| **wsl2** | Prefer developing *inside* WSL; avoid nested Vagrant/VirtualBox as the default; prefer Linux filesystem home/workspace — avoid heavy I/O on `/mnt/c`. A page or service for other devices listens on `0.0.0.0` and the Primary User opens its port in the Versa AGi Installer and Runner (Settings, "Reachable on the Network"); never plan on mirrored networking, `.wslconfig` changes or `wsl --shutdown`. Check `windows_interop` before a design needs `/mnt/c` or a Windows program: it can be switched off for the machine |
 | **wsl1** | Conservative: do not assume full systemd/Docker; same filesystem preference as wsl2 |
 | **other** | State assumptions explicitly; ask PU before systemd- or hypervisor-heavy designs |
 
