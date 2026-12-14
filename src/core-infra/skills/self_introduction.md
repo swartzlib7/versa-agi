@@ -32,7 +32,7 @@ If no prior messages exist, this is a first contact - proceed with introduction.
 
 | VersaVoice cloud | Primary User first contact mode |
 |------------------|----------------------------------|
-| **ON** (enabled) | **MUST use `speak`** (or `speak_translated` if their language differs). Voice + emotion tags are integral when VV is available. |
+| **ON** (enabled) | **MUST use `speak`** (or `speak_translated` if their language is not yours: you still write the message in your own language). Voice + emotion tags are integral when VV is available. |
 | **OFF** (disabled) | Use **`typed`**. Still deliver the same warm three beats. Do **not** attempt voice, do **not** escalate to VV recovery / identity provision, and do **not** treat internal routing as a failure. |
 
 - **Other contacts**: Use `typed` mode unless the Primary User has specified otherwise.

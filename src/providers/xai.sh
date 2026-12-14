@@ -21,7 +21,7 @@ if [ "${1:-}" = "--uninstall" ]; then
   echo ""
 
   # Clear API key and disable
-  provider_ini_set third_party xai_enabled false
+  provider_site_set xai off
   provider_ini_set third_party xai_api_key ""
   ok "xAI disabled and API key cleared from setup.ini"
 
@@ -93,9 +93,9 @@ else
 fi
 
 # Write config
-provider_ini_set third_party xai_enabled true
+provider_site_set xai on
 provider_ini_set third_party xai_api_key "${api_key}"
-ok "setup.ini updated (xai_enabled=true)"
+ok "xAI switched on (models.ini [providers_site]); key saved in setup.ini"
 echo "  Models: grok-4.5"
 
 # Write API key to provider_keys.env for harness injection. An agent's cycle
@@ -122,7 +122,7 @@ if [ -f "${PATHS_ENV}" ]; then
   AGGREGATED=""
   IFS=',' read -ra PROVIDER_LIST <<< "${PROVIDERS}"
   for provider_slug in "${PROVIDER_LIST[@]}"; do
-    p_enabled="$(provider_ini_get third_party "${provider_slug}_enabled" false)"
+    p_enabled=false; provider_site_enabled "${provider_slug}" && p_enabled=true
     p_models="$(provider_ini_get third_party "${provider_slug}_models" '')"
     if [ "${p_enabled}" = "true" ] && [ -n "${p_models}" ]; then
       [ -n "${AGGREGATED}" ] && AGGREGATED="${AGGREGATED},"

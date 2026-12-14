@@ -21,7 +21,7 @@ if [ "${1:-}" = "--uninstall" ]; then
   echo ""
 
   # Clear API key and disable
-  provider_ini_set third_party anthropic_enabled false
+  provider_site_set anthropic off
   provider_ini_set third_party anthropic_api_key ""
   ok "Anthropic disabled and API key cleared from setup.ini"
 
@@ -37,7 +37,7 @@ if [ "${1:-}" = "--uninstall" ]; then
     AGGREGATED=""
     IFS=',' read -ra PROVIDER_LIST <<< "${PROVIDERS}"
     for provider_slug in "${PROVIDER_LIST[@]}"; do
-      p_enabled="$(provider_ini_get third_party "${provider_slug}_enabled" false)"
+      p_enabled=false; provider_site_enabled "${provider_slug}" && p_enabled=true
       p_models="$(provider_ini_get third_party "${provider_slug}_models" '')"
       if [ "${p_enabled}" = "true" ] && [ -n "${p_models}" ]; then
         [ -n "${AGGREGATED}" ] && AGGREGATED="${AGGREGATED},"
@@ -111,9 +111,9 @@ else
 fi
 
 # Write config
-provider_ini_set third_party anthropic_enabled true
+provider_site_set anthropic on
 provider_ini_set third_party anthropic_api_key "${api_key}"
-ok "setup.ini updated (anthropic_enabled=true)"
+ok "Anthropic switched on (models.ini [providers_site]); key saved in setup.ini"
 echo "  Models: claude-opus-4-8, claude-sonnet-4-6"
 
 # Write API key to provider_keys.env for harness injection
@@ -137,7 +137,7 @@ if [ -f "${PATHS_ENV}" ]; then
   AGGREGATED=""
   IFS=',' read -ra PROVIDER_LIST <<< "${PROVIDERS}"
   for provider_slug in "${PROVIDER_LIST[@]}"; do
-    p_enabled="$(provider_ini_get third_party "${provider_slug}_enabled" false)"
+    p_enabled=false; provider_site_enabled "${provider_slug}" && p_enabled=true
     p_models="$(provider_ini_get third_party "${provider_slug}_models" '')"
     if [ "${p_enabled}" = "true" ] && [ -n "${p_models}" ]; then
       [ -n "${AGGREGATED}" ] && AGGREGATED="${AGGREGATED},"

@@ -96,6 +96,82 @@ provider_ini_set() {
   done
 }
 
+# ─── Provider switch ────────────────────────────────
+# A provider's on/off switch is its name in models.ini [providers_site]
+# `enabled = a,b`. It is not kept in setup.ini, whose [third_party] section
+# holds keys only (setup.ini.stock; state_coa_first_login.md COA-MDL-17).
+
+# Usage: provider_site_enabled <slug> [models.ini]
+# Exit 0 when the provider is switched on. Without a file: the installed
+# models.ini, or the one beside setup.sh when nothing is installed yet.
+provider_site_enabled() {
+  local slug="$1" file="${2:-}"
+  if [ -z "${file}" ]; then
+    file="/etc/versa-agi/models.ini"
+    [ -f "${file}" ] || file="${SCRIPT_DIR}/models.ini"
+  fi
+  [ -n "${slug}" ] && [ -f "${file}" ] || return 1
+  awk -v slug="${slug}" '
+    /^\[providers_site\]/ { s=1; next }
+    /^\[/ { s=0 }
+    s && /^[[:space:]]*enabled[[:space:]]*=/ {
+      v=$0; sub(/^[^=]*=/, "", v)
+      m=split(v, parts, ",")
+      for (i=1; i<=m; i++) { p=parts[i]; gsub(/[[:space:]]/, "", p); if (p==slug) found=1 }
+    }
+    END { exit found ? 0 : 1 }
+  ' "${file}" 2>/dev/null
+}
+
+# Usage: provider_site_set <slug> on|off [models.ini ...]
+# Switches the provider on or off. Without files: the installed models.ini
+# and the one beside setup.sh, each where it exists. Every `enabled` line of
+# the section becomes one line; other lines are kept; owner and mode stay.
+provider_site_set() {
+  local slug="$1" want="$2"
+  shift 2 || return 0
+  local -a files=("$@")
+  if [ "${#files[@]}" -eq 0 ]; then
+    files=("/etc/versa-agi/models.ini" "${SCRIPT_DIR}/models.ini")
+  fi
+  local file csv tmp has
+  [ -n "${slug}" ] || return 0
+  for file in "${files[@]}"; do
+    [ -f "${file}" ] && [ -w "${file}" ] || continue
+    if ! grep -q '^\[providers_site\]' "${file}" 2>/dev/null; then
+      [ "${want}" = "on" ] && printf '\n[providers_site]\nenabled = %s\n' "${slug}" >> "${file}"
+      continue
+    fi
+    csv="$(awk -v slug="${slug}" -v want="${want}" '
+      /^\[providers_site\]/ { s=1; next }
+      /^\[/ { s=0 }
+      s && /^[[:space:]]*enabled[[:space:]]*=/ {
+        v=$0; sub(/^[^=]*=/, "", v)
+        m=split(v, parts, ",")
+        for (i=1; i<=m; i++) {
+          p=parts[i]; gsub(/[[:space:]]/, "", p)
+          if (p=="" || (p in seen)) continue
+          seen[p]=1
+          if (p==slug && want!="on") continue
+          out=out (n++ ? "," : "") p
+        }
+      }
+      END { if (want=="on" && !(slug in seen)) out=out (n ? "," : "") slug; print out }
+    ' "${file}")"
+    has="$(awk '/^\[providers_site\]/{s=1;next} /^\[/{s=0} s && /^[[:space:]]*enabled[[:space:]]*=/{n++} END{print n+0}' "${file}")"
+    tmp="$(mktemp)" || continue
+    if awk -v csv="${csv}" -v has="${has}" '
+      /^\[providers_site\]/ { print; s=1; if (!has) print "enabled = " csv; next }
+      /^\[/ { s=0; print; next }
+      s && /^[[:space:]]*enabled[[:space:]]*=/ { if (!done) { print "enabled = " csv; done=1 } next }
+      { print }
+    ' "${file}" > "${tmp}"; then
+      cat "${tmp}" > "${file}"   # keep owner/mode of the live file
+    fi
+    rm -f "${tmp}"
+  done
+}
+
 # ─── Paths ──────────────────────────────────────────
 PATHS_ENV="${PATHS_ENV:-/etc/versa-agi/paths.env}"
 

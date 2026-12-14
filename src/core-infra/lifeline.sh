@@ -274,7 +274,11 @@ monitor_runaway() {
     # left by an earlier cycle cannot trip it.
     if [ -n "${heartbeat_file}" ] && [ "${stall_limit}" -gt 0 ] 2>/dev/null; then
       local now beat age
-      now=$(date +%s)
+      # The same clock reading as the sleep check above, never a second one:
+      # a sleep that began between two readings was missed by the first and
+      # counted in full by the second, and a quiet cycle was stopped as
+      # stalled (HS-T3). With one reading the sleep is seen at the next poll.
+      now="${poll_now}"
       beat=$(stat -c %Y "${heartbeat_file}" 2>/dev/null || echo 0)
       [ "${beat}" -lt "${started}" ] 2>/dev/null && beat="${started}"
       [ "${beat}" -lt "${resumed}" ] 2>/dev/null && beat="${resumed}"
@@ -1241,7 +1245,7 @@ $(cat "${TASK_PROTOCOL}")"
 - **Timezone**: ${SYSTEM_TZ}. Every time you are shown is in this zone, and every time you give to \`agictl\` (for example \`--due-date \"YYYY-MM-DD HH:MM\"\`) is read in this zone. Do not convert to UTC and do not add an offset. The current date/time arrives in your wake prompt.
 - **SSH key**: ~/.ssh/versa_agi_ed25519 (public: ~/.ssh/versa_agi_ed25519.pub). For first-time git project assignments, send the public key to the Primary User for deploy key setup.
 - **Message addressing**: Address EVERY part of EACH new message. Satisfy requests in a SINGLE message. Long-form content, code and commands → a Markdown file in your workspace, attached with \`--markdown <path>\`; never in the message text.
-- **Efficiency**: Be decisive. Avoid lengthy monologues. Execute multiple tool actions concurrently when possible. Consider the recipient's language.
+- **Efficiency**: Be decisive. Avoid lengthy monologues. Execute multiple tool actions concurrently when possible. Write every message in your own language; a person of another language gets it through a translated mode (`translate`, `speak_translated`), unless your Primary User asked you to write in a particular language.
 
 ## HOST RUNTIME ORIENTATION
 - host_class: ${HOST_CLASS}          # native_linux | wsl2 | wsl1 | other

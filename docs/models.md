@@ -4,9 +4,10 @@ Operator page for catalog layers, first-login COA assign, and Import. Local add/
 
 ## First login (follow this order)
 
-1. **Accept the VersaVoice connection request** in the mobile app. The welcome message needs that accepted connection.
-2. Open **agitop** (`sudo agitop`). First login opens **COA Setup**. Pick a Recommended model and press **Set COA model** (that button also saves any typed keys).
-3. Wait for the first pulse (CRON) or run `sudo /home/watchdog/core-infra/lifeline.sh --force`.
+1. Open **agitop** (`sudo agitop`). First login opens **COA Setup**. Pick a Recommended model and press **Set COA model** (that button also saves any typed keys).
+2. Wait for the first pulse (CRON) or run `sudo /home/watchdog/core-infra/lifeline.sh --force`.
+
+Setup connects the Chief agent to you in VersaVoice AI, so there is no connection request to accept before its welcome message. If setup ends with a tip that the Chief agent is waiting for you to accept its request, accept it in the app first.
 
 Until a catalog model is assigned, COA is held (`invalid_config`, empty model). It stays protected; Lifeline does not spawn or auto-freeze overdue work. Clearing the COA model re-applies the hold.
 

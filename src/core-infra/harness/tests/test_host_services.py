@@ -680,7 +680,13 @@ class TestMonitorAliveAndSleep(unittest.TestCase):
         script = (
             f"log() {{ echo \"LOG $*\" >> '{paths['log']}'; }}\n"
             f"pkill() {{ echo \"PKILL $*\" >> '{paths['log']}'; }}\n"
-            f"date() {{ if [ \"${{1:-}}\" = \"+%s\" ]; then cat '{paths['clock']}'; else command date \"$@\"; fi; }}\n"
+            # The clock the monitor reads. A file `clock.jump` makes the next
+            # reading the old time and every later one the new time: the
+            # machine slept right after that reading.
+            f"date() {{ if [ \"${{1:-}}\" = \"+%s\" ]; then "
+            f"if [ -f '{paths['clock']}.jump' ]; then cat '{paths['clock']}'; "
+            f"mv '{paths['clock']}.jump' '{paths['clock']}'; else cat '{paths['clock']}'; fi; "
+            f"else command date \"$@\"; fi; }}\n"
             + _shell_function(_read(LIFELINE), "monitor_runaway")
             + f"monitor_runaway '{paths['result']}' agi-x '{name}' 100000 2048 "
               f"'{paths['heartbeat']}' {stall_limit} '{paths['alive']}'\n"
@@ -735,6 +741,28 @@ class TestMonitorAliveAndSleep(unittest.TestCase):
         time.sleep(0.3)
         self.assertFalse(os.path.exists(stall))
         self._set_clock(paths, 9120)   # 120 s after wake with no heartbeat: a stall
+        self.assertTrue(self._wait(lambda: os.path.exists(stall)))
+        self.assertIn("no heartbeat for 120s (limit 100s)", _read(stall))
+
+    def test_a_sleep_that_starts_in_the_middle_of_a_check_is_not_a_stall(self):
+        # HS-T3. The monitor read the clock twice in one check: once to see
+        # whether the machine slept, once for the heartbeat's age. A sleep
+        # between the two readings was missed by the first and counted in
+        # full by the second, so a quiet cycle was stopped as stalled.
+        import time
+        paths, stall = self._start(stall_limit=100)
+        time.sleep(0.3)
+        with open(paths["clock"] + ".jump", "w") as handle:
+            handle.write("9000")           # the reading after the next one is an hour on
+        self.assertTrue(self._wait(lambda: os.path.exists(paths["log"]) and "the machine slept" in _read(paths["log"])),
+                        "the next check sees the sleep")
+        time.sleep(0.3)
+        self.assertFalse(os.path.exists(stall), "4,000 s without a heartbeat, but asleep")
+        self.assertNotIn("STALL", _read(paths["log"]))
+        self._set_clock(paths, 9050)       # steps of under 70 s, or the step reads as another sleep
+        time.sleep(0.3)
+        self.assertFalse(os.path.exists(stall))
+        self._set_clock(paths, 9120)       # 120 s after wake with no heartbeat: a stall
         self.assertTrue(self._wait(lambda: os.path.exists(stall)))
         self.assertIn("no heartbeat for 120s (limit 100s)", _read(stall))
 

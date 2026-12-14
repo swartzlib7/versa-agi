@@ -63,6 +63,7 @@ from privilege_guard import (  # noqa: E402
 from identity import provision_identity, further_agent_last_name, rename_further_agents
 from comms import fetch_inbox, send_message, mark_message_processed, build_attachments
 import message_attachments
+import message_language
 from model_hf_ingest import (
     CLASS_VLM,
     HfIngestError,
@@ -8051,7 +8052,8 @@ def provider_update(slug, label, cls, enabled, no_sync):
         do_sync=not no_sync)
 
 
-# Third-party slugs that have matching setup.ini keys ({slug}_enabled / {slug}_api_key).
+# Third-party slugs that have a matching setup.ini key ({slug}_api_key). Their
+# on/off switch is models.ini [providers_site], not a setup.ini line.
 _THIRD_PARTY_SETUP_SLUGS = frozenset({"xai", "openai", "anthropic", "openrouter"})
 
 
@@ -8163,10 +8165,10 @@ def _live_import_coa_key(provider, model_id):
 
 
 def _activate_third_party_on_key(slug, updated_files=None, errors=None):
-    """Setting a third-party API key implies enable — keep setup.ini + models.ini aligned.
+    """Setting a third-party API key implies enable: the provider is switched on
+    in models.ini [providers_site], the one place its switch is kept.
 
-    Import buttons (``model source providers``) gate on setup.ini ``{slug}_enabled``
-    for OpenRouter and on models.ini enabled for other providers. Historically
+    Historically
     ``system set-key`` / the API Keys modal only wrote the key, so a freshly keyed
     OpenRouter never appeared as a Model source until Step 9d or a manual enable.
     """
@@ -11796,6 +11798,9 @@ def message_conversation_context(sub_account, sponsor_uid, injection_mode, agent
         cp["date_of_birth"] = cp.get("date_of_birth") or pu.get("dateOfBirth")
         cp["abilities"] = cp.get("abilities") or json.dumps(pu.get("abilities", []))
 
+    # The agent's own language: `[agent] language` at setup, English unless set.
+    own_language = str((config.get("identity") or {}).get("language") or "en")
+
     # ── Profile block builder ──
     def _build_profile_block(uid, name, label):
         """Generate a PROFILE block with communication directives."""
@@ -11847,10 +11852,17 @@ def message_conversation_context(sub_account, sponsor_uid, injection_mode, agent
                 pass
         # Auto-generated communication directives
         directives = []
-        if lang and lang != "en":
-            directives.append(f"Communicate in {lang}. Translate if needed.")
+        if lang and message_language.languages_differ(own_language, lang):
+            # COMMS-LANG-01: the agent writes in its own language and VersaVoice AI
+            # translates, unless the Primary User asked for a language.
+            directives.append(
+                f"Their language is {lang}; yours is {own_language}. Write to them in your own language "
+                f"and send with --mode translate (text) or --mode speak_translated (voice): "
+                f"VersaVoice AI translates for them. Write in {lang} yourself only if the "
+                f"Primary User told you to."
+            )
         elif lang:
-            directives.append("Communicate in English.")
+            directives.append(f"Communicate in {'English' if message_language.base_language(lang) == 'en' else lang}.")
         if country:
             directives.append(
                 f"Dialect origin is {country} (where they learned the language — not country of residence)."
@@ -14649,7 +14661,10 @@ def identity():
 
 @identity.command()
 @click.argument("agent_user")
-@click.option("--token", required=True, help="VersaVoice API token")
+@click.option("--token", default=None,
+              help="VersaVoice API token. Under sudo use --token-stdin: sudo records every command line it runs")
+@click.option("--token-stdin", "token_from_stdin", is_flag=True,
+              help="Read the VersaVoice API token from standard input (one line), not from the command line")
 @click.option("--first-name", required=True)
 @click.option("--last-name", required=True)
 @click.option("--language", default="en")
@@ -14670,13 +14685,27 @@ def identity():
     help="Update run: if the bound sub-account is gone and no match is found, "
          "stop instead of registering a new identity.",
 )
-def provision(agent_user, token, first_name, last_name, language, country, voice,
+def provision(agent_user, token, token_from_stdin, first_name, last_name, language, country, voice,
               install_email, agent_key, update_run):
     """Resolve or create a VersaVoice Sub-Account.
 
     Only protected agents (COA, watchdog) can register VersaVoice identities.
     Sub-agents communicate via 'agictl message internal' — no VV account needed.
+
+    The token comes as --token, or on standard input with --token-stdin. `sudo`
+    records every command line it runs, so a token given as an argument stays in
+    the machine's journal; with --token-stdin it does not (SETUP-TOK-04).
     """
+    if token_from_stdin:
+        if token is not None:
+            json_response(False, error="Give the token on standard input (--token-stdin) or as --token, not both.")
+            sys.exit(1)
+        # One line: a password line `sudo -S` read before it is already gone.
+        token = sys.stdin.readline().strip()
+    if not (token or "").strip():
+        json_response(False, error="No token given. Use --token-stdin and send it on standard input, or pass --token.")
+        sys.exit(1)
+    token = token.strip()
     # Guard: sub-agents cannot register VV identities
     caller = get_agent_name()
     try:

@@ -6,7 +6,7 @@ All notable changes to this project are documented here. This changelog follows 
 
 From 3.5.24 on, each heading is the Versa AGi product version, the same number `agictl --version` and the installer show. Entries up to 0.15.0 used a separate milestone number.
 
-## [Unreleased]
+## [3.15.1] — 2026-12-13
 
 ### Versa Desktop
 
@@ -21,9 +21,30 @@ From 3.5.24 on, each heading is the Versa AGi product version, the same number `
 - **The Super overlay shows what is on each screen** — Under Windows, the box is now divided into a block for each screen attached. Each block holds that screen's apps: the one showing there, with its name in bold, and the minimized ones, which stay with the screen they were last on. Click a tile to show the app on its screen, or drag it onto another screen's block to show it there. The tiles keep the order the apps were started in and no longer move about as you open apps. A screen with no apps says so in the middle of its own block.
 
 #### Fixed
+- **An app that asks for your password was closed** — Clicking Install in Software Install closed the app, and nothing was installed. The same happened to any app in the centre box that asked for the administrator password. The app now stays open behind the password form and comes back when you have answered.
 - **Calculator on another screen** — Calculator opened on a second screen had no tile in the Super overlay, and dragging its tile to another screen opened a second, empty Calculator. It now has its tile under the screen it is on, and moving it to another screen takes it there with its number.
 - **A file dragged to an app on another screen** — A file dragged from an app on one screen (Files on a monitor) to an app on another (a browser on the laptop's screen) never arrived. It now drops there.
 - **An app's own question as a tab** — A question an app asks in a small window of its own (Cursor's and VS Code's "delete this file?") opened as a tab of the app. It now opens over the app, as a dialog.
+
+### Setup and updates
+
+#### Fixed
+- **Your VersaVoice API token is no longer written to the system journal** — Setup and every update passed the token to a command in a way the computer records. It is now passed without being recorded. Lines from earlier runs leave the journal as it rotates.
+- **An update no longer says it "healed" your providers** — Every update printed a "Healed" line for each provider with a key, and a line saying the settings were out of step with the keys, when nothing was wrong. A provider is now switched on or off in one place only, and an update says so only when it actually switched one on.
+- **A provider without a key is no longer switched on** — Setup and updates treated an empty key as a key, so a provider you never set up could show as switched on. A provider you see switched on without a key can be switched off in agitop.
+
+#### Changed
+- **No connection request to accept after setup** — Setup registered the Chief agent with your own VersaVoice API token, and you then had to accept a connection request from it in the app before it could write to you. The Chief agent is now connected to you as setup registers it, and the app tells you so. A Chief agent still waiting from an earlier install is connected at the next update. Agents you add later still send a request. Needs the VersaVoice AI service of 12 December 2026 or later. The "Accept the Connection Request" step is gone from the end of setup.
+- **Old provider switch lines leave `setup.ini`** — Lines such as `xai_enabled=true` did nothing and are removed at the next update, which says how many it removed. Your keys stay where they are.
+
+### Agents
+
+#### Changed
+- **Agents write in their own language; VersaVoice AI translates** — An agent could read that a person speaks another language and write its message in that language itself, however well or badly its model knows it. An agent now writes in its own language (English, unless you set another at setup). To a person of another language the message goes out as translated text or translated voice, so the VersaVoice AI app does the translation, in their language and dialect, and they can open the original. If you tell an agent to write to you or to someone in a particular language, it does.
+- **A new agent is connected to you with no request to accept** — An agent you add on your machine is connected to you in VersaVoice AI as it is created, and the app tells you so. This is between your agents and you only: to reach anyone else, an agent still sends a connection request that the person accepts.
+
+#### Fixed
+- **A sleep is not taken for a stalled agent** — If the computer went to sleep at one exact moment of the check that watches a working agent, the agent was stopped as stalled when the computer woke. The time asleep is no longer counted, whenever the sleep begins.
 
 ## [3.15.0] — 2026-12-12
 

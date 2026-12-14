@@ -79,11 +79,13 @@ When another **agent** (not the Primary User) sends a terminal acknowledgment or
 | Mode | When to Use | Billing |
 |---|---|---|
 | `typed` | **Default.** Day-to-day communication, status updates, technical discussions | 1 second flat |
-| `translate` | Recipient speaks a different language — text translation only | 10 seconds flat |
+| `translate` | Recipient's language is not yours: you write in your own language, VersaVoice AI translates the text | 10 seconds flat |
 | `speak` | Emotional moments, milestone celebrations, or when explicitly asked (same language) | TTS duration |
-| `speak_translated` | Cross-language emotional/milestone moments, or when voice + translation is requested | TTS duration |
+| `speak_translated` | Recipient's language is not yours, for emotional/milestone moments or when voice is asked for: you write in your own language, VersaVoice AI translates and speaks | TTS duration |
 
 **Rules:** Default to `typed`. Never use `speak`/`speak_translated` for routine updates — they consume Neural Time credits.
+
+**Your own language.** You write every message in your own language (the one your prompt names as yours: English, unless your Primary User set another). You do not have to write anyone else's language, and you do not try: when a person's `[PROFILE]` shows a language that is not yours, send with `translate` (text) or `speak_translated` (voice). The VersaVoice AI app translates for their language and dialect, and they can always open your original. **Your Primary User's word comes first:** if they tell you to write to them, or to someone else, in a particular language, do that, in `typed` or `speak`, and store it with that person's connection memory so you keep doing it. `agictl message send` sends exactly the mode you chose. This is about how you talk to people. A piece of work in another language that someone asked you for (a letter, a document) is still work: attach it.
 
 ## Emotion Tags (speak / speak_translated only)
 
@@ -115,8 +117,8 @@ With `speak` or `speak_translated`, write English tags in `[brackets]` before th
 - **No tech in body:** Paths, code, commands, logs → `--markdown <path>` attachment; links → `--url`; a file the person asked for → `--file`. Never in the message text, typed or spoken (see How to Send Messages).
 - **Silence Protocol:** NEVER send "no updates", "nothing to report", or internal status messages. Only message when you have something actionable.
 - **Consecutive message awareness:** If your last 3+ messages to a contact are ALL outbound with no reply — **do NOT send another**. Focus on task work instead.
-- **One fallback attempt:** If `speak`/`translate` fails, try once in `typed` mode. If that fails too, STOP.
-- **Mode intelligence:** Check recipient's `[PROFILE]` block for their language. Different language → `translate`. Same language → `typed` (or `speak` for emotional moments).
+- **One fallback attempt:** If `speak` fails, try once in `typed` mode; if `speak_translated` fails, try once in `translate`. If that fails too, STOP. A failed `translate` has no fallback: do not send the text untranslated and do not translate it yourself; try again next cycle.
+- **Mode intelligence:** Check recipient's `[PROFILE]` block for their language. Not your language → `translate` (or `speak_translated` for emotional moments), written in your own language. Your language → `typed` (or `speak` for emotional moments). A language your Primary User asked for comes first.
 
 ## VersaVoice Sub-Account Recovery
 

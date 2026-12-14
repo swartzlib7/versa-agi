@@ -36,6 +36,9 @@ Thumbs.db
 # Local config dirs
 .versavoiceai
 
+# The commit message for the next release (utility/run_deploy_versa_agi.sh)
+/release/
+
 Sensitive configuration (may contain API keys)
 setup.ini
 src/setup.ini

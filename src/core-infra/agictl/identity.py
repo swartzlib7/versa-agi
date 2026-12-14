@@ -182,6 +182,83 @@ def _should_reuse_config_id(resolved_key: str, bound_key: str | None) -> bool:
     return (bound_key or "").strip() == (resolved_key or "").strip()
 
 
+def _listed_sub(account_data: dict | None, sub_id: str) -> dict | None:
+    """The sponsor's sub-account with this id, as GET /account lists it."""
+    if not account_data or not sub_id:
+        return None
+    subs = account_data.get("subAccounts") or account_data.get("connections") or []
+    for sub in subs:
+        if (sub.get("subAccountId") or sub.get("uid")) == sub_id:
+            return sub
+    return None
+
+
+def _registration_body(first_name: str, last_name: str, language: str, country: str,
+                       voice: str, agent_key: str, install_email: str) -> dict:
+    """What POST /accounts/register is sent for this agent."""
+    # VersaVoice chromosome: XY = male, XX = female (legacy X / Y still accepted by the API).
+    chromosome_map = {"female": "XX", "male": "XY", "reflective": "Reflective"}
+    voice_selection_map = {"female": "female", "male": "male", "reflective": None}
+    body = {
+        "firstName": first_name,
+        "lastName": last_name,
+        "spokenLanguage": language,
+        "countryOfBirth": country if country != "" else None,
+        "chromosome": chromosome_map.get(voice, "XX"),
+        "voiceSelection": voice_selection_map.get(voice, "female"),
+        "role": None,
+        "abilities": [],
+        "agiAgentKey": agent_key,
+    }
+    if install_email:
+        body["agiInstallEmail"] = install_email
+    # Bare call sign without parentheses for telemetry
+    bare = last_name.strip("()")
+    if bare and bare != last_name:
+        body["agiCallSign"] = bare
+    return body
+
+
+def _connect_waiting_agent(token: str, sub_id: str, account_data: dict | None,
+                           reg_body: dict) -> bool:
+    """Ask VersaVoice AI to connect an agent whose request was never accepted.
+
+    VersaVoice AI connects a Versa AGi agent to its Primary User as it registers,
+    with no connection request to accept: the Primary User typed their own API
+    token into setup. Registering again with the same install email and agent key
+    returns the same sub-account, and connects it if it was still waiting.
+    The call is made only when the account VersaVoice AI lists under this id
+    carries that same email and key, so it can never create a second account.
+    True when the answer says this sub-account is now active.
+    """
+    key = (reg_body.get("agiAgentKey") or "").strip()
+    email = _normalize_install_email(reg_body.get("agiInstallEmail"))
+    if not key or not email:
+        return False
+    sub = _listed_sub(account_data, sub_id)
+    if not sub:
+        return False
+    sub_email = _normalize_install_email(
+        sub.get("agiInstallEmail") or sub.get("agi_install_email")
+    )
+    sub_key = (sub.get("agiAgentKey") or sub.get("agi_agent_key") or "").strip()
+    if sub_email != email or sub_key != key:
+        return False
+    result = api_request("/accounts/register", token, method="POST", body=reg_body)
+    if not result:
+        return False
+    same = (result.get("subAccountId") or result.get("uid")) == sub_id
+    return same and result.get("status") == "active"
+
+
+def _say_connected(first_name: str, last_name: str, owner: str) -> None:
+    to = owner if owner and owner != "unknown" else "the API token's owner"
+    console.print(
+        f"[bold green]'{first_name} {last_name}' is connected to {to} in VersaVoice AI.[/bold green] "
+        f"There is no connection request to accept."
+    )
+
+
 def _sync_display_name(token: str, sub_id: str, first_name: str, last_name: str) -> bool:
     """PATCH first/last when reusing an account under a new call sign.
 
@@ -390,6 +467,17 @@ def provision_identity(
                 if "versavoice" in config_data:
                     config_data["versavoice"]["sub_account_id"] = None
                     config_data["versavoice"]["status"] = None
+            elif pending and _connect_waiting_agent(
+                token, existing_id, account_data,
+                _registration_body(first_name, last_name, language, country,
+                                   voice, resolved_key, norm_email),
+            ):
+                _say_connected(first_name, last_name, _token_owner(account_data))
+                _write_identity(
+                    existing_id, "active", config_data, config_file, agents_db,
+                    first_name, last_name, language, country, voice, agent_user,
+                )
+                return True
             elif pending:
                 console.print(
                     f"[bold yellow]Sub-account {existing_id} is waiting for "
@@ -438,11 +526,26 @@ def provision_identity(
         account_data, first_name, last_name, norm_email, resolved_key
     )
 
+    reg_body = _registration_body(
+        first_name, last_name, language, country, voice, resolved_key, norm_email
+    )
+
     if match_id:
         console.print(f"Found existing VersaVoice account: {match_id}")
+        match_status = "active"
+        waiting = (_listed_sub(account_data, match_id) or {}).get("status") == "pending"
+        if waiting and _connect_waiting_agent(token, match_id, account_data, reg_body):
+            _say_connected(first_name, last_name, owner)
+        elif waiting:
+            match_status = "registered"
+            console.print(
+                f"[bold yellow]Sub-account {match_id} is waiting for {owner} to accept "
+                f"its connection request in VersaVoice AI.[/bold yellow] The agent cannot "
+                f"interact externally until the request is accepted."
+            )
         _sync_display_name(token, match_id, first_name, last_name)
         _write_identity(
-            match_id, "active", config_data, config_file, agents_db,
+            match_id, match_status, config_data, config_file, agents_db,
             first_name, last_name, language, country, voice, agent_user,
         )
         return True
@@ -460,32 +563,10 @@ def provision_identity(
         )
         return False
 
-    # Map voice preference to VersaVoice API fields
-    # VersaVoice chromosome: XY = male, XX = female (legacy X / Y still accepted by the API).
-    chromosome_map = {"female": "XX", "male": "XY", "reflective": "Reflective"}
-    voice_selection_map = {"female": "female", "male": "male", "reflective": None}
-    chromosome = chromosome_map.get(voice, "XX")
-    voice_selection = voice_selection_map.get(voice, "female")
-
-    console.print(f"Registering new sub-account: {first_name} {last_name} (chromosome: {chromosome})...")
-    reg_body = {
-        "firstName": first_name,
-        "lastName": last_name,
-        "spokenLanguage": language,
-        "countryOfBirth": country if country != "" else None,
-        "chromosome": chromosome,
-        "voiceSelection": voice_selection,
-        "role": None,
-        "abilities": [],
-        "agiAgentKey": resolved_key,
-    }
-    if norm_email:
-        reg_body["agiInstallEmail"] = norm_email
-    # Bare call sign without parentheses for telemetry
-    bare = last_name.strip("()")
-    if bare and bare != last_name:
-        reg_body["agiCallSign"] = bare
-
+    console.print(
+        f"Registering new sub-account: {first_name} {last_name} "
+        f"(chromosome: {reg_body['chromosome']})..."
+    )
     reg_result = api_request("/accounts/register", token, method="POST", body=reg_body)
     if not reg_result:
         console.print("[bold red]Registration failed — no response from API.[/bold red]")
@@ -497,10 +578,19 @@ def provision_identity(
         return False
 
     reused = bool(reg_result.get("reused"))
+    # VersaVoice AI connects an agent to its Primary User as it registers; its
+    # answer then says "active". An answer without that still means a request.
+    connected = reg_result.get("status") == "active"
     if reused:
         console.print(f"Reused existing sub-account (server idempotent): {new_id}")
         _sync_display_name(token, new_id, first_name, last_name)
         status = "active"
+        if connected and reg_result.get("autoAccepted"):
+            _say_connected(first_name, last_name, owner)
+    elif connected:
+        console.print(f"Registered new sub-account: {new_id}")
+        status = "active"
+        _say_connected(first_name, last_name, owner)
     else:
         console.print(f"Registered new sub-account: {new_id}")
         status = "registered"

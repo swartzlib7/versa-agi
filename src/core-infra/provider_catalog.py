@@ -125,8 +125,8 @@ def provider_configured(slug: str, providers: dict | None = None) -> tuple[bool,
     """True when the provider has a usable API key (Import / Models API gating).
 
     Import buttons key off the API key only. Runtime routing still requires the
-    provider registry ``enabled`` flag (and setup.ini ``{slug}_enabled`` for
-    migrate) — those are separate from "can we call this provider's Models API?".
+    provider to be switched on (models.ini ``[providers_site]``), which is
+    separate from "can we call this provider's Models API?".
     """
     if slug not in ALL_PROVIDERS:
         return False, f"Unsupported provider '{slug}'"

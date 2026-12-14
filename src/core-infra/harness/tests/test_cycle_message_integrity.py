@@ -135,7 +135,11 @@ class TestConversationContextMemory(unittest.TestCase):
             )
         blob = self._blob()
         self.assertIn("[PROFILE: Nadia Roux (CONNECTION)]", blob)
-        self.assertIn("Communicate in fr.", blob)
+        # COMMS-LANG-01: the agent writes in its own language and sends translated.
+        self.assertIn("Their language is fr; yours is en. Write to them in your own language", blob)
+        self.assertIn("only if the Primary User told you to.", blob)
+        self.assertIn("--mode translate", blob)
+        self.assertNotIn("Communicate in fr", blob)
         self.assertIn("[MEMORY for Nadia Roux]", blob)
         self.assertIn("Preferences: introduced by Steve", blob)
         self.assertIn("[CONNECTION: Nadia Roux (new-uid) — no earlier messages]", blob)

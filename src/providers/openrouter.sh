@@ -40,7 +40,7 @@ if [ "${1:-}" = "--uninstall" ]; then
   echo "  ─── OpenRouter Provider — Uninstall ────────"
   echo ""
 
-  provider_ini_set third_party openrouter_enabled false
+  provider_site_set openrouter off
   provider_ini_set third_party openrouter_api_key ""
   ok "OpenRouter disabled and API key cleared from setup.ini"
 
@@ -54,7 +54,7 @@ if [ "${1:-}" = "--uninstall" ]; then
     AGGREGATED=""
     IFS=',' read -ra PROVIDER_LIST <<< "${PROVIDERS}"
     for provider_slug in "${PROVIDER_LIST[@]}"; do
-      p_enabled="$(provider_ini_get third_party "${provider_slug}_enabled" false)"
+      p_enabled=false; provider_site_enabled "${provider_slug}" && p_enabled=true
       p_models="$(provider_ini_get third_party "${provider_slug}_models" '')"
       if [ "${p_enabled}" = "true" ] && [ -n "${p_models}" ]; then
         [ -n "${AGGREGATED}" ] && AGGREGATED="${AGGREGATED},"
@@ -128,9 +128,9 @@ else
   ok "OpenRouter API key loaded from setup.ini"
 fi
 
-provider_ini_set third_party openrouter_enabled true
+provider_site_set openrouter on
 provider_ini_set third_party openrouter_api_key "${api_key}"
-ok "setup.ini updated (openrouter_enabled=true)"
+ok "OpenRouter switched on (models.ini [providers_site]); key saved in setup.ini"
 echo "  Models: ${OPENROUTER_MODELS}"
 
 if [ -f "${INFERENCE_ENV}" ]; then
@@ -152,7 +152,7 @@ if [ -f "${PATHS_ENV}" ]; then
   AGGREGATED=""
   IFS=',' read -ra PROVIDER_LIST <<< "${PROVIDERS}"
   for provider_slug in "${PROVIDER_LIST[@]}"; do
-    p_enabled="$(provider_ini_get third_party "${provider_slug}_enabled" false)"
+    p_enabled=false; provider_site_enabled "${provider_slug}" && p_enabled=true
     p_models="$(provider_ini_get third_party "${provider_slug}_models" '')"
     if [ "${p_enabled}" = "true" ] && [ -n "${p_models}" ]; then
       [ -n "${AGGREGATED}" ] && AGGREGATED="${AGGREGATED},"

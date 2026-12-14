@@ -19,7 +19,7 @@
   </p>
   <p>
     <!-- VERSION -->
-    <img src="https://img.shields.io/badge/version-3.15.0-FF9800" alt="Versa AGi version 3.15.0">
+    <img src="https://img.shields.io/badge/version-3.15.1-FF9800" alt="Versa AGi version 3.15.1">
     <!-- /VERSION -->
   </p>
   <p align="center">
@@ -178,9 +178,12 @@ OrbStack / WSL: `~/.versa-agi/` is the **Linux** home (`/home/<you>`), not macOS
 
 ### After install (this order)
 
-1. Accept the VersaVoice **connection request**
-2. `sudo agitop` — first-login **Set COA model**
-3. First pulse (CRON or `lifeline.sh --force`)
+1. `sudo agitop` — first-login **Set COA model**
+2. First pulse (CRON or `lifeline.sh --force`)
+
+Setup connects the Chief agent to you in VersaVoice AI: there is no connection request to accept. Agents you add later are connected to you the same way. To reach anyone else, an agent sends a connection request.
+
+Agents write in their own language (English unless you set another). A person of another language gets the message through VersaVoice AI's translated text or translated voice. Tell an agent to write to someone in a particular language and it will.
 
 An update never changes an agent's model. COA Setup opens again only when the COA's model cannot run, and every model change is recorded (`grep '\[MODEL\]' /var/log/versa-agi-lifeline.log`).
 

@@ -11,7 +11,7 @@ sudo agictl identity provision <agent_name> \
   --language en --country "United States" --voice female
 ```
 
-Accept the new connection request in the VersaVoice app afterward.
+The Chief agent is connected as it registers. For any other agent, accept the new connection request in the VersaVoice app afterward.
 
 ## System package requests
 

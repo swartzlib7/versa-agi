@@ -21,7 +21,7 @@ if [ "${1:-}" = "--uninstall" ]; then
   echo ""
 
   # Clear API key and disable
-  provider_ini_set third_party openai_enabled false
+  provider_site_set openai off
   provider_ini_set third_party openai_api_key ""
   ok "OpenAI disabled and API key cleared from setup.ini"
 
@@ -38,7 +38,7 @@ if [ "${1:-}" = "--uninstall" ]; then
     AGGREGATED=""
     IFS=',' read -ra PROVIDER_LIST <<< "${PROVIDERS}"
     for provider_slug in "${PROVIDER_LIST[@]}"; do
-      p_enabled="$(provider_ini_get third_party "${provider_slug}_enabled" false)"
+      p_enabled=false; provider_site_enabled "${provider_slug}" && p_enabled=true
       p_models="$(provider_ini_get third_party "${provider_slug}_models" '')"
       if [ "${p_enabled}" = "true" ] && [ -n "${p_models}" ]; then
         [ -n "${AGGREGATED}" ] && AGGREGATED="${AGGREGATED},"
@@ -112,9 +112,9 @@ else
 fi
 
 # Write config
-provider_ini_set third_party openai_enabled true
+provider_site_set openai on
 provider_ini_set third_party openai_api_key "${api_key}"
-ok "setup.ini updated (openai_enabled=true)"
+ok "OpenAI switched on (models.ini [providers_site]); key saved in setup.ini"
 echo "  Models: gpt-5.5-2026-04-23, gpt-5.4-2026-03-05, gpt-5.4-mini-2026-03-17"
 
 # Write API key to provider_keys.env for harness injection
@@ -138,7 +138,7 @@ if [ -f "${PATHS_ENV}" ]; then
   AGGREGATED=""
   IFS=',' read -ra PROVIDER_LIST <<< "${PROVIDERS}"
   for provider_slug in "${PROVIDER_LIST[@]}"; do
-    p_enabled="$(provider_ini_get third_party "${provider_slug}_enabled" false)"
+    p_enabled=false; provider_site_enabled "${provider_slug}" && p_enabled=true
     p_models="$(provider_ini_get third_party "${provider_slug}_models" '')"
     if [ "${p_enabled}" = "true" ] && [ -n "${p_models}" ]; then
       [ -n "${AGGREGATED}" ] && AGGREGATED="${AGGREGATED},"

@@ -117,6 +117,13 @@ if [ -f "${AGENTS_DB}" ]; then
 fi
 
 # ─── Step 5: Update setup.ini ──────────────────────
+# Switch the four providers off where their switch is kept: models.ini
+# [providers_site] (the installed file and the one beside setup.sh).
+source "${SCRIPT_DIR}/providers/_common.sh"
+for _slug in xai openai anthropic openrouter; do
+  provider_site_set "${_slug}" off
+done
+
 # Update both source (master) and deployed (runtime) copies.
 _INI_FILES=()
 if [ -f "${SCRIPT_DIR}/setup.ini" ]; then
@@ -127,10 +134,8 @@ if [ -f "/etc/versa-agi/setup.ini" ] && [ "/etc/versa-agi/setup.ini" != "${SCRIP
 fi
 
 for SETUP_INI in "${_INI_FILES[@]}"; do
-  sed -i '/^\[third_party\]/,/^\[/{s/^xai_enabled=.*/xai_enabled=false/}' "${SETUP_INI}"
-  sed -i '/^\[third_party\]/,/^\[/{s/^openai_enabled=.*/openai_enabled=false/}' "${SETUP_INI}"
-  sed -i '/^\[third_party\]/,/^\[/{s/^anthropic_enabled=.*/anthropic_enabled=false/}' "${SETUP_INI}"
-  sed -i '/^\[third_party\]/,/^\[/{s/^openrouter_enabled=.*/openrouter_enabled=false/}' "${SETUP_INI}"
+  # The retired <provider>_enabled lines (kept in setup.ini until 3.15.0).
+  sed -i -E '/^\[third_party\]/,/^\[/{/^(xai|openai|anthropic|openrouter)_enabled[[:space:]]*=/d}' "${SETUP_INI}"
   # Clear API keys from setup.ini for security
   sed -i '/^\[third_party\]/,/^\[/{s/^xai_api_key=.*/xai_api_key=/}' "${SETUP_INI}"
   sed -i '/^\[third_party\]/,/^\[/{s/^openai_api_key=.*/openai_api_key=/}' "${SETUP_INI}"

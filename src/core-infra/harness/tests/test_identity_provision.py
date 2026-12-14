@@ -37,7 +37,9 @@ from identity import (  # noqa: E402
     SHARED_COA_AGENT_KEY,
     _api_unavailable,
     _bound_agent_key,
+    _connect_waiting_agent,
     _find_sub_account,
+    _registration_body,
     _should_reuse_config_id,
     derive_sentinel_agent_key,
     provision_identity,
@@ -292,6 +294,271 @@ class TestProvisionApiStatus(unittest.TestCase):
             self.assertFalse(self._provision())
         self.assertFalse(self._registered())
         self.assertEqual(self.written, [])
+
+
+class TestAgentConnectedAsItRegisters(unittest.TestCase):
+    """VersaVoice AI connects a Versa AGi agent to its Primary User as it registers.
+
+    The Primary User typed their own API token into setup, so there is no
+    connection request to accept: for the Chief agent or an agent created later.
+    """
+
+    BOUND = "bound-uid"
+    SENTINEL_KEY = "coa-s-0123456789ab"
+
+    def setUp(self) -> None:
+        self.calls: list[tuple[str, str]] = []
+        self.bodies: list[dict] = []
+        self.written: list[tuple[str, str]] = []
+        self.said: list[str] = []
+        self.responses: dict[tuple[str, str], tuple[object, int]] = {}
+        self.bound: str | None = None
+        self.error_code = ""
+
+        def agents(*a, **k):
+            # A run closes its connection, so each run gets its own.
+            conn = sqlite3.connect(":memory:")
+            conn.execute("CREATE TABLE agents (name TEXT, os_user TEXT)")
+            conn.execute("INSERT INTO agents VALUES ('coa', 'coa')")
+            conn.execute("INSERT INTO agents VALUES ('patrick', 'patrick')")
+            return conn
+
+        patches = [
+            mock.patch.object(identity.os.path, "exists", return_value=True),
+            mock.patch.object(identity.db_connect, "connect_compat", side_effect=agents),
+            mock.patch("builtins.open", side_effect=self._open),
+            mock.patch.object(identity, "api_request", side_effect=self._api),
+            mock.patch.object(identity, "last_error_code", side_effect=lambda: self.error_code),
+            mock.patch.object(identity, "_sync_display_name"),
+            mock.patch.object(
+                identity, "_write_identity",
+                side_effect=lambda sub_id, status, *a, **k: self.written.append((sub_id, status)),
+            ),
+            mock.patch.object(
+                identity.console, "print",
+                side_effect=lambda *a, **k: self.said.append(" ".join(str(x) for x in a)),
+            ),
+        ]
+        for p in patches:
+            p.start()
+            self.addCleanup(p.stop)
+
+    def _open(self, *a, **k):
+        config = json.dumps({"versavoice": {"sub_account_id": self.bound}})
+        return mock.mock_open(read_data=config)()
+
+    def _api(self, endpoint, token, method="GET", body=None, with_status=False):
+        self.calls.append((method, endpoint))
+        if body is not None:
+            self.bodies.append(body)
+        result, status = self.responses.get((method, endpoint), (None, 404))
+        return (result, status) if with_status else result
+
+    def _provision(self, agent="coa", key="coa", email="pu@example.com", update=False) -> bool:
+        return provision_identity(
+            agent, "tok", "Versa", "(abc123)", "en", "", "female",
+            "/fake/agents.db", install_email=email, agent_key=key, update=update,
+        )
+
+    def _registrations(self) -> int:
+        return self.calls.count(("POST", "/accounts/register"))
+
+    def _text(self) -> str:
+        return "\n".join(self.said)
+
+    def _listed(self, **over) -> dict:
+        sub = {
+            "subAccountId": self.BOUND, "status": "pending",
+            "agiInstallEmail": "pu@example.com", "agiAgentKey": "coa",
+            "firstName": "Versa", "lastName": "(abc123)",
+        }
+        sub.update(over)
+        return {"displayName": "Owner", "subAccounts": [sub]}
+
+    # ── which agent ──
+
+    def test_the_registration_body_is_what_it_was(self) -> None:
+        body = _registration_body("Versa", "(abc123)", "en", "", "male", "coa", "pu@example.com")
+        self.assertEqual(body, {
+            "firstName": "Versa", "lastName": "(abc123)", "spokenLanguage": "en",
+            "countryOfBirth": None, "chromosome": "XY", "voiceSelection": "male",
+            "role": None, "abilities": [], "agiAgentKey": "coa",
+            "agiInstallEmail": "pu@example.com", "agiCallSign": "abc123",
+        })
+        plain = _registration_body("Pat", "Harbor", "af", "ZA", "reflective", "patrick", "")
+        self.assertEqual(plain["chromosome"], "Reflective")
+        self.assertIsNone(plain["voiceSelection"])
+        self.assertEqual(plain["countryOfBirth"], "ZA")
+        self.assertNotIn("agiInstallEmail", plain)
+        self.assertNotIn("agiCallSign", plain)
+
+    # ── a new installation ──
+
+    def test_a_new_chief_agent_is_connected_and_nothing_is_asked(self) -> None:
+        self.responses[("GET", "/account")] = ({"displayName": "Owner", "subAccounts": []}, 200)
+        self.responses[("POST", "/accounts/register")] = (
+            {"subAccountId": "new-uid", "status": "active", "autoAccepted": True}, 201,
+        )
+        self.assertTrue(self._provision())
+        self.assertEqual(self.written, [("new-uid", "active")])
+        self.assertIn("is connected to Owner", self._text())
+        self.assertIn("no connection request to accept", self._text())
+        self.assertNotIn("Attention Primary User", self._text())
+        self.assertEqual(self.bodies[-1]["agiAgentKey"], "coa")
+
+    def test_a_sentinel_chief_agent_is_connected_too(self) -> None:
+        self.responses[("GET", "/account")] = ({"displayName": "Owner", "subAccounts": []}, 200)
+        self.responses[("POST", "/accounts/register")] = (
+            {"subAccountId": "s-uid", "status": "active", "autoAccepted": True}, 201,
+        )
+        self.assertTrue(self._provision(key=self.SENTINEL_KEY))
+        self.assertEqual(self.written, [("s-uid", "active")])
+        self.assertNotIn("Attention Primary User", self._text())
+
+    def test_a_versavoice_that_still_sends_a_request_is_still_reported(self) -> None:
+        """VersaVoice AI before this rule answers "pending": the request is real."""
+        self.responses[("GET", "/account")] = ({"displayName": "Owner", "subAccounts": []}, 200)
+        self.responses[("POST", "/accounts/register")] = (
+            {"subAccountId": "new-uid", "status": "pending"}, 201,
+        )
+        self.assertTrue(self._provision())
+        self.assertEqual(self.written, [("new-uid", "registered")])
+        self.assertIn("Attention Primary User", self._text())
+        self.assertIn("sent to Owner", self._text())
+        self.assertNotIn("is connected to", self._text())
+
+    def test_an_answer_with_no_status_is_a_request(self) -> None:
+        self.responses[("GET", "/account")] = ({"subAccounts": []}, 200)
+        self.responses[("POST", "/accounts/register")] = ({"subAccountId": "new-uid"}, 201)
+        self.assertTrue(self._provision())
+        self.assertEqual(self.written, [("new-uid", "registered")])
+        self.assertIn("Attention Primary User", self._text())
+
+    def test_an_agent_created_later_is_connected_too(self) -> None:
+        self.responses[("GET", "/account")] = ({"displayName": "Owner", "subAccounts": []}, 200)
+        self.responses[("POST", "/accounts/register")] = (
+            {"subAccountId": "p-uid", "status": "active", "autoAccepted": True}, 201,
+        )
+        self.assertTrue(self._provision(agent="patrick", key=None))
+        self.assertEqual(self.bodies[-1]["agiAgentKey"], "patrick")
+        self.assertEqual(self.written, [("p-uid", "active")])
+        self.assertIn("no connection request to accept", self._text())
+        self.assertNotIn("Attention Primary User", self._text())
+
+    def test_its_request_is_still_reported_where_versavoice_sends_one(self) -> None:
+        self.responses[("GET", "/account")] = ({"displayName": "Owner", "subAccounts": []}, 200)
+        self.responses[("POST", "/accounts/register")] = (
+            {"subAccountId": "p-uid", "status": "pending"}, 201,
+        )
+        self.assertTrue(self._provision(agent="patrick", key=None))
+        self.assertEqual(self.written, [("p-uid", "registered")])
+        self.assertIn("Attention Primary User", self._text())
+
+    # ── a Chief agent left waiting by an earlier installation ──
+
+    def test_a_waiting_chief_agent_is_connected_by_the_next_run(self) -> None:
+        self.bound = self.BOUND
+        self.error_code = "api_account_pending"
+        self.responses[("GET", f"/accounts/{self.BOUND}")] = (None, 403)
+        self.responses[("GET", "/account")] = (self._listed(), 200)
+        self.responses[("POST", "/accounts/register")] = (
+            {"subAccountId": self.BOUND, "status": "active", "reused": True,
+             "autoAccepted": True}, 200,
+        )
+        self.assertTrue(self._provision(update=True))
+        self.assertEqual(self._registrations(), 1)
+        self.assertEqual(self.written, [(self.BOUND, "active")])
+        self.assertIn("is connected to Owner", self._text())
+        self.assertNotIn("waiting for", self._text())
+
+    def test_it_keeps_waiting_where_versavoice_still_holds_the_request(self) -> None:
+        self.bound = self.BOUND
+        self.error_code = "api_account_pending"
+        self.responses[("GET", f"/accounts/{self.BOUND}")] = (None, 403)
+        self.responses[("GET", "/account")] = (self._listed(), 200)
+        self.responses[("POST", "/accounts/register")] = (
+            {"subAccountId": self.BOUND, "status": "pending", "reused": True}, 200,
+        )
+        self.assertTrue(self._provision(update=True))
+        self.assertEqual(self.written, [(self.BOUND, "registered")])
+        self.assertIn("waiting for Owner", self._text())
+
+    def test_no_second_account_can_come_from_asking(self) -> None:
+        """Asked only when the listed account has this email and this key."""
+        self.bound = self.BOUND
+        self.error_code = "api_account_pending"
+        self.responses[("GET", f"/accounts/{self.BOUND}")] = (None, 403)
+        self.responses[("POST", "/accounts/register")] = (
+            {"subAccountId": "another-uid", "status": "active"}, 201,
+        )
+        cases = [
+            ("another email", self._listed(agiInstallEmail="other@example.com"), "pu@example.com"),
+            ("no email on the account", self._listed(agiInstallEmail=None), "pu@example.com"),
+            ("no email on this install", self._listed(), ""),
+            ("another key", self._listed(agiAgentKey=self.SENTINEL_KEY), "pu@example.com"),
+            ("not listed", {"displayName": "Owner", "subAccounts": []}, "pu@example.com"),
+        ]
+        for name, listing, email in cases:
+            with self.subTest(name):
+                self.calls.clear()
+                self.written.clear()
+                self.responses[("GET", "/account")] = (listing, 200)
+                self.assertTrue(self._provision(email=email, update=True))
+                self.assertEqual(self._registrations(), 0)
+                self.assertEqual(self.written, [(self.BOUND, "registered")])
+
+    def test_an_answer_for_another_account_is_not_taken_as_connected(self) -> None:
+        self.responses[("POST", "/accounts/register")] = (
+            {"subAccountId": "another-uid", "status": "active"}, 201,
+        )
+        body = _registration_body("Versa", "(abc123)", "en", "", "female", "coa", "pu@example.com")
+        self.assertFalse(_connect_waiting_agent("tok", self.BOUND, self._listed(), body))
+        self.responses[("POST", "/accounts/register")] = (None, 503)
+        self.assertFalse(_connect_waiting_agent("tok", self.BOUND, self._listed(), body))
+
+    def test_a_waiting_agent_created_later_is_connected_too(self) -> None:
+        self.responses[("POST", "/accounts/register")] = (
+            {"subAccountId": self.BOUND, "status": "active", "reused": True, "autoAccepted": True}, 200,
+        )
+        body = _registration_body("Pat", "(abc123)", "en", "", "female", "patrick", "pu@example.com")
+        listing = self._listed(agiAgentKey="patrick")
+        self.assertTrue(_connect_waiting_agent("tok", self.BOUND, listing, body))
+        self.assertEqual(self._registrations(), 1)
+
+    def test_an_agent_with_no_key_or_no_install_email_is_never_asked_for(self) -> None:
+        listing = self._listed(agiAgentKey="patrick")
+        no_email = _registration_body("Pat", "(abc123)", "en", "", "female", "patrick", "")
+        self.assertFalse(_connect_waiting_agent("tok", self.BOUND, listing, no_email))
+        no_key = _registration_body("Pat", "(abc123)", "en", "", "female", "", "pu@example.com")
+        self.assertFalse(_connect_waiting_agent("tok", self.BOUND, self._listed(agiAgentKey=""), no_key))
+        self.assertEqual(self._registrations(), 0)
+
+    def test_a_waiting_chief_agent_found_by_the_scan_is_connected(self) -> None:
+        """A reinstall: no id in the config, the account is found in the listing."""
+        self.responses[("GET", "/account")] = (self._listed(), 200)
+        self.responses[("POST", "/accounts/register")] = (
+            {"subAccountId": self.BOUND, "status": "active", "reused": True,
+             "autoAccepted": True}, 200,
+        )
+        self.assertTrue(self._provision())
+        self.assertEqual(self._registrations(), 1)
+        self.assertEqual(self.written, [(self.BOUND, "active")])
+        self.assertIn("is connected to Owner", self._text())
+
+    def test_a_waiting_account_found_by_the_scan_is_recorded_as_waiting(self) -> None:
+        self.responses[("GET", "/account")] = (self._listed(), 200)
+        self.responses[("POST", "/accounts/register")] = (
+            {"subAccountId": self.BOUND, "status": "pending", "reused": True}, 200,
+        )
+        self.assertTrue(self._provision())
+        self.assertEqual(self.written, [(self.BOUND, "registered")])
+        self.assertIn("waiting for Owner", self._text())
+
+    def test_an_active_account_found_by_the_scan_is_not_registered_again(self) -> None:
+        self.responses[("GET", "/account")] = (self._listed(status="active"), 200)
+        self.assertTrue(self._provision())
+        self.assertEqual(self._registrations(), 0)
+        self.assertEqual(self.written, [(self.BOUND, "active")])
 
 
 class TestTokenOwner(unittest.TestCase):

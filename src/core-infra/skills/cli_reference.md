@@ -694,8 +694,10 @@ On a remote inference **Server**, manage local models (Ollama or SYCL) by runnin
 ## 15. identity — VersaVoice Sub-Account Provisioning
 
 ```bash
-agictl identity provision <agent_user> --token TOKEN --first-name NAME --last-name NAME [--language en] [--country ""] [--voice female|male|reflective]
+agictl identity provision <agent_user> --token-stdin --first-name NAME --last-name NAME [--language en] [--country ""] [--voice female|male|reflective]
 ```
+
+> **Token**: sent on standard input (`--token-stdin`, one line), so it is on no command line. `--token TOKEN` is still accepted; under `sudo` it would stay in the machine's journal.
 
 > **Guard**: Only protected agents (COA, watchdog) can provision VV identities. Sub-agents communicate via `agictl message internal` — no VV account needed.
 

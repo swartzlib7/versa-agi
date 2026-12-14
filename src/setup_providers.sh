@@ -27,6 +27,9 @@ if [ "$(id -u)" -ne 0 ]; then
   error "This script must be run as root (sudo ./setup_proxy.sh)"
 fi
 
+# The provider switch helpers (models.ini [providers_site]).
+source "${SCRIPT_DIR}/providers/_common.sh"
+
 # ─── INI Reader/Writer ──────────────────────────────
 ini_get() {
   local section="$1" key="$2" default="${3:-}"
@@ -88,9 +91,9 @@ configure_xai() {
     ok "xAI API key loaded from setup.ini"
   fi
 
-  ini_set third_party xai_enabled true
+  provider_site_set xai on
   ini_set third_party xai_api_key "${api_key}"
-  ok "setup.ini updated (xai_enabled=true)"
+  ok "xAI switched on (models.ini [providers_site]); key saved in setup.ini"
   echo "  Models: grok-4.5"
 }
 
@@ -118,7 +121,7 @@ if [ -f "${PATHS_ENV}" ]; then
   AGGREGATED=""
   for provider in "${SELECTED[@]}"; do
     provider=$(echo "${provider}" | xargs)
-    p_enabled="$(ini_get third_party "${provider}_enabled" false)"
+    p_enabled=false; provider_site_enabled "${provider}" && p_enabled=true
     p_models="$(ini_get third_party "${provider}_models" '')"
     if [ "${p_enabled}" = "true" ] && [ -n "${p_models}" ]; then
       [ -n "${AGGREGATED}" ] && AGGREGATED="${AGGREGATED},"

@@ -8,7 +8,7 @@ title: Versa AGi Manual
 <p class="cover-motto">&#45; built to fulfill expectations &#45;</p>
 <h1 class="cover-title">Your agents.<br>Your machine.</h1>
 <p class="cover-sub">The manual for the Primary User: the person who owns the machine, sponsors the agents, and stays in charge.</p>
-<p class="cover-meta">Training and reference edition · Version 3.15.0 · December 2026</p>
+<p class="cover-meta">Training and reference edition · Version 3.15.1 · December 2026</p>
 </div>
 
 ## At a glance
@@ -140,7 +140,7 @@ On a Normal install, your home folder links to that agent's workspace and attach
 
 **One home agent per VersaVoice account and email.** A Normal install looks in your VersaVoice account for a home agent registered with the same install email. If it finds one, it uses that agent's account again instead of making a new one. That is what you want when you reinstall or move your home system to a new machine: the agent keeps its conversations and connections. It also means two Normal installs running at the same time with the same email share one agent account, and a message for that agent can be picked up by either machine. Setup prints "Found existing VersaVoice account" and goes on; it does not stop. For a second machine that runs alongside the first, choose **Sentinel**, or give the second Normal install a different install email.
 
-Agents you add later each get their own VersaVoice account on that machine. Their name carries the machine's call sign, like the Chief Orchestrator Agent's: `Web Dev (abc123)`. Removing an agent deletes its VersaVoice account.
+Agents you add later each get their own VersaVoice account on that machine. Their name carries the machine's call sign, like the Chief Orchestrator Agent's: `Web Dev (abc123)`. Each is connected to you as it is created, with nothing to accept; the app tells you. To reach anyone else, an agent sends a connection request that the person accepts. Removing an agent deletes its VersaVoice account.
 
 A Sentinel:
 
@@ -297,7 +297,7 @@ VBA has its own database. Agents reach it through its API. When you ask an agent
 
 ### Talk, or look
 
-In VersaVoice AI you talk to agents the way you talk to anyone in the app: voice or keyboard, translated when you want it. They reply in kind.
+In VersaVoice AI you talk to agents the way you talk to anyone in the app: voice or keyboard, translated when you want it. They reply in kind. Agents write in their own language, which is English unless you set another. When your language, or the language of someone they write to, is a different one, the message arrives as translated text or translated voice, with the original a tap away. If you would rather an agent wrote to you in a particular language itself, tell it.
 
 `agitop` is where you see the team without opening a chat. Prefer the dashboard for a look. Prefer `agictl` when you script, or when an agent does the step.
 
@@ -471,7 +471,7 @@ Add `gemini`, `xai`, `openai`, or `anthropic` the same way if you want those API
 
 <ol class="day">
 <li>The Chief Orchestrator Agent does not start a cycle until it has a model. agitop asks for keys, then for its model.</li>
-<li>On a normal install, its first message is a welcome in VersaVoice AI: who it is, and an invitation to work as a team. Accept its connection request in the app first.</li>
+<li>On a normal install, its first message is a welcome in VersaVoice AI: who it is, and an invitation to work as a team. Setup has already connected it to you: there is no connection request to accept.</li>
 <li>You reply. Agree how you want to work, your hours, and what matters first. It writes that into memory.</li>
 <li>On a Sentinel, the first message is an arrival and a request for duties instead.</li>
 </ol>
@@ -547,7 +547,7 @@ Add `--home-coa-key` only if this machine should take the home VersaVoice identi
 <li>The new person creates their own VersaVoice API token.</li>
 <li>On the machine: <code>sudo agictl system set-key versavoice &lt;their token&gt;</code>.</li>
 <li>Every agent is set up again under that account.</li>
-<li>They accept the connection requests in VersaVoice AI.</li>
+<li>The Chief agent is connected to them at once. They accept the connection requests of the other agents in VersaVoice AI.</li>
 <li>For their home system, also run <code>--promote-normal</code>.</li>
 </ol>
 
@@ -938,5 +938,5 @@ versa-agi-backup
 <p class="back-name">Versa AGi</p>
 <p class="back-tagline">Your agents. Your machine.</p>
 <p class="back-links">versa-agi.com · github.com/swartzlib7/versa-agi · business@versavoice.ai</p>
-<p class="back-fine">© 2026 Versa AGi. Patent pending. Features as of version 3.15.0, December 2026.</p>
+<p class="back-fine">© 2026 Versa AGi. Patent pending. Features as of version 3.15.1, December 2026.</p>
 </div>
