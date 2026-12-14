@@ -70,7 +70,7 @@ fi
 
 # Product semver — do not name this VERSION. detect_os / install_acceptance
 # source /etc/os-release which sets Ubuntu's VERSION= (e.g. "24.04.4 LTS …").
-PRODUCT_VERSION="3.15.2"
+PRODUCT_VERSION="3.15.3"
 _VERSION_FILE="${SCRIPT_DIR_EARLY}/core-infra/VERSION"
 if [ -f "${_VERSION_FILE}" ]; then
   PRODUCT_VERSION="$(tr -d '[:space:]' < "${_VERSION_FILE}")"
@@ -2388,6 +2388,9 @@ if [ -f "${IDE_AGENTS_SRC}" ]; then
   chown "${WATCHDOG_USER}:${WATCHDOG_USER}" "${DEPLOYED_CORE_INFRA}/config/AGENTS.md"
   chmod 644 "${DEPLOYED_CORE_INFRA}/config/AGENTS.md"
   ok "IDE door template deployed → ${IDE_AGENTS_TEMPLATE}"
+else
+  # Without it `agictl agent ide on` fails. Say so here, not at the first use.
+  warn "IDE mode rules file missing from this copy (${IDE_AGENTS_SRC}) — IDE mode cannot be turned on until it is there"
 fi
 _IDE_LIVE_DOOR="${DEPLOYED_COA_ENV}/AGENTS.md"
 _IDE_ON=false

@@ -6,6 +6,14 @@ All notable changes to this project are documented here. This changelog follows 
 
 From 3.5.24 on, each heading is the Versa AGi product version, the same number `agictl --version` and the installer show. Entries up to 0.15.0 used a separate milestone number.
 
+## [3.15.3] — 2026-12-14
+
+### IDE Mode
+
+#### Fixed
+- **IDE mode can be turned on again on an install from the public repository** — The rules file IDE mode gives the agent was missing from the published copy, so turning the mode on failed with "IDE door template missing". It is published now. Update, then turn IDE mode on as before.
+- **Setup says when that file is missing** — It used to skip it without a word.
+
 ## [3.15.2] — 2026-12-14
 
 ### Lifeline
