@@ -494,8 +494,11 @@ reply_drafts=false
 # call_model — catalog key from models.ini [catalog_live_call] (call-capable),
 #   whose provider is keyed. Empty = no call tool.
 # voice_model — GPT-Live voice model id on the OpenAI provider.
-# max_minutes — longest call: 5, 10, 15 or 25. The voice says when 5 minutes are
-#   left (calls over 5 minutes), wraps up a minute before, then closes.
+# max_minutes — longest call: 5, 10, 15, 25, 45 or 60. The voice says when 5 minutes
+#   are left (calls over 5 minutes), wraps up a minute before, then closes. A call
+#   never runs past the end of COA's cycle: placed late, it gets the time left, so
+#   45 and 60 need a COA Timeout that leaves room (default 90). 60 closes just
+#   under the hour, the longest one session of the voice service may last.
 # join_timeout_seconds — how long the call rings before it is missed (15–120).
 # narrate_progress — while COA works on a request, speak its short progress lines.
 # calls_per_cycle — calls COA may place in one cycle (1–5).
@@ -507,10 +510,10 @@ reply_drafts=false
 #   (agictl model live-call use). Everything else here is Primary User only.
 call_model=
 voice_model=gpt-live-1
-max_minutes=15
+max_minutes=25
 join_timeout_seconds=45
 narrate_progress=true
-calls_per_cycle=1
+calls_per_cycle=5
 reasoning_effort=auto
 
 [live_chat]

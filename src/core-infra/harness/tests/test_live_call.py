@@ -29,7 +29,7 @@ from harness import live_call as lc
 from live_call_config import LiveCallSettings
 
 SETTINGS = LiveCallSettings(enabled=True, call_model="gemini-3.7-flash", voice_model="gpt-live-1",
-                            max_minutes=15, join_timeout_seconds=45)
+                            max_minutes=15, join_timeout_seconds=45, calls_per_cycle=1)
 
 
 class FakeSocket:
@@ -358,6 +358,20 @@ class TestTurns(unittest.TestCase):
         contents = [e["content"] for e in sock.sent if e["type"] == "session.instructions.append"]
         self.assertEqual(len(contents), 1)
         self.assertIn("Wrap up now", contents[0])
+        session.closed.set()
+
+    def test_a_sixty_minute_call_closes_inside_the_voice_service_limit(self):
+        self.assertEqual(lc.call_seconds(25), 25 * 60)
+        self.assertEqual(lc.call_seconds(45), 45 * 60)
+        self.assertEqual(lc.call_seconds(60), lc.VOICE_SESSION_LIMIT_SECONDS - lc.VOICE_SESSION_MARGIN_SECONDS)
+        clock = FakeClock()
+        sock = FakeSocket()
+        session = lc.LiveSession("sess_60", sock, max_minutes=60, clock=clock)
+        self.assertLess(session.deadline - session.started_at, lc.VOICE_SESSION_LIMIT_SECONDS)
+        clock.now += lc.call_seconds(60) - lc.WRAP_UP_LEAD_SECONDS
+        session.enforce_duration()
+        contents = [e["content"] for e in sock.sent if e["type"] == "session.instructions.append"]
+        self.assertIn("Wrap up now", contents[-1])
         session.closed.set()
 
     def test_phone_hangup_without_sideband_close_ends_call(self):
@@ -1322,10 +1336,28 @@ class TestSanitize(unittest.TestCase):
         ai = AIMessage(content=[{"type": "thinking", "thinking": "secret"}, {"type": "text", "text": "done"}])
         plain = HumanMessage(content="hi")
         out = lc.sanitize_for_call_model([human, ai, plain])
-        self.assertEqual(out[0].content, "look\n[media omitted during call]")
+        self.assertEqual(out[0].content, "look\n" + lc.MEDIA_NOT_SHOWN)
         self.assertEqual(out[1].content, "done")
         self.assertIs(out[2], plain)
         self.assertIsInstance(human.content, list)
+
+    def test_a_picture_viewed_on_the_call_goes_through(self):
+        on_call = HumanMessage(
+            content=[{"type": "text", "text": "view"}, {"type": "image_url", "image_url": "data:new"}],
+            id="view-inject-call",
+        )
+        before = HumanMessage(
+            content=[{"type": "text", "text": "old"}, {"type": "image_url", "image_url": "data:old"}],
+            id="view-inject-cycle",
+        )
+        out = lc.sanitize_for_call_model([before, on_call], keep_ids={"view-inject-call"})
+        self.assertEqual(out[0].content, "old\n" + lc.MEDIA_NOT_SHOWN)
+        self.assertIs(out[1], on_call)
+        self.assertIsInstance(out[1].content, list)
+
+    def test_the_note_says_how_to_see_it_again(self):
+        self.assertIn("agictl_view_image", lc.MEDIA_NOT_SHOWN)
+        self.assertIn("before this call", lc.MEDIA_NOT_SHOWN)
 
 
 if __name__ == "__main__":

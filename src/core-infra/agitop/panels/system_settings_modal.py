@@ -31,7 +31,7 @@ import agent_limits  # noqa: E402
 try:
     from live_call_config import MAX_MINUTES_CHOICES as LIVE_CALL_MINUTES_CHOICES  # noqa: E402
 except Exception:  # keep the tab usable if the shared module cannot load
-    LIVE_CALL_MINUTES_CHOICES = (5, 10, 15, 25)
+    LIVE_CALL_MINUTES_CHOICES = (5, 10, 15, 25, 45, 60)
 
 
 _SETUP_INI_PATHS = [
@@ -180,8 +180,8 @@ def _live_chat_minutes() -> int:
 def _live_call_view() -> dict:
     """Current Live Call settings, picker options, readiness, and last call for the tab."""
     last_row = _live_call_last_row()
-    view = {"enabled": False, "call_model": "", "max_minutes": 15, "join_timeout_seconds": 45,
-            "calls_per_cycle": 1, "narrate_progress": True, "options": [("(none)", "")], "status": "",
+    view = {"enabled": False, "call_model": "", "max_minutes": 25, "join_timeout_seconds": 45,
+            "calls_per_cycle": 5, "narrate_progress": True, "options": [("(none)", "")], "status": "",
             "reasoning_effort": "auto", "reasoning_choices": ("auto", "low", "medium", "high"),
             "last_call": _format_last_call(last_row),
             "last_transcript": _live_call_transcript(last_row)}
@@ -1678,12 +1678,15 @@ class SystemSettingsModal(ModalScreen):
                                 with Vertical(classes="task-field-col"):
                                     yield Static("[#f87171]Calls per cycle (1–5)[/]")
                                     yield Input(
-                                        value=str(live_call_view["calls_per_cycle"]), placeholder="1",
+                                        value=str(live_call_view["calls_per_cycle"]), placeholder="5",
                                         id="input-live-call-per-cycle", type="integer",
                                     )
                             yield Static(
                                 "[dim]With 5 minutes left COA tells you so; a minute before the limit it wraps "
-                                "up and says goodbye. If you don't "
+                                "up and says goodbye. A call never runs past the end of COA's work cycle: "
+                                "placed late, it gets the time left, so 45 and 60 need a COA Timeout that "
+                                "leaves room (Agents → Edit → Timeout). 60 closes just under the hour, the "
+                                "longest the voice service allows. If you don't "
                                 "join in time, COA sends a chat message instead. Calls per cycle: how many "
                                 "times COA may call you in one work cycle.[/]"
                             )
@@ -2038,9 +2041,9 @@ class SystemSettingsModal(ModalScreen):
         """Persist [features] live_call + [live_call] (own Save button)."""
         enabled = self.query_one("#chk-live-call-enabled", Checkbox).value
         call_model = self.query_one("#select-live-call-model", Select).value or ""
-        max_minutes = str(self.query_one("#select-live-call-max-minutes", Select).value or "15")
+        max_minutes = str(self.query_one("#select-live-call-max-minutes", Select).value or "25")
         join_timeout = self.query_one("#input-live-call-join-timeout", Input).value.strip() or "45"
-        per_cycle = self.query_one("#input-live-call-per-cycle", Input).value.strip() or "1"
+        per_cycle = self.query_one("#input-live-call-per-cycle", Input).value.strip() or "5"
         narrate = self.query_one("#chk-live-call-narrate", Checkbox).value
         reasoning = str(self.query_one("#select-live-call-reasoning", Select).value or "auto")
         if enabled and not call_model:

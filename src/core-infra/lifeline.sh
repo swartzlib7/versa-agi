@@ -1020,6 +1020,14 @@ _vv_run_instance_sync() {
   if [ "${_VV_INSTANCE_SYNCED_THIS_TICK}" = "true" ]; then
     return 0
   fi
+  # A pass that only writes the IDE session file sends nothing. It can be
+  # started by a sync that is applying "IDE mode on" from the VersaVoice app,
+  # and a sync inside that sync would wait on the lock the outer one holds
+  # until the session file timed out (state_coa_ide_mode.md IDE-46). The next
+  # minute pass sends the change.
+  if [ "${IDE_GENERATE:-false}" = "true" ]; then
+    return 0
+  fi
   local vv_en
   vv_en=$(sed -n '/^\[versavoice\]/,/^\[/{s/^enabled=//p}' "${SETUP_INI}" 2>/dev/null | head -1 | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')
   if [ "${vv_en:-true}" != "true" ]; then
@@ -1082,6 +1090,10 @@ fi
 # which is a mail signal and stays short. With Sync to VV off nothing is sent.
 _vv_sync_if_changed() {
   if [ "${_VV_INSTANCE_SYNCED_THIS_TICK}" = "true" ]; then
+    return 0
+  fi
+  # Not on a pass that only writes the IDE session file: see _vv_run_instance_sync.
+  if [ "${IDE_GENERATE:-false}" = "true" ]; then
     return 0
   fi
   local vv_en cfg out

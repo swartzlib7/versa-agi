@@ -37,6 +37,11 @@ AT_END_OFF = "off"    # when the loop runs out: close out and turn IDE mode off 
 AT_END_STAY = "stay"  # when the loop runs out: only the loop ends
 AT_END_CHOICES = (AT_END_OFF, AT_END_STAY)
 
+# Where the Primary User turns the mode off. The VersaVoice app's switch is parked
+# (state_coa_ide_mode.md §3.3): when the app shows it, name it here first, as the message
+# is read in the app, often away from the machine.
+OFF_WHERE = "agitop → COA → IDE Integration"
+
 CLOSE_SAY = (
     "Close the session now, without asking: run the close-out in AGENTS.md (awareness, memory, task "
     "journals, projects), send the Primary User one message (the loop has ended, what you did, IDE mode "
@@ -271,8 +276,8 @@ def end_overdue_text(loop: dict, minutes: int, unread: int, due: int) -> str:
     return (
         f"[Lifeline] COA's IDE loop ended at {when} and was to turn IDE mode off, but the mode is still on "
         f"{minutes} minutes later. The chat did not finish closing the session. While the mode is on I do "
-        f"not start COA, so her messages and due tasks wait. {held} Turn IDE mode off (agitop → COA → IDE "
-        "Integration) and I take over. What she did in the session may not be written to her memory."
+        f"not start COA, so her messages and due tasks wait. {held} Turn IDE mode off ({OFF_WHERE}) "
+        "and I take over. What she did in the session may not be written to her memory."
     )
 
 
@@ -298,6 +303,6 @@ def silence_text(loop: dict, minutes: int, unread: int, due: int) -> str:
         f"[Lifeline] COA's IDE loop has been silent for {minutes} minutes (a check was due every "
         f"{loop.get('every_minutes')}). The IDE chat was closed, its loop ended, or the computer slept. "
         f"While IDE mode is on I do not start COA, so her messages and due tasks wait. {held} "
-        "Open the IDE chat again, or turn IDE mode off (agitop → COA → IDE Integration) and I take over. "
+        f"Open the IDE chat again, or turn IDE mode off ({OFF_WHERE}) and I take over. "
         "Sub-agents are not affected."
     )

@@ -58,7 +58,7 @@ class TestSettings(_Files):
         self.assertTrue(s.enabled)
         self.assertEqual(s.call_model, "gemini-3.7-flash")
         self.assertEqual(s.voice_model, "gpt-live-1")
-        self.assertEqual(s.max_minutes, 25)  # old 90 snaps to the largest choice
+        self.assertEqual(s.max_minutes, 60)  # old 90 snaps to the largest choice
         self.assertEqual(s.join_timeout_seconds, lcc.DEFAULT_JOIN_TIMEOUT_SECONDS)
         self.assertEqual(s.calls_per_cycle, lcc.CALLS_PER_CYCLE_RANGE[1])
 
@@ -69,7 +69,7 @@ class TestSettings(_Files):
         self.assertFalse(s.enabled)
         self.assertEqual(s.call_model, "")
         self.assertEqual(s.max_minutes, lcc.DEFAULT_MAX_MINUTES)
-        self.assertEqual(s.calls_per_cycle, 1)
+        self.assertEqual(s.calls_per_cycle, 5)
         self.assertEqual(s.reasoning_effort, "auto")
 
     def test_reasoning_level_is_read_and_a_wrong_value_falls_back(self):
@@ -231,7 +231,8 @@ class TestValidateSetting(_Files):
     def test_numbers_and_unknown_keys(self):
         self.assertEqual(self._v("live_call", "max_minutes", " 25 "), (True, "", "25"))
         self.assertFalse(self._v("live_call", "max_minutes", "20")[0])
-        self.assertIn("one of 5, 10, 15, 25", self._v("live_call", "max_minutes", "90")[1])
+        self.assertIn("one of 5, 10, 15, 25, 45, 60", self._v("live_call", "max_minutes", "90")[1])
+        self.assertEqual(self._v("live_call", "max_minutes", "60"), (True, "", "60"))
         self.assertFalse(self._v("live_call", "max_minutes", "abc")[0])
         self.assertFalse(self._v("live_call", "join_timeout_seconds", "abc")[0])
         self.assertEqual(self._v("live_call", "calls_per_cycle", "3"), (True, "", "3"))
@@ -340,21 +341,24 @@ class TestShippedStock(unittest.TestCase):
         s = lcc.read_settings(os.path.abspath(stock))
         self.assertFalse(s.enabled)
         self.assertEqual(s.call_model, "")
-        self.assertEqual((s.voice_model, s.max_minutes, s.join_timeout_seconds), ("gpt-live-1", 15, 45))
+        self.assertEqual((s.voice_model, s.max_minutes, s.join_timeout_seconds), ("gpt-live-1", 25, 45))
+        self.assertEqual(s.calls_per_cycle, 5)
         self.assertTrue(s.narrate_progress)
         self.assertEqual(s.reasoning_effort, "auto")
 
 
 class TestMaxMinutesChoices(unittest.TestCase):
-    """state_live_chat.md D7: 5 / 10 / 15 / 25; old 1–55 values snap on read."""
+    """state_live_chat.md D7: 5 / 10 / 15 / 25 / 45 / 60; other values snap on read."""
 
     def test_choices(self):
-        self.assertEqual(lcc.MAX_MINUTES_CHOICES, (5, 10, 15, 25))
+        self.assertEqual(lcc.MAX_MINUTES_CHOICES, (5, 10, 15, 25, 45, 60))
+        self.assertEqual((lcc.DEFAULT_MAX_MINUTES, lcc.DEFAULT_CALLS_PER_CYCLE), (25, 5))
         self.assertIn(lcc.DEFAULT_MAX_MINUTES, lcc.MAX_MINUTES_CHOICES)
 
     def test_snap(self):
         cases = {"1": 5, "5": 5, "7": 5, "8": 10, "12": 10, "13": 15, "15": 15,
-                 "20": 15, "21": 25, "55": 25, "": 15, "x": 15}
+                 "20": 15, "21": 25, "35": 25, "36": 45, "52": 45, "53": 60, "90": 60,
+                 "": 25, "x": 25}
         for raw, want in cases.items():
             self.assertEqual(lcc.snap_max_minutes(raw), want, raw)
 

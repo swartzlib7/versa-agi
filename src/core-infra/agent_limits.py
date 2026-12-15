@@ -10,8 +10,9 @@ DEFAULT_TIMEOUT_MINUTES = 90
 DEFAULT_RUNAWAY_LINES = 2500
 DEFAULT_RUNAWAY_SIZE_KB = 2048
 
-# The time limit is when the harness closes the cycle. 30 keeps room for a
-# live call (longest choice 25 min) inside a fresh run. 240 is the ceiling: a
+# The time limit is when the harness closes the cycle. A live call is cut to the
+# time left in the cycle, so a 45 or 60 minute call needs a limit above that
+# (the default 90 leaves room for one). 240 is the ceiling: a
 # stuck run is caught by the stall timer, not by a short limit.
 TIMEOUT_MIN_MINUTES = 30
 TIMEOUT_MAX_MINUTES = 240

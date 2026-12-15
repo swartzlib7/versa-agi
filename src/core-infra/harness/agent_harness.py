@@ -1369,6 +1369,18 @@ def _view_late_cycle_refusal(remaining: int) -> str:
 
 
 def _view_no_driver_refusal(execution_model: str, modality: str) -> str:
+    if execution_model and execution_model != str(_HARNESS_VIEW_CTX.get("execution_model") or ""):
+        # A Live Call turn: the model that would look is the call model.
+        return json.dumps({
+            "success": False,
+            "code": "no_driver",
+            "error": (
+                f"The Live Call model '{execution_model}' cannot take {modality} input. "
+                f"Tell the caller you cannot look at the {modality} during this call, and that "
+                "the call model is chosen in agitop, System Settings, Live Call. You can view "
+                "it after the call, when your own model is working again."
+            ),
+        })
     return json.dumps({
         "success": False,
         "code": "no_driver",
@@ -1382,6 +1394,22 @@ def _view_no_driver_refusal(execution_model: str, modality: str) -> str:
         ),
         "execution_model": execution_model,
     })
+
+
+def _view_model() -> str:
+    """The model a viewed picture or video is built for.
+
+    On a Live Call turn that is the call model: it is the one that answers, and
+    media is built in its provider's own shape (state_live_voice_call.md §1.7).
+    Otherwise the cycle's execution model.
+    """
+    runtime, gate = _LIVE_CALL_RUNTIME, _LIVE_CALL_GATE
+    try:
+        if runtime is not None and gate is not None and gate.call_model and runtime.in_turn():
+            return str(gate.call_model)
+    except Exception:
+        pass
+    return str(_HARNESS_VIEW_CTX.get("execution_model") or "")
 
 
 @tool("agictl_view_image", args_schema=ViewImageInput)
@@ -1399,7 +1427,7 @@ def agictl_view_image(path: str) -> str:
 
     ctx = _HARNESS_VIEW_CTX
     agent_name = ctx.get("agent_name") or os.environ.get("VERSA_AGENT_NAME", "")
-    execution_model = ctx.get("execution_model") or ""
+    execution_model = _view_model()
     remaining = int(ctx.get("steps_remaining") or 0)
 
     if remaining < MODALITY_VIEW_MIN_STEPS:
@@ -1436,7 +1464,7 @@ def agictl_view_video(path: str) -> str:
 
     ctx = _HARNESS_VIEW_CTX
     agent_name = ctx.get("agent_name") or os.environ.get("VERSA_AGENT_NAME", "")
-    execution_model = ctx.get("execution_model") or ""
+    execution_model = _view_model()
     remaining = int(ctx.get("steps_remaining") or 0)
 
     if remaining < MODALITY_VIEW_MIN_STEPS:
@@ -2544,9 +2572,12 @@ def main():
             )
         return len(extra)
 
-    def pre_model_hook(state):
+    def pre_model_hook(state, for_model=None):
         """Trim messages to fit context window before LLM call.
         Returns llm_input_messages (not messages) to preserve full checkpoint history.
+
+        `for_model`: the model this call goes to (the Live Call model on a call
+        turn); viewed media is put back only for the model it was built for.
 
         Compaction frames (TD-CTX-FRAME-001): before a cycle-model call, when the
         verbatim turns reach 90% of the character budget, the oldest 35% are
@@ -2559,7 +2590,7 @@ def main():
             verbatim_start_types,
         )
 
-        all_msgs = view_hold.expand(list(state["messages"]))
+        all_msgs = view_hold.expand(list(state["messages"]), model=for_model or execution_model)
         in_call = False
         try:
             in_call = live_runtime is not None and (live_runtime.in_turn() or live_runtime.live)
@@ -2708,8 +2739,10 @@ def main():
                 call_llm = get_llm(call_model, agent_overrides=call_overrides)
 
                 def call_pre_model_hook(state):
-                    trimmed = pre_model_hook(state)["llm_input_messages"]
-                    return {"llm_input_messages": sanitize_for_call_model(trimmed)}
+                    trimmed = pre_model_hook(state, for_model=call_model)["llm_input_messages"]
+                    # A picture viewed on this call was built for the call model: it goes through.
+                    return {"llm_input_messages": sanitize_for_call_model(
+                        trimmed, keep_ids=view_hold.ids_for(call_model))}
 
                 call_agent = create_react_agent(
                     model=call_llm,
@@ -3228,6 +3261,7 @@ def main():
                                         _is_video = tool_name == "agictl_view_video"
                                         became_notes = view_hold.hold(
                                             inject_msg.id, inject_msg.content, once=_is_video,
+                                            model=str(view_payload.get("execution_model") or ""),
                                         )
                                         if _is_video:
                                             tlog("VIEW HOLD: the video goes with the next model call only")

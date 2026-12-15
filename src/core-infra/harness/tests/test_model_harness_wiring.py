@@ -45,7 +45,7 @@ class TestHarnessWiring(unittest.TestCase):
     def test_the_guard_is_built_from_the_execution_models_traits(self):
         self.after("execution_traits = traits_for(",
                    "replay_guard = ReplayGuard(\n        execution_traits.replay, execution_model, log=tlog,")
-        self.after("replay_guard = ReplayGuard(", "def pre_model_hook(state):")
+        self.after("replay_guard = ReplayGuard(", "def pre_model_hook(state, for_model=None):")
 
     def test_the_guard_knows_the_wire_of_the_execution_model(self):
         self.assertIn(

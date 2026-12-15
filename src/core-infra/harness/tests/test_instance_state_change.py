@@ -108,6 +108,15 @@ class TheFingerprint(unittest.TestCase):
             (_system(), _agents(status="removal_requested")),
             (_system(), _agents(status="ide")),
             (_system(), _agents(status="invalid_config")),
+            # IDE mode: turned on, turned on again (a new session), a loop armed, changed, run out.
+            (_system(ide=vv_requests.ide_state("ide", {"last_on": "2026-12-14T09:00:00Z"})), _agents()),
+            (_system(ide=vv_requests.ide_state("ide", {"last_on": "2026-12-14T11:00:00Z"})), _agents()),
+            (_system(ide=vv_requests.ide_state("ide", {"last_on": "2026-12-14T11:00:00Z", "loop": {
+                "every_minutes": 15, "ends_at": "2026-12-14T19:00:00Z", "max_idle": 0}})), _agents()),
+            (_system(ide=vv_requests.ide_state("ide", {"last_on": "2026-12-14T11:00:00Z", "loop": {
+                "every_minutes": 30, "ends_at": "2026-12-14T19:00:00Z", "max_idle": 0}})), _agents()),
+            (_system(ide=vv_requests.ide_state("ide", {"last_on": "2026-12-14T11:00:00Z", "loop": {
+                "every_minutes": 30, "ended_at": "2026-12-14T19:00:00Z"}})), _agents()),
             (_system(), _agents(pausedUntil=1797000000)),
             (_system(), _agents()[:1]),
         ]
@@ -270,12 +279,13 @@ class TheCommand(unittest.TestCase):
 class Lifeline(unittest.TestCase):
     """The check on Lifeline's pass, with a stand-in for agictl."""
 
-    def _function(self) -> str:
+    def _function(self, name: str = "_vv_sync_if_changed") -> str:
         text = _read(LIFELINE)
-        start = text.index("\n_vv_sync_if_changed() {\n") + 1
+        start = text.index(f"\n{name}() {{\n") + 1
         return text[start:text.index("\n}\n", start) + 3]
 
-    def _run(self, answer: str, exit_code: int = 0, *, enabled="true", synced="false", config=True):
+    def _run(self, answer: str, exit_code: int = 0, *, enabled="true", synced="false", config=True,
+             ide_generate=None, name="_vv_sync_if_changed", call="_vv_sync_if_changed"):
         with tempfile.TemporaryDirectory() as folder:
             agictl = os.path.join(folder, "agictl")
             with open(agictl, "w", encoding="utf-8") as handle:
@@ -288,12 +298,13 @@ class Lifeline(unittest.TestCase):
             if config:
                 open(cfg, "w", encoding="utf-8").close()
             stamp = os.path.join(folder, "stamp")
-            function = (self._function()
+            function = (self._function(name)
                         .replace("/usr/local/bin/agictl", agictl)
                         .replace("/etc/versa-agi/coa_config.json", cfg)
                         .replace("/var/lib/versa-agi/coa/.vv_instance_sync_at", stamp))
-            script = (f"log() {{ echo \"LOG $*\"; }}\nSETUP_INI={ini}\nAGENTS_DB={folder}/agents.db\n"
-                      f"_VV_INSTANCE_SYNCED_THIS_TICK={synced}\n{function}\n_vv_sync_if_changed\n"
+            mode = "" if ide_generate is None else f"IDE_GENERATE={ide_generate}\n"
+            script = (f"set -u\nlog() {{ echo \"LOG $*\"; }}\nSETUP_INI={ini}\nAGENTS_DB={folder}/agents.db\n{mode}"
+                      f"_VV_INSTANCE_SYNCED_THIS_TICK={synced}\n{function}\n{call}\n"
                       "echo \"SYNCED ${_VV_INSTANCE_SYNCED_THIS_TICK}\"\n")
             done = subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=30)
             calls = _read(os.path.join(folder, "calls")) if os.path.exists(os.path.join(folder, "calls")) else ""
@@ -327,6 +338,24 @@ class Lifeline(unittest.TestCase):
         for kw in ({"synced": "true"}, {"enabled": "false"}, {"config": False}):
             _, calls, _ = self._run('{"success": true, "changed": false}', **kw)
             self.assertEqual(calls, "", kw)
+
+    def test_a_pass_that_only_writes_the_ide_session_file_never_syncs(self):
+        """state_coa_ide_mode.md IDE-46. "IDE mode on" asked in the VersaVoice app is applied inside an
+        instance sync, which holds the sync lock while Lifeline writes the session file. A sync started
+        by that pass would wait on the lock until the session file timed out, and the mode would never
+        come on from the app."""
+        answer = '{"success": true, "counts": {}, "changed": true, "sent": true}'
+        for name, call in (("_vv_sync_if_changed", "_vv_sync_if_changed"),
+                           ("_vv_run_instance_sync", "_vv_run_instance_sync inbox"),
+                           ("_vv_run_instance_sync", "_vv_run_instance_sync force")):
+            out, calls, stamped = self._run(answer, ide_generate="true", name=name, call=call)
+            self.assertEqual(calls, "", call)
+            self.assertIn("SYNCED false", out, call)
+            self.assertFalse(stamped, call)
+            # Every other pass syncs as before, the mode named or not.
+            for mode in ("false", None):
+                _, calls, _ = self._run(answer, ide_generate=mode, name=name, call=call)
+                self.assertIn("system sync-instance", calls, (call, mode))
 
     def test_it_runs_on_the_minute_pass_only_and_not_with_sync_off(self):
         text = _read(LIFELINE)

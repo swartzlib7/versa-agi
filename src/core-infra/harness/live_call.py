@@ -49,6 +49,11 @@ TIME_LEFT_NOTICE_SECONDS = 300
 NARRATE_MIN_DELAY_SECONDS = 3
 NARRATE_MIN_GAP_SECONDS = 8
 CLOSE_GRACE_SECONDS = 30
+# The voice service ends any one session at 60 minutes (OpenAI Realtime guide,
+# read 2026-12-14). A call set to 60 closes this much sooner, so the spoken
+# wrap-up and goodbye are heard and the call is not cut mid-sentence.
+VOICE_SESSION_LIMIT_SECONDS = 3600
+VOICE_SESSION_MARGIN_SECONDS = 45
 CALL_TURN_STEP_CAP = 16
 # The phone can end the call (VersaVoice call document) without session.closed reaching
 # the sideband: app closed, sign-out, network lost.
@@ -911,6 +916,12 @@ def open_sideband(api_key: str, session_id: str):
     )
 
 
+def call_seconds(max_minutes: int) -> int:
+    """How long a call set to `max_minutes` may last: the setting, held just inside
+    the voice service's own session limit."""
+    return min(int(max_minutes) * 60, VOICE_SESSION_LIMIT_SECONDS - VOICE_SESSION_MARGIN_SECONDS)
+
+
 class LiveSession:
     """Sideband control of one running GPT-Live session."""
 
@@ -924,7 +935,7 @@ class LiveSession:
         self._phone_status = phone_status
         self.started_at = clock()
         self._phone_checked_at = self.started_at
-        self.deadline = self.started_at + max_minutes * 60
+        self.deadline = self.started_at + call_seconds(max_minutes)
         self.transcript = Transcript()
         self.closed = threading.Event()
         self.close_reason = ""
@@ -932,7 +943,7 @@ class LiveSession:
         self.errors: list[str] = []
         self._close_sent = False
         self._wrap_sent = False
-        self._time_left_notice_sent = max_minutes * 60 <= TIME_LEFT_NOTICE_SECONDS
+        self._time_left_notice_sent = call_seconds(max_minutes) <= TIME_LEFT_NOTICE_SECONDS
         self._close_reason_override = ""
         self.last_output_at: float | None = None
         self.last_input_at: float | None = None
@@ -1757,14 +1768,24 @@ class LiveCallRuntime:
         self._log("LIVE CALL: VersaVoice close unfinished")
 
 
-def sanitize_for_call_model(messages: list) -> list:
+MEDIA_NOT_SHOWN = ("[a picture or other media from before this call: not shown to you now. "
+                   "If you need it, view the file again with agictl_view_image.]")
+
+
+def sanitize_for_call_model(messages: list, keep_ids: set | frozenset | None = None) -> list:
     """Text-only copies for the call model's LLM input (checkpoint untouched).
 
     The cycle and call models may be different providers; image parts and
     provider reasoning blocks from the cycle model do not carry across (§1.7).
+    `keep_ids`: messages that hold media built for the call model itself (a
+    picture viewed on this call); they go through unchanged.
     """
+    keep = keep_ids or ()
     out = []
     for msg in messages:
+        if keep and str(getattr(msg, "id", "") or "") in keep:
+            out.append(msg)
+            continue
         content = getattr(msg, "content", None)
         if isinstance(content, list):
             parts = []
@@ -1776,7 +1797,7 @@ def sanitize_for_call_model(messages: list) -> list:
                     if ptype == "text":
                         parts.append({"type": "text", "text": str(part.get("text") or "")})
                     elif ptype in ("image_url", "image", "media", "video", "audio", "file"):
-                        parts.append({"type": "text", "text": "[media omitted during call]"})
+                        parts.append({"type": "text", "text": MEDIA_NOT_SHOWN})
             text = "\n".join(p["text"] for p in parts if p.get("text"))
             try:
                 msg = msg.model_copy(update={"content": text})

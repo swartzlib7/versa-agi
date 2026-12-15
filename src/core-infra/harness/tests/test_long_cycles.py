@@ -363,7 +363,7 @@ class TestHarnessWiring(unittest.TestCase):
     def test_no_model_call_is_started_in_the_main_thread_while_a_hold_is_on(self):
         # The stall timer must see a model call in flight: the tools hold is
         # released once the batch is answered, before the next call.
-        hook = self.src[self.src.index("def pre_model_hook(state):"):]
+        hook = self.src[self.src.index("def pre_model_hook(state, for_model=None):"):]
         self.assertLess(hook.index("_HEARTBEAT.beat()"), hook.index("from harness.compaction import"))
 
     def test_close_at_the_limit_before_a_model_call_only_at_a_safe_boundary(self):

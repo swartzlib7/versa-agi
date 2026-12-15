@@ -19,7 +19,7 @@
   </p>
   <p>
     <!-- VERSION -->
-    <img src="https://img.shields.io/badge/version-3.15.3-FF9800" alt="Versa AGi version 3.15.3">
+    <img src="https://img.shields.io/badge/version-3.16.0-FF9800" alt="Versa AGi version 3.16.0">
     <!-- /VERSION -->
   </p>
   <p align="center">
@@ -285,8 +285,8 @@ New here? Start with the **[Versa AGi Manual](https://versavoice.ai/manual/versa
 | **Listening agents** | 20 per Primary User at once with the link up; 5 without it | Server-side; others answer once per cycle |
 | **Message text** | 2048 characters | Server-side hard block |
 | **Attachments** | 10 per message, 50MB per file | Client + server |
-| **Live call length** | 5, 10, 15 or 25 min (default 15) | 5-minute notice, spoken wrap-up, then close |
-| **Live calls per cycle** | 1–5 (default 1), one at a time | Harness |
+| **Live call length** | 5, 10, 15, 25, 45 or 60 min (default 25) | 5-minute notice, spoken wrap-up, then close; never past the end of the agent's work cycle |
+| **Live calls per cycle** | 1–5 (default 5), one at a time | Harness |
 
 ## Engine & model support timeline
 

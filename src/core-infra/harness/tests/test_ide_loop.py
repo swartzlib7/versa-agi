@@ -359,6 +359,22 @@ class TestCommands(unittest.TestCase):
         self.assertIn("agictl agent ide tick coa", out["next"])
         self.assertEqual(self.stored_loop()["every_minutes"], 15)
 
+    def test_the_app_is_shown_the_mode_and_its_loop(self):
+        """state_coa_ide_mode.md §3.3: what the instance sync sends up, read from the same two places."""
+        self.state.write_text(json.dumps({"last_on": "2026-12-14T09:00:00Z"}), encoding="utf-8")
+        view = ide_cli.app_view()
+        self.assertEqual((view["mode"], view["since"], view["loop"]["armed"]), ("on", 1797238800, False))
+        self.run_cli("loop", "start", "--every", "15", "--hours", "8", "--idle-ticks", "6")
+        view = ide_cli.app_view()
+        self.assertEqual((view["loop"]["armed"], view["loop"]["everyMinutes"], view["loop"]["idleLimit"]),
+                         (True, 15, 6))
+        self.assertIsInstance(view["loop"]["endsAt"], int)
+        # The mode off: nothing of the session is shown, though the file still holds it.
+        self.status = "idle"
+        view = ide_cli.app_view()
+        self.assertEqual((view["mode"], view["since"], view["loop"]["armed"], view["loop"]["everyMinutes"]),
+                         ("off", None, False, None))
+
     def test_terms_are_checked_and_the_mode_must_be_on(self):
         code, out = self.run_cli("loop", "start", "--every", "15")
         self.assertEqual(code, 1)
@@ -464,6 +480,28 @@ class TestCommands(unittest.TestCase):
         self.assertFalse(self.seed.exists())
         self.assertFalse(door.exists())
         self.assertNotIn("last_on", json.loads(self.state.read_text(encoding="utf-8")))
+
+    def test_on_while_coa_is_in_a_cycle_says_so(self):
+        """Lifeline skips an agent whose cycle is running and still ends well: no session file, no error.
+        The reason is shown in the VersaVoice app when the mode was asked for there (IDE-44)."""
+        self.seed.unlink()
+        for before, expected in (("active", "COA is in a cycle now"), ("idle", "Seed file missing or too small")):
+            self.status = before
+            written = []
+            with patch.object(ide_cli.os, "geteuid", return_value=0), \
+                 patch.object(ide_cli, "detect_host_class",
+                              return_value={"host_class": "native_linux", "host_virt": "none"}), \
+                 patch.object(ide_cli, "_provision_ssh", return_value=None), \
+                 patch.object(ide_cli, "_autonomous_gap", return_value={}), \
+                 patch.object(ide_cli, "_run_lifeline_generate", return_value=(0, "")), \
+                 patch.object(ide_cli, "_set_status", lambda name, status, message: written.append(status)), \
+                 patch.object(ide_cli, "AGENTS_DOOR", Path(self.tmp.name) / "AGENTS.md"), \
+                 patch.object(ide_cli, "AGENTS_STRAY", Path(self.tmp.name) / "stray.md"):
+                code, out = self.run_cli("on", caller="")
+            self.assertEqual(code, 1, before)
+            self.assertIn(expected, out["error"])
+            self.assertIn("IDE mode was not turned on", out["error"])
+            self.assertEqual(written, ["ide", before], "the status goes back to what it was")
 
     def test_on_message_is_not_counted(self):
         self.run_cli("loop", "start", "--every", "15", "--idle-ticks", "3")

@@ -166,8 +166,12 @@ def register(agent_group, json_response, waiting=None):
             sys.exit(1)
         if not IDE_FILE.is_file() or IDE_FILE.stat().st_size < 200:
             _undo()
-            json_response(False, error="Seed file missing or too small after generate"
-                          + ("" if already else ". IDE mode was not turned on."))
+            # Lifeline leaves an agent whose cycle is running alone and still ends well, so
+            # no file and no error means that. Said plainly: the VersaVoice app shows this text.
+            why = ("COA is in a cycle now, so the session file was not written. "
+                   "Turn IDE mode on when the cycle has ended"
+                   if status == "active" else "Seed file missing or too small after generate")
+            json_response(False, error=why + ("" if already else ". IDE mode was not turned on."))
             sys.exit(1)
         door_err = _install_agents_door()
         if door_err:
@@ -431,6 +435,17 @@ def register(agent_group, json_response, waiting=None):
             True, alert=True, kind="silent", silent_minutes=minutes,
             text=ide_loop.silence_text(loop, minutes, len(found["messages"]), len(found["tasks"])),
         )
+
+
+def app_view() -> dict:
+    """COA's IDE mode as the VersaVoice app shows it: on or off, since when, the loop.
+
+    Read by the instance sync (as watchdog or root). The shape and what is
+    left out are vv_requests.ide_state's.
+    """
+    import vv_requests
+    row = _agent_row(vv_requests.COA_AGENT)
+    return vv_requests.ide_state((row["status"] if row else "") or "", _read_state())
 
 
 def _installed_door_version() -> str:

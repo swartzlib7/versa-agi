@@ -2070,9 +2070,25 @@ def _vv_machine_state():
         }
     except Exception:
         pass
+    try:
+        # The two Live Call settings the app may change, as this machine reads them.
+        import live_call_config as lcc
+        call = lcc.read_settings()
+        state.setdefault("settings", {}).update({
+            "live_call.max_minutes": int(call.max_minutes),
+            "live_call.calls_per_cycle": int(call.calls_per_cycle),
+        })
+    except Exception:
+        pass
     blocked = _vv_live_call_blocked()
     if blocked is not None:
         state["liveCallBlocked"] = blocked
+    try:
+        # COA's IDE mode: shown, and switched, in the app (state_coa_ide_mode.md §3.3).
+        from agictl import ide_cli
+        state["ide"] = ide_cli.app_view()
+    except Exception:
+        pass
     return state
 
 
@@ -2130,11 +2146,12 @@ def _vv_run_request_command(argv):
     """
     if os.geteuid() != 0:
         return False, "Requests from the app are applied as root (agictl system apply-requests)."
+    import vv_requests
     env = {k: v for k, v in os.environ.items()
            if k != "AGICTL_AGENT_USER" and not k.startswith("SUDO_")}
     try:
-        result = subprocess.run([_agictl_root_bin(), *argv],
-                                capture_output=True, text=True, timeout=120, env=env)
+        result = subprocess.run([_agictl_root_bin(), *argv], capture_output=True, text=True,
+                                timeout=vv_requests.command_seconds(argv), env=env)
     except Exception as exc:  # noqa: BLE001
         return False, str(exc)
     try:

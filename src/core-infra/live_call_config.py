@@ -27,9 +27,9 @@ VOICE_PROVIDER = "openai"
 CALL_AGENT = "coa"
 
 DEFAULT_VOICE_MODEL = "gpt-live-1"
-DEFAULT_MAX_MINUTES = 15
+DEFAULT_MAX_MINUTES = 25
 DEFAULT_JOIN_TIMEOUT_SECONDS = 45
-DEFAULT_CALLS_PER_CYCLE = 1
+DEFAULT_CALLS_PER_CYCLE = 5
 # Reasoning level asked of the call model. The call model does the work the person asked
 # for, so it reasons. `auto` uses the level shipped for that model in
 # [catalog_live_call_reasoning]: the highest of low / medium at which a harder spoken
@@ -43,9 +43,13 @@ CALL_REASONING_LEVELS = ("low", "medium", "high")
 CALL_REASONING_CHOICES = (CALL_REASONING_AUTO,) + CALL_REASONING_LEVELS
 CALL_REASONING_SECTION = "catalog_live_call_reasoning"
 _EFFORT_ORDER = ("none", "minimal", "low", "medium", "high", "xhigh", "max")
-# Longest call (minutes). A choice, not a range: the largest (25) fits inside the
-# shortest agent Timeout (30, agent_limits.py). state_live_chat.md D7.
-MAX_MINUTES_CHOICES = (5, 10, 15, 25)
+# Longest call (minutes). A choice, not a range. A call never runs past the end of
+# COA's cycle: one placed with less time left than this is cut to the time left
+# (agent_harness.py agictl_call_pu), so the longer choices need a Timeout that
+# leaves room for them (default 90, agent_limits.py). 60 is the longest the voice
+# service allows for one session (live_call.py VOICE_SESSION_LIMIT_SECONDS).
+# state_live_chat.md D7.
+MAX_MINUTES_CHOICES = (5, 10, 15, 25, 45, 60)
 JOIN_TIMEOUT_RANGE = (15, 120)
 CALLS_PER_CYCLE_RANGE = (1, 5)
 

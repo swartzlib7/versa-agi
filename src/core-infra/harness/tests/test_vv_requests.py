@@ -79,13 +79,70 @@ class TestKindToCommand(unittest.TestCase):
         for value in ("off", 0, None):
             self.assertIsNone(vv.commands_for(req("r", "lifeline", value=value), AGENTS)[0])
 
-    def test_only_the_four_settings_with_values_that_fit(self):
+    def test_ide_mode_is_turned_on_or_off_for_coa_and_nothing_else(self):
+        """state_coa_ide_mode.md §3.3: one fixed command each way, always for COA."""
+        self.assertEqual(vv.commands_for(req("r", "ide", value=True), AGENTS), ([["agent", "ide", "on", "coa"]], ""))
+        self.assertEqual(vv.commands_for(req("r", "ide", value=False), AGENTS),
+                         ([["agent", "ide", "off", "coa"]], ""))
+        # A name sent along is not used: nothing typed in the app reaches a command.
+        self.assertEqual(vv.commands_for(req("r", "ide", value=True, agent="clerk; rm -rf /"), AGENTS)[0],
+                         [["agent", "ide", "on", "coa"]])
+        for value in ("on", 1, 0, None):
+            commands, why = vv.commands_for(req("r", "ide", value=value), AGENTS)
+            self.assertIsNone(commands, value)
+            self.assertIn("on or off only", why)
+
+    def test_coa_is_named_as_the_registry_names_it(self):
+        import sys
+        sys.path.insert(0, CORE_INFRA)
+        import agent_paths
+        self.assertEqual(vv.COA_AGENT, agent_paths.COA)
+
+    def test_turning_ide_mode_on_is_given_the_time_it_can_take(self):
+        self.assertEqual(vv.command_seconds(["agent", "ide", "on", "coa"]), vv.IDE_ON_SECONDS)
+        self.assertGreater(vv.IDE_ON_SECONDS, 180 + 20, "Lifeline's three minutes for the session file, and the login try")
+        for argv in (["agent", "ide", "off", "coa"], ["system", "lifeline", "on"], ["agent", "kill", "clerk"], []):
+            self.assertEqual(vv.command_seconds(argv), vv.COMMAND_SECONDS, argv)
+        with open(os.path.join(CORE_INFRA, "agictl", "cli.py"), encoding="utf-8") as handle:
+            source = handle.read()
+        runner = source[source.index("def _vv_run_request_command("):source.index("def _vv_apply_app_requests_as_root(")]
+        self.assertIn("timeout=vv_requests.command_seconds(argv)", runner)
+        # The sync waits longer for the whole batch than one command may take.
+        self.assertIn("timeout=900", source[source.index("def _vv_apply_app_requests("):source.index("def quote_request_id(")])
+
+    def test_the_settings_list_is_exactly_these(self):
+        self.assertEqual(set(vv.SETTINGS), {
+            "features.live_link", "features.live_call", "live_chat.idle_minutes",
+            "versavoice.sync_interval", "live_call.max_minutes", "live_call.calls_per_cycle",
+        })
+
+    def test_live_call_values_match_what_the_machine_accepts(self):
+        import live_call_config as lcc
+        self.assertEqual(vv.CALL_MINUTES, lcc.MAX_MINUTES_CHOICES)
+        self.assertEqual(vv.CALLS_PER_CYCLE, lcc.CALLS_PER_CYCLE_RANGE)
+        for minutes in vv.CALL_MINUTES:
+            self.assertTrue(lcc.validate_setting("live_call", "max_minutes", str(minutes))[0])
+        for count in range(vv.CALLS_PER_CYCLE[0], vv.CALLS_PER_CYCLE[1] + 1):
+            self.assertTrue(lcc.validate_setting("live_call", "calls_per_cycle", str(count))[0])
+
+    def test_the_machine_sends_up_the_two_live_call_values(self):
+        with open(os.path.join(CORE_INFRA, "agictl", "cli.py"), encoding="utf-8") as handle:
+            source = handle.read()
+        block = source[source.index("def _vv_machine_state("):source.index("def _vv_live_call_blocked(")]
+        self.assertIn('"live_call.max_minutes": int(call.max_minutes)', block)
+        self.assertIn('"live_call.calls_per_cycle": int(call.calls_per_cycle)', block)
+
+    def test_only_the_listed_settings_with_values_that_fit(self):
         good = (("features.live_link", True, ["features", "live_link", "true"]),
                 ("features.live_call", False, ["features", "live_call", "false"]),
                 ("live_chat.idle_minutes", 0, ["live_chat", "idle_minutes", "0"]),
                 ("live_chat.idle_minutes", 15, ["live_chat", "idle_minutes", "15"]),
                 ("versavoice.sync_interval", "6hr", ["versavoice", "sync_interval", "6hr"]),
-                ("versavoice.sync_interval", "off", ["versavoice", "sync_interval", "off"]))
+                ("versavoice.sync_interval", "off", ["versavoice", "sync_interval", "off"]),
+                ("live_call.max_minutes", 5, ["live_call", "max_minutes", "5"]),
+                ("live_call.max_minutes", 60, ["live_call", "max_minutes", "60"]),
+                ("live_call.calls_per_cycle", 1, ["live_call", "calls_per_cycle", "1"]),
+                ("live_call.calls_per_cycle", 5, ["live_call", "calls_per_cycle", "5"]))
         for key, value, tail in good:
             self.assertEqual(vv.commands_for(req("r", "setting", setting=key, value=value), AGENTS)[0],
                              [["system", "config", "set-ini"] + tail], key)
@@ -93,6 +150,12 @@ class TestKindToCommand(unittest.TestCase):
                ("features.live_link", "true"), ("features.live_link", 1), ("live_chat.idle_minutes", -1),
                ("live_chat.idle_minutes", 9999), ("live_chat.idle_minutes", True), ("live_chat.idle_minutes", "5"),
                ("versavoice.sync_interval", "2min"), ("versavoice.sync_interval", "1hr\nautonomous=true"),
+               ("live_call.max_minutes", 20), ("live_call.max_minutes", 90), ("live_call.max_minutes", "25"),
+               ("live_call.max_minutes", True), ("live_call.max_minutes", 25.0),
+               ("live_call.calls_per_cycle", 0), ("live_call.calls_per_cycle", 6),
+               ("live_call.calls_per_cycle", "3"), ("live_call.calls_per_cycle", True),
+               ("live_call.call_model", "x"), ("live_call.voice_model", "x"),
+               ("live_call.join_timeout_seconds", 45),
                (None, True), ("features", True))
         for key, value in bad:
             self.assertIsNone(vv.commands_for(req("r", "setting", setting=key, value=value), AGENTS)[0], (key, value))
@@ -254,6 +317,43 @@ class TestWhatGoesUp(unittest.TestCase):
         self.assertNotIn("sk-secret", json.dumps(out))
         self.assertEqual(vv.credit({}), [])
 
+    def test_ide_mode_goes_up_whole(self):
+        """Every field every time: the VersaVoice API merges, so a field left out would stay from before."""
+        loop = {"at_end": "off", "ended_at": "", "every_minutes": 15, "started_at": "2026-12-14T09:00:00Z",
+                "ends_at": "2026-12-14T17:00:00Z", "max_idle": 4, "ticks": 3, "idle_in_a_row": 1,
+                "last_tick_at": "2026-12-14T09:45:00Z", "warned_at": ""}
+        state = {"last_on": "2026-12-14T09:00:00Z", "last_off": "2026-12-13T18:00:00Z", "loop": loop,
+                 "session_minutes": 30, "resume_pending": False}
+        on = vv.ide_state("ide", state)
+        self.assertEqual(on, {"mode": "on", "since": 1797238800,
+                              "loop": {"armed": True, "ended": False, "everyMinutes": 15,
+                                       "endsAt": 1797267600, "idleLimit": 4}})
+        # No end time and no idle limit are None, not 0 and not "".
+        open_ended = vv.ide_state("ide", dict(state, loop=dict(loop, ends_at="", max_idle=0)))
+        self.assertEqual((open_ended["loop"]["endsAt"], open_ended["loop"]["idleLimit"]), (None, None))
+        # A loop that ran out is kept until the mode is off (rule 29): said, without its terms.
+        ended = vv.ide_state("ide", dict(state, loop=dict(loop, ended_at="2026-12-14T12:00:00Z")))
+        self.assertEqual(ended["loop"], {"armed": False, "ended": True, "everyMinutes": None,
+                                         "endsAt": None, "idleLimit": None})
+        self.assertEqual(vv.ide_state("ide", {"last_on": "2026-12-14T09:00:00Z"})["loop"]["armed"], False)
+        # Off: the same keys, all empty, whatever the last session left in the file.
+        off = {"mode": "off", "since": None,
+               "loop": {"armed": False, "ended": False, "everyMinutes": None, "endsAt": None, "idleLimit": None}}
+        for status in ("idle", "active", "halted", "", None):
+            self.assertEqual(vv.ide_state(status, state), off, status)
+        for broken in (None, [], "x", {"last_on": "yesterday", "loop": "x"}, {"loop": {"every_minutes": "15"}}):
+            out = vv.ide_state("ide", broken)
+            self.assertEqual((out["mode"], out["since"], out["loop"]["everyMinutes"]), ("on", None, None), broken)
+        # Nothing that names a person, an account or a place on the machine, and no time of the last check.
+        self.assertEqual(set(on), {"mode", "since", "loop"})
+        self.assertEqual(set(on["loop"]), {"armed", "ended", "everyMinutes", "endsAt", "idleLimit"})
+
+    def test_the_machine_reads_ide_mode_where_it_reads_its_switches(self):
+        with open(os.path.join(CORE_INFRA, "agictl", "cli.py"), encoding="utf-8") as handle:
+            source = handle.read()
+        machine = source[source.index("def _vv_machine_state("):source.index("def _vv_shown_state_path(")]
+        self.assertIn('state["ide"] = ide_cli.app_view()', machine)
+
     def test_the_sync_applies_requests_before_it_sends_the_mirror_and_not_on_the_disarm_hop(self):
         with open(os.path.join(CORE_INFRA, "agictl", "cli.py"), encoding="utf-8") as handle:
             source = handle.read()
@@ -286,7 +386,7 @@ class TestWhatGoesUp(unittest.TestCase):
         self.assertIn("_vv_apply_app_requests_as_root(quote(_vv_instance_id(), safe=\"\"), token)", command)
 
     def test_the_kinds_the_machine_names_are_the_ones_it_applies(self):
-        self.assertEqual(set(vv.KINDS), set(vv.AGENT_KINDS) | {"lifeline", "setting", "refresh"})
+        self.assertEqual(set(vv.KINDS), set(vv.AGENT_KINDS) | {"lifeline", "setting", "ide", "refresh"})
 
 
 if __name__ == "__main__":

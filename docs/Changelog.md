@@ -6,6 +6,23 @@ All notable changes to this project are documented here. This changelog follows 
 
 From 3.5.24 on, each heading is the Versa AGi product version, the same number `agictl --version` and the installer show. Entries up to 0.15.0 used a separate milestone number.
 
+## [3.16.0] — 2026-12-14
+
+### Live Call
+
+#### Added
+- **Your agent can look at a picture during a call** — Ask it on a call to look at an image, a screenshot or a diagram and it now sees it and talks it through with you. Before, a picture was left out of the call and the agent said it could not look. A picture it viewed before the call is not carried into the call; it views the file again when you ask. If your call model does not take pictures, the agent says so and can look after the call.
+- **Calls of 45 and 60 minutes** — The longest call can now be 5, 10, 15, 25, 45 or 60 minutes. A call never runs past the end of your agent's work cycle, so for the long choices give the agent a Timeout that leaves room (the default, 90 minutes, does). A 60-minute call closes just under the hour.
+- **Longest call and calls per cycle in the VersaVoice app** — Both can be changed under Versa AGi → Machine, as well as in agitop. Needs an updated VersaVoice app.
+
+#### Changed
+- **New installs start with 25-minute calls and 5 calls per cycle** — They were 15 minutes and 1 call. An existing install keeps what it has; change it in agitop → System Settings → Live Call, or in the app.
+
+### IDE Mode
+
+#### Changed
+- **Turning IDE mode on while your agent is in a cycle says so** — It said "Seed file missing or too small after generate". It now says the agent is in a cycle and to turn the mode on when the cycle has ended. Nothing is changed by the failed attempt.
+
 ## [3.15.3] — 2026-12-14
 
 ### IDE Mode

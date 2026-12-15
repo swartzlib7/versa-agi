@@ -307,5 +307,63 @@ class TestViewVideoDriverDispatch(unittest.TestCase):
         self.assertIn("Viewed media", placeholder[0]["text"])
 
 
+class TestViewModelOnACall(unittest.TestCase):
+    """On a Live Call turn the picture is built for the call model
+    (state_live_voice_call.md §1.7)."""
+
+    def _patches(self, in_turn, call_model="call-model"):
+        import harness.agent_harness as ah
+        return (
+            patch.object(ah, "_LIVE_CALL_RUNTIME", SimpleNamespace(in_turn=lambda: in_turn)),
+            patch.object(ah, "_LIVE_CALL_GATE", SimpleNamespace(call_model=call_model)),
+            patch.dict(ah._HARNESS_VIEW_CTX, {"execution_model": "cycle-model",
+                                              "steps_remaining": 50, "agent_name": "coa"}),
+        )
+
+    def test_call_turn_uses_the_call_model(self):
+        import harness.agent_harness as ah
+        a, b, c = self._patches(True)
+        with a, b, c:
+            self.assertEqual(ah._view_model(), "call-model")
+
+    def test_outside_a_call_turn_uses_the_cycle_model(self):
+        import harness.agent_harness as ah
+        a, b, c = self._patches(False)
+        with a, b, c:
+            self.assertEqual(ah._view_model(), "cycle-model")
+        with patch.object(ah, "_LIVE_CALL_RUNTIME", None), c:
+            self.assertEqual(ah._view_model(), "cycle-model")
+
+    def test_the_tool_asks_for_the_call_models_driver(self):
+        import json
+        import harness.agent_harness as ah
+        a, b, c = self._patches(True)
+        asked = []
+
+        def fake_resolve(model, direction, modality):
+            asked.append(model)
+            return object()
+
+        with a, b, c, \
+                patch("model_drivers.registry.resolve_model_driver", side_effect=fake_resolve), \
+                patch("model_drivers.view_paths.inspect_image_for_view",
+                      return_value={"success": True, "path": "/tmp/x.png", "modality": "image"}):
+            out = json.loads(ah.agictl_view_image.invoke({"path": "/tmp/x.png"}))
+        self.assertEqual(asked, ["call-model"])
+        self.assertEqual(out["execution_model"], "call-model")
+        self.assertTrue(out["inject"])
+
+    def test_a_call_model_without_pictures_says_so(self):
+        import json
+        import harness.agent_harness as ah
+        a, b, c = self._patches(True)
+        with a, b, c, patch("model_drivers.registry.resolve_model_driver", return_value=None):
+            out = json.loads(ah.agictl_view_image.invoke({"path": "/tmp/x.png"}))
+        self.assertFalse(out["success"])
+        self.assertEqual(out["code"], "no_driver")
+        self.assertIn("Live Call model 'call-model'", out["error"])
+        self.assertIn("after the call", out["error"])
+
+
 if __name__ == "__main__":
     unittest.main()

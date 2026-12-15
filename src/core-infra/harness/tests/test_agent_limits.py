@@ -35,9 +35,11 @@ class TestAgentLimits(unittest.TestCase):
         for raw, want in cases.items():
             self.assertEqual(agent_limits.clamp_timeout(raw), want, raw)
 
-    def test_live_call_fits_shortest_timeout(self):
+    def test_default_timeout_leaves_room_for_the_longest_call(self):
+        # A call is cut to the time left in the cycle; the default Timeout fits the longest choice.
         import live_call_config as lcc
-        self.assertLess(max(lcc.MAX_MINUTES_CHOICES), agent_limits.TIMEOUT_MIN_MINUTES)
+        self.assertLess(max(lcc.MAX_MINUTES_CHOICES), agent_limits.DEFAULT_TIMEOUT_MINUTES)
+        self.assertLess(lcc.DEFAULT_MAX_MINUTES, agent_limits.TIMEOUT_MIN_MINUTES)
 
 
 class TestInitDbClamp(unittest.TestCase):

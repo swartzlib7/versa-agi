@@ -8,7 +8,7 @@ title: Versa AGi Manual
 <p class="cover-motto">&#45; built to fulfill expectations &#45;</p>
 <h1 class="cover-title">Your agents.<br>Your machine.</h1>
 <p class="cover-sub">The manual for the Primary User: the person who owns the machine, sponsors the agents, and stays in charge.</p>
-<p class="cover-meta">Training and reference edition · Version 3.15.3 · December 2026</p>
+<p class="cover-meta">Training and reference edition · Version 3.16.0 · December 2026</p>
 </div>
 
 ## At a glance
@@ -243,9 +243,9 @@ Your Chief Orchestrator Agent can call you in the VersaVoice app when talking se
 <li>If you do not join in time, the agent sends a chat message instead.</li>
 </ol>
 
-A call lasts at most the length you set: 5, 10, 15, or 25 minutes. On a call longer than 5 minutes, the voice tells you when about five minutes are left, then carries on; near the end it wraps up. A call placed late in an agent's work cycle is limited to the time left before that cycle's time limit (less a 3-minute margin); with under 5 minutes left the agent offers to call after its next wake instead.
+A call lasts at most the length you set: 5, 10, 15, 25, 45, or 60 minutes (a 60-minute call closes just under the hour). On a call longer than 5 minutes, the voice tells you when about five minutes are left, then carries on; near the end it wraps up. A call placed late in an agent's work cycle is limited to the time left before that cycle's time limit (less a 3-minute margin); with under 5 minutes left the agent offers to call after its next wake instead.
 
-On a call you can ask for anything your agent can do by chat: look something up on the web, answer from the documents you gave it, check or change your tasks, send a message. The voice hands those to the agent and does not answer them from its own knowledge. Ask "what did you change?" at any point and it can tell you what the agent did for each request.
+On a call you can ask for anything your agent can do by chat: look something up on the web, answer from the documents you gave it, look at a picture or a screenshot and talk it through with you, check or change your tasks, send a message. For pictures the call model must be one that takes pictures; if it is not, the agent says so and can look after the call. The voice hands those to the agent and does not answer them from its own knowledge. Ask "what did you change?" at any point and it can tell you what the agent did for each request.
 
 Either side can end the call. Tap **Hang up**, or say goodbye and the agent closes the call a few seconds after its own goodbye.
 
@@ -721,7 +721,7 @@ A cycle closed at its time limit is not a failure and does not count. With the s
 - **Enabled** and **Speak progress** (a short line such as "let me pull that up" while it checks).
 - **Call model**: only call-capable models with a key are listed, and the best one you can use is marked as suggested. The shipped call models, best first: Claude Sonnet 5.5, Gemini 4 Hydrogen, Claude Opus 5.5, Claude Sonnet 5, Claude Opus 4.8, Grok 4.6, Gemini 3.7 Flash, DeepSeek V4.1 Flash 1017, GLM 5.3 Flash. Where you have both a provider's own key and an OpenRouter key, the provider's own version is suggested. You can also ask your Chief Orchestrator Agent to change the call model.
 - **Reasoning on a call**: how much the call model thinks before it answers. **Auto** uses a level measured for each shipped model, so answers stay quick.
-- The longest call (5, 10, 15, or 25 minutes; 15 by default), how long it rings, and calls per cycle.
+- The longest call (5, 10, 15, 25, 45, or 60 minutes; 25 on a new install), how long it rings, and calls per cycle (1 to 5; 5 on a new install). For a 45 or 60 minute call, your agent's **Timeout** must leave room: a call never runs past the end of its work cycle. You can also change the longest call and calls per cycle in the VersaVoice app, under Versa AGi → Machine.
 - **Last call** and its **Transcript**.
 
 The voice runs on GPT-Live, so Live Call needs an OpenAI key and a call model. Until both are set, the tab says **Not ready**.
@@ -938,5 +938,5 @@ versa-agi-backup
 <p class="back-name">Versa AGi</p>
 <p class="back-tagline">Your agents. Your machine.</p>
 <p class="back-links">versa-agi.com · github.com/swartzlib7/versa-agi · business@versavoice.ai</p>
-<p class="back-fine">© 2026 Versa AGi. Patent pending. Features as of version 3.15.3, December 2026.</p>
+<p class="back-fine">© 2026 Versa AGi. Patent pending. Features as of version 3.16.0, December 2026.</p>
 </div>

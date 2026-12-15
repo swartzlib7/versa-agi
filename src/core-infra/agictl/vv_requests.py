@@ -46,14 +46,27 @@ AGENT_KINDS = {
 }
 LISTEN_MINUTES = (0, 5, 10, 15, 30)     # agent_limits.LISTEN_MINUTES_CHOICES
 SYNC_INTERVALS = ("off", "5min", "15min", "30min", "1hr", "3hr", "6hr", "12hr", "1d", "2d", "1w")
+CALL_MINUTES = (5, 10, 15, 25, 45, 60)  # live_call_config.MAX_MINUTES_CHOICES
+CALLS_PER_CYCLE = (1, 5)                # live_call_config.CALLS_PER_CYCLE_RANGE
 # The settings the app may change, and what a value must be.
 SETTINGS = {
     "features.live_link": "bool",
     "features.live_call": "bool",
     "live_chat.idle_minutes": "minutes",
+    # Longest Live Call and calls per cycle, as agitop offers them (System Settings, Live Call).
+    "live_call.max_minutes": "call_minutes",
+    "live_call.calls_per_cycle": "call_count",
     "versavoice.sync_interval": "interval",
 }
-KINDS = tuple(AGENT_KINDS) + ("lifeline", "setting", "refresh")
+# COA's name in the registry (agent_paths.COA), whatever its account is called.
+COA_AGENT = "coa"
+# `ide`: COA's IDE mode on or off (state_coa_ide_mode.md §3.3). What the app
+# asks is the Primary User's own act, so it may turn the mode on as well as off.
+KINDS = tuple(AGENT_KINDS) + ("lifeline", "setting", "ide", "refresh")
+# Seconds a command may take. Turning IDE mode on writes the session file
+# through Lifeline (up to three minutes there) and tries the login.
+COMMAND_SECONDS = 120
+IDE_ON_SECONDS = 300
 _ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
 
 
@@ -67,6 +80,11 @@ def _setting_value(rule: str, value):
         return str(value) if ok else None
     if rule == "interval":
         return value if value in SYNC_INTERVALS else None
+    whole = isinstance(value, int) and not isinstance(value, bool)
+    if rule == "call_minutes":
+        return str(value) if whole and value in CALL_MINUTES else None
+    if rule == "call_count":
+        return str(value) if whole and CALLS_PER_CYCLE[0] <= value <= CALLS_PER_CYCLE[1] else None
     return None
 
 
@@ -94,6 +112,11 @@ def commands_for(request: dict, agents: dict, live_call_blocked: str = ""):
         if not isinstance(value, bool):
             return None, "Lifeline can be switched on or off only."
         return [["system", "lifeline", "on" if value else "off"]], ""
+    if kind == "ide":
+        value = request.get("value")
+        if not isinstance(value, bool):
+            return None, "IDE mode can be turned on or off only."
+        return [["agent", "ide", "on" if value else "off", COA_AGENT]], ""
     key = request.get("setting")
     rule = SETTINGS.get(key) if isinstance(key, str) else None
     if rule is None:
@@ -105,6 +128,11 @@ def commands_for(request: dict, agents: dict, live_call_blocked: str = ""):
         return None, f"Live Call is not set up on this machine: {live_call_blocked}. Set it up in agitop."
     section, name = key.split(".", 1)
     return [["system", "config", "set-ini", section, name, text]], ""
+
+
+def command_seconds(argv) -> int:
+    """How long one command of a request may run."""
+    return IDE_ON_SECONDS if list(argv[:3]) == ["agent", "ide", "on"] else COMMAND_SECONDS
 
 
 def load_done(path: str) -> dict:
@@ -266,6 +294,50 @@ def credit(view: dict) -> list:
     return out
 
 
+def _epoch(text):
+    """A stored UTC time (`2026-12-14T10:00:00Z`) as seconds, or None."""
+    from datetime import datetime, timezone
+    try:
+        moment = datetime.fromisoformat(str(text or "").strip().replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=timezone.utc)
+    return int(moment.timestamp())
+
+
+def _count(value):
+    """A positive whole number, or None."""
+    return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else None
+
+
+def ide_state(status, state) -> dict:
+    """COA's IDE mode for the app: on or off, since when, and its loop's terms.
+
+    `status` is COA's status in the registry; `state` is what `agictl agent
+    ide` keeps (ide_state.json). Every field is always there, None where there
+    is nothing to say: the VersaVoice API merges what it is sent, so a field
+    left out would keep the value of an earlier session. No path, no account
+    name and no time of the last check (that changes with every check).
+    """
+    on = str(status or "").strip() == "ide"
+    state = state if isinstance(state, dict) else {}
+    loop = state.get("loop") if on and isinstance(state.get("loop"), dict) else {}
+    ended = bool(loop.get("ended_at"))
+    running = bool(loop) and not ended
+    return {
+        "mode": "on" if on else "off",
+        "since": _epoch(state.get("last_on")) if on else None,
+        "loop": {
+            "armed": running,
+            "ended": ended,
+            "everyMinutes": _count(loop.get("every_minutes")) if running else None,
+            "endsAt": _epoch(loop.get("ends_at")) if running else None,
+            "idleLimit": _count(loop.get("max_idle")) if running else None,
+        },
+    }
+
+
 # ── A change made on this machine reaches the app (RL-35) ──────────────────
 
 def shown_state_fingerprint(system: dict, agents: list) -> str:
@@ -275,7 +347,9 @@ def shown_state_fingerprint(system: dict, agents: list) -> str:
     last, so a switch changed in agitop or with agictl shows in the app within a
     minute. Left out on purpose, because they change without anyone changing a
     setting: credit, the link's detail text, and an agent going from resting
-    to working and back (only a status in STANDING_STATUSES counts).
+    to working and back (only a status in STANDING_STATUSES counts). IDE mode
+    is in: it and its loop change only when someone turns them on or off, or
+    the loop runs out.
     """
     import hashlib
     system = system if isinstance(system, dict) else {}
@@ -299,6 +373,7 @@ def shown_state_fingerprint(system: dict, agents: list) -> str:
         "link": link.get("state"),
         "settings": system.get("settings"),
         "liveCallBlocked": system.get("liveCallBlocked"),
+        "ide": system.get("ide"),
         "agents": sorted(rows, key=lambda row: row[0]),
     }
     text = json.dumps(shown, sort_keys=True, default=str)

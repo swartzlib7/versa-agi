@@ -153,10 +153,16 @@ class TestHarnessWiring(unittest.TestCase):
             self.text = handle.read()
 
     def test_media_is_put_back_before_anything_is_counted_or_trimmed(self):
-        hook = self.text[self.text.index("    def pre_model_hook(state):"):]
-        first = hook.index('all_msgs = view_hold.expand(list(state["messages"]))')
+        hook = self.text[self.text.index("    def pre_model_hook(state, for_model=None):"):]
+        first = hook.index('all_msgs = view_hold.expand(list(state["messages"]), model=for_model or execution_model)')
         self.assertLess(first, hook.index("trim_messages(verbatim"))
         self.assertLess(first, hook.index("split_verbatim(all_msgs, covered)"))
+
+    def test_a_call_turn_sends_and_keeps_the_call_models_pictures(self):
+        self.assertIn('pre_model_hook(state, for_model=call_model)["llm_input_messages"]', self.text)
+        self.assertIn("keep_ids=view_hold.ids_for(call_model)", self.text)
+        at = self.text.index("became_notes = view_hold.hold(")
+        self.assertIn('model=str(view_payload.get("execution_model") or "")', self.text[at:at + 300])
 
     def test_the_checkpoint_gets_the_note(self):
         at = self.text.index("became_notes = view_hold.hold(")
@@ -175,6 +181,54 @@ class TestHarnessWiring(unittest.TestCase):
         self.assertIn("stale_views = _trim_view_inject_payloads(agent, config)", self.text)
         tail = self.text[self.text.index("write_telemetry(args.agent, total_tokens"):]
         self.assertIn("_trim_view_inject_payloads(agent, config)", tail)
+
+
+class TestHeldForOneModel(unittest.TestCase):
+    """A picture is built for one model and goes back to that model only
+    (state_live_voice_call.md §1.7)."""
+
+    def _saved(self):
+        return [HumanMessage(content="wake", id="w"), _note(1), _note(2)]
+
+    def test_each_model_gets_its_own_pictures(self):
+        hold = ViewHold()
+        hold.hold("view-inject-1", _media(1), model="cycle-model")
+        hold.hold("view-inject-2", _media(2), model="call-model")
+        to_cycle = hold.expand(self._saved(), model="cycle-model")
+        self.assertTrue(content_has_image_parts(to_cycle[1].content))
+        self.assertFalse(content_has_image_parts(to_cycle[2].content))
+        to_call = hold.expand(self._saved(), model="call-model")
+        self.assertFalse(content_has_image_parts(to_call[1].content))
+        self.assertTrue(content_has_image_parts(to_call[2].content))
+
+    def test_ids_for_a_model(self):
+        hold = ViewHold()
+        hold.hold("view-inject-1", _media(1), model="cycle-model")
+        hold.hold("view-inject-2", _media(2), model="call-model")
+        hold.hold("view-inject-3", _media(3))
+        self.assertEqual(hold.ids_for("call-model"), {"view-inject-2", "view-inject-3"})
+        self.assertEqual(hold.ids_for("cycle-model"), {"view-inject-1", "view-inject-3"})
+
+    def test_no_model_named_sends_everything(self):
+        hold = ViewHold()
+        hold.hold("view-inject-1", _media(1), model="cycle-model")
+        hold.hold("view-inject-2", _media(2), model="call-model")
+        sent = hold.expand(self._saved())
+        self.assertTrue(content_has_image_parts(sent[1].content))
+        self.assertTrue(content_has_image_parts(sent[2].content))
+
+    def test_a_note_made_at_the_limit_forgets_its_model(self):
+        hold = ViewHold(limit=2)
+        hold.hold("view-inject-1", _media(1), model="call-model")
+        hold.hold("view-inject-2", _media(2), model="call-model")
+        hold.hold("view-inject-3", _media(3), model="call-model")
+        self.assertEqual(hold.ids_for("call-model"), {"view-inject-3"})
+
+    def test_a_video_sent_once_forgets_its_model(self):
+        hold = ViewHold()
+        hold.hold("view-inject-1", _media(1), once=True, model="call-model")
+        hold.release_once()
+        self.assertEqual(hold.ids_for("call-model"), set())
 
 
 if __name__ == "__main__":
