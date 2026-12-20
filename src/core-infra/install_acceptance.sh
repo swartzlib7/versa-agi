@@ -3,7 +3,7 @@
 # Versa AGi - Install Acceptance & Registration Telemetry
 #
 # Shared helpers for setup.sh (full install + --update).
-# See design/Versa AGi - Production Plan.md §6.
+# See design/spec/state/state_install_acceptance.md.
 # ─────────────────────────────────────────────────────
 
 # Requires: ini_get (from setup.sh), ok/info/warn (ui_lib.sh)

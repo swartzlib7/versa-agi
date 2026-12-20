@@ -15,7 +15,7 @@ import unittest
 CORE_INFRA = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 SKILLS = os.path.join(CORE_INFRA, "skills")
 BASIC = os.path.join(SKILLS, "communication_basic.md")
-FULL = os.path.join(SKILLS, "communication.md")
+DISSOLVED = os.path.join(SKILLS, "communication.md")
 CLI = os.path.join(CORE_INFRA, "agictl", "cli.py")
 HARNESS = os.path.join(CORE_INFRA, "harness", "agent_harness.py")
 LIFELINE = os.path.join(CORE_INFRA, "lifeline.sh")
@@ -118,15 +118,15 @@ class TestAlwaysPresentRule(unittest.TestCase):
         self.assertIn("select, copy and save", self.section)
 
 
-class TestFullSkill(unittest.TestCase):
-    def test_reason_covers_typed_messages(self):
-        text = _read(FULL)
-        self.assertIn("It holds for typed messages as much as spoken ones.", text)
+class TestOneHome(unittest.TestCase):
+    """The long communication skill was dissolved: the rule's home is the always-present text."""
 
-    def test_links_are_never_inline(self):
-        text = _read(FULL)
-        self.assertNotIn("include URLs inline", text)
-        self.assertIn("attach links with `--url`; never write them in the message text", text)
+    def test_the_dissolved_skill_is_not_shipped(self):
+        self.assertFalse(os.path.exists(DISSOLVED), "communication.md was dissolved; do not ship it again")
+
+    def test_no_shipped_text_puts_links_in_the_message_text(self):
+        for name, text in _shipped_texts().items():
+            self.assertNotIn("include URLs inline", text, name)
 
 
 class TestMessageTool(unittest.TestCase):

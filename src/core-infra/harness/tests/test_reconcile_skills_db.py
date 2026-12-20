@@ -28,7 +28,7 @@ class TestReconcileNonshippedPrune(unittest.TestCase):
         self.coa_skills.mkdir(parents=True)
         self.shipped = self.root / "skills"
         self.shipped.mkdir()
-        (self.shipped / "communication.md").write_text("# Communication\n")
+        (self.shipped / "git_operations.md").write_text("# Git in a project\n")
         (self.coa_skills / "keep.md").write_text("# Keep\n")
         self.db_path = str(self.root / "agents.db")
         with sqlite3.connect(self.db_path) as conn:
@@ -56,7 +56,7 @@ class TestReconcileNonshippedPrune(unittest.TestCase):
             conn.executemany(
                 "INSERT INTO skills (name, type, origin, status, scope) VALUES (?,?,?,?,?)",
                 [
-                    ("communication", "system", "shipped", "ready", "all"),
+                    ("git_operations", "system", "shipped", "ready", "all"),
                     ("keep", "agent_created", "coa", "synced", "all"),
                     ("product_ui_patterns", "agent_created", "coa", "synced", "all"),
                     ("business_admin_override", "override", "coa", "draft", "all"),
@@ -76,7 +76,7 @@ class TestReconcileNonshippedPrune(unittest.TestCase):
         self.assertGreaterEqual(deleted, 3)
         with sqlite3.connect(self.db_path) as conn:
             names = {r[0] for r in conn.execute("SELECT name FROM skills").fetchall()}
-        self.assertIn("communication", names)
+        self.assertIn("git_operations", names)
         self.assertIn("keep", names)
         self.assertNotIn("product_ui_patterns", names)
         self.assertNotIn("business_admin_override", names)

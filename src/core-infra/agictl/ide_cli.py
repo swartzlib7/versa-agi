@@ -533,6 +533,16 @@ def _install_agents_door() -> str | None:
     return None
 
 
+def _remove_as_coa(path) -> None:
+    """The door is in COA's own folder, where the system account cannot delete
+    a file. COA's account can: it removes the file (a fixed path, no value)."""
+    try:
+        subprocess.run(["sudo", "-n", "-u", system_accounts.coa_user(), "rm", "-f", "--", str(path)],
+                       capture_output=True, timeout=15)
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+
 def _remove_ide_session_files() -> str | None:
     """Seed + door (workspace and a stray copy in ~coa). Missing files are fine."""
     for path in (IDE_FILE, AGENTS_DOOR, AGENTS_STRAY):
@@ -541,7 +551,10 @@ def _remove_ide_session_files() -> str | None:
         try:
             path.unlink()
         except OSError as exc:
-            return f"Could not delete {path}: {exc}"
+            if os.geteuid() != 0:
+                _remove_as_coa(path)
+            if path.is_file():
+                return f"Could not delete {path}: {exc}"
     return None
 
 

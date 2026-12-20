@@ -1,0 +1,18 @@
+# Shipped skills that are no longer part of the product: one name per line,
+# without ".md". setup.sh and scripts/sync_skills.py take the old copy of each
+# off an updated machine. A name stays on this list, because a machine may
+# update from any older version.
+feature_statefold
+local_media_krea2_turbo
+task_completion_acknowledgment
+work_initiation
+communication
+connection_request_approval
+agent_onboarding
+remote_sentinel
+local_media_flux1_dev
+local_media_ltx_2_5_distilled
+local_media_qwen_image_2512
+email_admin
+email_technical
+README

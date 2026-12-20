@@ -268,11 +268,14 @@ class TestShippedStock(unittest.TestCase):
         "claude-opus-4-8", "anthropic/claude-opus-4.8",
         "grok-4.6", "x-ai/grok-4.6",
         "gemini-3.7-flash", "google/gemini-3.7-flash",
-        # No API of their own here: the OpenRouter key alone (2026-12-06).
+        # No API of their own here: the OpenRouter key alone (2026-12-06; 1214 on 2026-12-19).
+        "deepseek/deepseek-v4.1-flash-1214",
         "deepseek/deepseek-v4.1-flash-1017",
         "z-ai/glm-5.3-flash",
     ]
-    OPENROUTER_ONLY = ("deepseek/deepseek-v4.1-flash-1017", "z-ai/glm-5.3-flash")
+    OPENROUTER_ONLY = (
+        "deepseek/deepseek-v4.1-flash-1214", "deepseek/deepseek-v4.1-flash-1017", "z-ai/glm-5.3-flash",
+    )
 
     def test_stock_call_models_in_order_of_preference(self):
         self.assertEqual(lcc.call_order(self.STOCK), self.ORDER)
@@ -319,6 +322,8 @@ class TestShippedStock(unittest.TestCase):
         "grok-4.6": "low", "x-ai/grok-4.6": "low",
         "gemini-3.7-flash": "low", "google/gemini-3.7-flash": "low",
         # Not timed yet: their lowest level with reasoning on (LVC-37).
+        # Timed 2026-12-19: it has no medium, and high answers as fast as low.
+        "deepseek/deepseek-v4.1-flash-1214": "high",
         "deepseek/deepseek-v4.1-flash-1017": "low", "z-ai/glm-5.3-flash": "low",
     }
 

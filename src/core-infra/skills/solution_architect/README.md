@@ -1,21 +1,7 @@
-# Solution Architect — Assets
+# Set up a runtime, database or service: files of the skill
 
-This directory contains scripts, templates, and reference data
-for the `solution_architect` skill.
+| File | What it is |
+|---|---|
+| `templates/install_script_template.sh` | The frame of a set-up script. Load it with `agictl_load_skill` and the name `solution_architect/templates/install_script_template.sh` |
 
-## Directory Structure
-
-```
-solution_architect/
-├── README.md           ← This file
-├── templates/
-│   └── install_script_template.sh   ← Standard script template
-└── generated/          ← Scripts created by COA (auto-created)
-```
-
-## Usage
-
-- **Templates** are read-only reference files used when generating new scripts.
-- **Generated** scripts are stored here after creation for future reference and reuse.
-
-Files here are deployed to sub-agents alongside the skill `.md` file.
+Scripts you write go into the project they serve, not here. An update replaces this folder.

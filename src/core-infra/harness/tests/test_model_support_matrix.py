@@ -2,7 +2,7 @@
 
 Every shipped model on every route has one row here: what its API accepts and
 how the harness asks for it. A new shipped model fails this test until its row
-is added here and in ``design/Versa AGi - Model Support Matrix.md``.
+is added here and in ``design/spec/state/state_model_support.md`` (§1.3).
 """
 
 from __future__ import annotations
@@ -22,7 +22,7 @@ from harness import model_traits as mt  # noqa: E402
 
 STOCK = os.path.join(os.path.dirname(CORE_INFRA), "models.ini.stock")
 MATRIX_DOC = os.path.join(
-    os.path.dirname(os.path.dirname(CORE_INFRA)), "design", "Versa AGi - Model Support Matrix.md",
+    os.path.dirname(os.path.dirname(CORE_INFRA)), "design", "spec", "state", "state_model_support.md",
 )
 
 A, B, L = mt.THINKING_ADAPTIVE, mt.THINKING_BUDGET, mt.THINKING_LEVEL
@@ -76,6 +76,7 @@ EXPECTED = {
     "anthropic/claude-sonnet-5":   ("", "", False, 0, True, "", OR, True, "high"),
     "deepseek/deepseek-v4-flash-0731": ("", "", True, 0, False, "", "", False, "high"),
     "deepseek/deepseek-v4.1-flash-1017": ("", "", True, 0, False, "", "", False, "high"),
+    "deepseek/deepseek-v4.1-flash-1214": ("", "", True, 0, False, "", "", False, "high"),
     "z-ai/glm-5.3-flash": ("", "", True, 0, False, "", "", True, "max"),
 }
 
@@ -161,7 +162,7 @@ class TestSupportMatrix(unittest.TestCase):
             self.assertEqual(model_params.resolve_model_params(key)["reasoning_effort"], effort, key)
 
     def test_cache_marks_go_to_claude_rows_only(self):
-        """Matrix §2 "Prompt caching": every other shipped route caches without being asked."""
+        """state_model_support.md §1.2 "Prompt caching": every other shipped route caches without being asked."""
         for key, provider in self.shipped.items():
             traits = model_params.traits_for(key, self.families[provider], provider)
             self.assertEqual(traits.cache == mt.CACHE_MARKS, "claude" in key, key)
@@ -212,12 +213,12 @@ class TestSupportMatrix(unittest.TestCase):
         self.assertEqual(missing, [])
 
     def test_the_live_call_table_is_the_stock_list(self):
-        """§3.3: same keys, same order, same level on Auto as the stock file."""
+        """§1.3.3: same keys, same order, same level on Auto as the stock file."""
         if not os.path.isfile(MATRIX_DOC):
             self.skipTest("design documents are not part of an installation")
         with open(MATRIX_DOC, encoding="utf-8") as handle:
             text = handle.read()
-        start = text.index("### 3.3 Shipped Live Call models")
+        start = text.index("#### 1.3.3 Shipped Live Call models")
         rows = []
         for line in text[start:text.index("\n---\n", start)].split("\n"):
             cells = [cell.strip() for cell in line.strip().strip("|").split("|")]

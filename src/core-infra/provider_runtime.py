@@ -16,9 +16,10 @@ from model_catalog import (
     load_providers,
     resolve_models_ini_path,
 )
+import public_links
 
 OPENROUTER_HEADERS = {
-    "HTTP-Referer": "https://versa-agi.com",
+    "HTTP-Referer": public_links.WEBSITE,
     "X-OpenRouter-Title": "Versa AGi",
     "X-OpenRouter-Categories": "personal-agent",
 }

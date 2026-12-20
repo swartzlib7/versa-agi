@@ -1,9 +1,5 @@
 # Roadmap
 
-## Next
-
-**GitHub integration** — connect the Primary User GitHub account for agent-driven push/pull: create or link repos; agents commit, push, and propose PRs.
-
 ## Implemented
 
 ### Agent engine
@@ -28,7 +24,7 @@
 
 ### Infrastructure
 
-- Sub-agent OS isolation (`agictl agent add/remove`).
+- Subagent OS isolation (`agictl agent add/remove`).
 - Skill lifecycle in `agents.db` (`scope` `all` | `coa_only`); Lifeline distribute; overrides.
 - Skill asset directories via `rsync --delete`.
 - File Monitor (parked `inotifywait`).
@@ -50,14 +46,20 @@
 - agitop Mission Control; token totals; thread manager; live cycle log.
 - Per-agent history reset in agitop — drain threads with their summary frames; purge one agent's cycle logs and cycle history.
 - VV rate limiter; VV-gated routing; local messaging; message delete; two-step removal.
-- 403 / quota Provider alerts to the Primary User (see `state_provider_alerts.md`).
-- **Live voice calls** — COA calls the Primary User in the VersaVoice app (OpenAI GPT-Live voice; the harness answers every request with COA's tools). Ringing in foreground and background, missed calls, transcript + summary in `messages.db calls`, agitop Settings → Live Call. Setup: [README](../README.md#optional-live-voice-calls). Call length 5 / 10 / 15 / 25 min with a spoken 5-minute notice.
-- **Live chat** — after a person writes, the agent's cycle stays open and answers new messages within seconds until the chat is quiet (agitop Settings → Live Chat: Off / 5 / 10 / 15 / 30 min, default 15). Primary User first; several people per agent; at most 5 listening agents per Primary User; due tasks wait; graceful **End chat** (agitop or `agictl agent chat-close`). Setup: [README](../README.md#live-chat).
-- **Agent status and activity in VersaVoice** — every cycle reports start and end; chat status line (resting / waking / working / here); status icon and ACTIVITY on agent cards (all-time cycles, 24-hour busy graph, outcomes, last 20 cycles), with past cycles filled in once from the machine's history.
+- 403 / quota Provider alerts to the Primary User.
+- **Live voice calls** — COA calls the Primary User in the VersaVoice app (OpenAI GPT-Live voice; the harness answers every request with COA's tools). Ringing in foreground and background, missed calls, transcript + summary in `messages.db calls`, agitop Settings → Live Call. Setup: [README](../README.md#optional-live-voice-calls). Call length 5 / 10 / 15 / 25 / 45 / 60 min with a spoken 5-minute notice.
+- **Live chat** — after a person writes, the agent's cycle stays open and answers new messages within seconds until the chat is quiet (agitop Settings → Live Chat: Off / 5 / 10 / 15 / 30 min, default 15). Primary User first; several people per agent; at most 20 listening agents per Primary User with the link up, 5 without it; due tasks wait; graceful **End chat** (agitop or `agictl agent chat-close`). Setup: [README](../README.md#live-chat).
+- **Agent status and activity in VersaVoice** — every cycle reports start and end; chat status line (resting / waking / working / here); status icon and ACTIVITY on agent cards (all-time cycles, 48-hour busy graph, outcomes, last 20 cycles), with past cycles filled in once from the machine's history.
 
 ### Operations
 
 - `versa-agi-backup` / restore; `agictl system set-key` + API Keys modal.
 - Skills hardening; local concurrency gate; database vacuum; system package registry.
+- **Email for agents** — read, send, answer and file the mail of a mailbox over IMAP and SMTP; the mailbox's settings in a credential record of Organization or Versa Business Admin.
+- **Contact Watch** — a program with no model that tells the Primary User when named people write, flags first-time senders, and sends a daily and a weekly summary.
+- **Printing** — text and PDF to a network printer; the agent asks first, with a page limit.
+- **GitHub** — an agent signs in to the Primary User's GitHub account with a token or a one-time code (`gh`, installed by setup); projects are cloned from or linked to a repository; agents commit and push on their own branch, open pull requests, and read issues and build results.
+- **Project skills** — each project carries an index of its state documents and a project skill, given to the agent that works on it; a `General` project holds tasks that belong to no project.
+- **Decision notices** — the agent that asked is told when the Primary User approves or denies a package or a subagent, and when a script task fails.
 
 Catalog layers (shipped / presets / live / site overlays) shipped 2026-08. Operator page: [Models](models.md).

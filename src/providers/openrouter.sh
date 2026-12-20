@@ -17,10 +17,28 @@ provider_require_root
 OPENROUTER_MODELS="moonshotai/kimi-k2.7-code,deepseek/deepseek-v4-flash"
 INFERENCE_ENV="/etc/versa-agi/provider_keys.env"
 
+# The website link is held in one file of the product (core-infra/public_links.py).
+_openrouter_site_url() {
+  local here links
+  here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+  for links in "${here}/../core-infra/public_links.py" "${here}/public_links.py" \
+               "${VERSA_LIB_DIR:-/usr/local/lib/versa-agi}/public_links.py"; do
+    if [ -f "${links}" ]; then
+      python3 "${links}" website
+      return
+    fi
+  done
+}
+
 _openrouter_write_attribution_env() {
   local env_file="$1"
+  local site_url
+  site_url="$(_openrouter_site_url)"
+  if [ -z "${site_url}" ]; then
+    warn "The website link was not found (public_links.py): OR_SITE_URL is left as it is."
+  fi
   for kv in \
-    "OR_SITE_URL=https://versa-agi.com" \
+    ${site_url:+"OR_SITE_URL=${site_url}"} \
     "OR_APP_NAME=Versa AGi"; do
     local key="${kv%%=*}"
     local val="${kv#*=}"

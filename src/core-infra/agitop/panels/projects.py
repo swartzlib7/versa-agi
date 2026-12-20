@@ -36,7 +36,7 @@ try:
 except ImportError:
     import system_accounts
     COA_WORKSPACE_BASE = os.path.join(system_accounts.coa_env(), "workspace")
-    RESERVED = {"AGi-Tools", "Versa-BusinessAdmin"}
+    RESERVED = {"AGi-Tools", "General", "Versa-BusinessAdmin"}
 
     def is_reserved_system_project(name: str) -> bool:
         return name in RESERVED

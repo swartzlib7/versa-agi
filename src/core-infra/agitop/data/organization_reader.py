@@ -1,6 +1,6 @@
 """Organization domain reader — read-only data access for agitop (Deliverable D25).
 
-Per the TS-11 UI Specification, agitop **never executes raw SQL inside a panel**;
+Per the data reader rule (state_agitop.md §1.10), agitop **never executes raw SQL inside a panel**;
 every panel reads through a dedicated Reader class. This is that reader for the
 Organization domain. It is strictly read-only (opens ``organization.db`` via the
 shared ``db_connect`` helper in ``readonly=True`` mode) and resilient — any error

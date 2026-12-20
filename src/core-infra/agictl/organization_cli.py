@@ -56,7 +56,87 @@ def _field_options(entity: str):
         else:
             dec = click.option(flag, default=None)
         decorators.append(dec)
+    if entity in SECRET_FIELD:
+        # A command line is written to the system log by sudo and can be read by
+        # every account while the command runs: a secret comes on standard input.
+        column = SECRET_FIELD[entity]
+        decorators.append(click.option(
+            "--" + column + "-stdin", column + "_stdin", is_flag=True,
+            help=f"Read --{column} from standard input, so a secret is not on the command line"))
     return decorators
+
+
+# The field of an entity that holds secrets (a credential's settings, as JSON).
+SECRET_FIELD = {"credential": "configuration"}
+HIDDEN = "[hidden]"
+# A setting is a secret when its name, case and separators set aside, holds one of these.
+_SECRET_NAME_PARTS = ("pass", "pwd", "secret", "token", "key", "authorization", "cookie", "credential")
+_SECRET_HELP = ("Print the secret values as stored. For a program that signs in with them: "
+                "without it each secret value reads [hidden]")
+
+
+def _is_secret_name(name) -> bool:
+    plain = "".join(ch for ch in str(name).lower() if ch.isalnum())
+    return any(part in plain for part in _SECRET_NAME_PARTS)
+
+
+def _hide_all(value):
+    """Every value below a secret name, hidden. An empty value stays empty."""
+    if isinstance(value, dict):
+        return {k: _hide_all(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_hide_all(v) for v in value]
+    return value if value in ("", None) else HIDDEN
+
+
+def _hide_in(value):
+    if isinstance(value, dict):
+        return {k: (_hide_all(v) if _is_secret_name(k) else _hide_in(v)) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_hide_in(v) for v in value]
+    return value
+
+
+def hide_secrets(stored):
+    """A stored secret field as it is printed: (text, whether anything was hidden).
+
+    The field holds a JSON object. Text that is not one is hidden whole: its
+    parts cannot be told apart.
+    """
+    if stored in ("", None):
+        return stored, False
+    try:
+        settings = json.loads(stored) if isinstance(stored, str) else stored
+    except ValueError:
+        settings = None
+    if not isinstance(settings, dict):
+        return HIDDEN, True
+    shown = _hide_in(settings)
+    return json.dumps(shown), shown != settings
+
+
+def _without_secrets(entity: str, row: dict):
+    """(row as printed, whether a secret was hidden). Rows of other entities are returned as they are."""
+    column = SECRET_FIELD.get(entity)
+    if not column or column not in row:
+        return row, False
+    shown, hidden = hide_secrets(row[column])
+    return {**row, column: shown}, hidden
+
+
+def _fields_given(entity: str, kwargs: dict):
+    """The fields a command was given, the secret field read from standard input when asked.
+
+    Returns (fields, error).
+    """
+    column = SECRET_FIELD.get(entity)
+    from_stdin = bool(kwargs.pop(column + "_stdin", False)) if column else False
+    fields = {k: v for k, v in kwargs.items() if v is not None}
+    if from_stdin:
+        if column in fields:
+            return fields, f"Give --{column} or --{column}-stdin, not both."
+        fields[column] = sys.stdin.read().strip()
+    return fields, ""
 
 
 def _apply(decorators, fn):
@@ -122,7 +202,9 @@ def _attach(organization, entity: str, json_response):
 
     # ── add ──
     def add(**kwargs):
-        fields = {k: v for k, v in kwargs.items() if v is not None}
+        fields, problem = _fields_given(entity, kwargs)
+        if problem:
+            return json_response(False, error=problem, code="bad_options")
         try:
             row_id = store.insert(entity, fields)
         except store.OrganizationStoreError as e:
@@ -133,16 +215,26 @@ def _attach(organization, entity: str, json_response):
     grp.command("add")(add)
 
     # ── get <id> ──
-    @grp.command("get")
-    @click.argument("row_id", type=int)
-    @click.option("--stored", is_flag=True, help=_STORED_HELP)
-    def get(row_id, stored):
+    def get(row_id, stored, secret=False):
         row = store.get(entity, row_id)
         if row is None:
             return json_response(False, error=f"{entity} {row_id} not found",
                                  code="not_found")
-        print(json.dumps({"success": True, "row": _shown(row, stored)}))
+        reply = {"success": True}
+        if not secret:
+            # One record's secrets are printed only when asked for; a list never prints one.
+            row, hidden = _without_secrets(entity, dict(row))
+            if hidden:
+                reply["secrets_hidden"] = True
+        reply["row"] = _shown(row, stored)
+        print(json.dumps(reply))
         return True
+    get.__name__ = f"{entity}_get"
+    if entity in SECRET_FIELD:
+        get = click.option("--secret", is_flag=True, help=_SECRET_HELP)(get)
+    get = click.option("--stored", is_flag=True, help=_STORED_HELP)(get)
+    get = click.argument("row_id", type=int)(get)
+    grp.command("get")(get)
 
     # ── list ──
     @grp.command("list")
@@ -164,12 +256,15 @@ def _attach(organization, entity: str, json_response):
             rows = store.list_rows(entity, where=where or None, limit=limit)
         except store.OrganizationStoreError as e:
             return json_response(False, error=str(e), code=e.code)
+        rows = [_without_secrets(entity, dict(row))[0] for row in rows]
         print(json.dumps({"success": True, "count": len(rows), "rows": _shown(rows, stored)}))
         return True
 
     # ── update <id> ──
     def update(row_id, **kwargs):
-        fields = {k: v for k, v in kwargs.items() if v is not None}
+        fields, problem = _fields_given(entity, kwargs)
+        if problem:
+            return json_response(False, error=problem, code="bad_options")
         if not fields:
             return json_response(False, error="No fields to update",
                                  code="empty_update")
@@ -189,7 +284,9 @@ def _attach(organization, entity: str, json_response):
     # ── upsert (external_id entities only) ──
     if spec["external_id"]:
         def upsert(**kwargs):
-            fields = {k: v for k, v in kwargs.items() if v is not None}
+            fields, problem = _fields_given(entity, kwargs)
+            if problem:
+                return json_response(False, error=problem, code="bad_options")
             try:
                 row_id, created = store.upsert(entity, fields)
             except store.OrganizationStoreError as e:

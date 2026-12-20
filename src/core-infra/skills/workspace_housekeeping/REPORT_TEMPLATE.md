@@ -1,37 +1,43 @@
-# Workspace housekeeping — {{agent}} — {{date}}
+# Workspace housekeeping: {{agent}}, {{date}}
 
 Workspace: `{{workspace_root}}`
 
-Manifest (primary): `workspace/AGi-Tools/reports/HOUSEKEEPING_MANIFEST.md` — updated this run: yes/no
+Manifest: `workspace/AGi-Tools/reports/HOUSEKEEPING_MANIFEST_{{agent}}.md` (updated this run: yes/no)
 
-This dated file is a **snapshot of this pass**. Decisions live on the manifest.
+This file shows one run. Decisions are in the manifest.
 
-## Registered project directories (in-policy)
+## Project folders (kept)
 
 - …
 
-## Workspace extras (not a registered project)
+## Leftovers in the workspace
 
-| Path | Size | Last modified | Action taken | On manifest as |
+| Path | Size | Last changed | Action | In the manifest as |
 |---|---|---|---|---|
-| | | | kept / refiled to … / removed | Keep / Cleaned / Open / Agreement |
+| | | | kept / moved to … / removed | Keep / Cleaned / Open / Agreement |
 
-## Outside workspace (home extras)
+## Leftovers in the home folder
 
-| Path | Size | Last modified | Action taken | On manifest as |
+| Path | Size | Last changed | Action | In the manifest as |
 |---|---|---|---|---|
 | | | | | |
 
-## Git worktrees (detached / extra checkouts)
+## Git worktrees that are not a project's own checkout
 
-| Path | Commit | Action | On manifest as |
+| Path | Commit | Action | In the manifest as |
 |---|---|---|---|
 | | | | |
+
+## Shared tools folder (AGi-Tools)
+
+| File | Whose | What it was | Action |
+|---|---|---|---|
+| | mine / another agent's | single-use script / backup copy | removed / moved to … / named for COA |
 
 ## Summary
 
 - Removed:
-- Refiled:
-- Kept (reason already on manifest, or new Keep row):
-- Needs a decision (Open on manifest):
-- New or closed PU/COA agreements:
+- Moved:
+- Kept (already in the manifest, or a new Keep row):
+- Needs a decision (Open):
+- Agreements made or closed:

@@ -1,66 +1,59 @@
-# State: <Feature Title>
+# State: <Feature or deliverable>
 
-> **Role:** Sole go-to for this feature — behavior/contract, current state, plan, results.
-> **Product:** <product or project name>
-> **Doc home:** docs/production/state/
+> **Role:** Sole go-to for this feature or deliverable: what it must do, where it stands, the plan, the results.
+> **Project:** <project name>
+> **Document home:** docs/production/state/
 
-| Field | Value |
-|-------|-------|
-| **Feature** | |
-| **Status** | 🟡 Planned / 🔧 In progress / ✅ Done |
-| **Last verified against code** | YYYY-MM-DD |
-| **Primary code** | |
+## Status board
 
----
+🟢 done · 🟡 in progress · 🔴 not started · 🔵 needs the Primary User
 
-## Collaboration
-
-<!-- From project_management Step 4. Fold interim workspace/{slug}/COLLABORATION.md here on first feature. -->
+| Part | Rows | Status |
+|---|---|---|
+| | | |
 
 | Field | Value |
 |-------|-------|
-| **Mindset** | Building \| Maintaining |
-| **Pattern** | staged \| milestone \| continuous |
-| **qa_reviewer** | pu \| connection:\<uid\> |
-| **QA display name** | (if Connection) |
-
-Notes: (optional)
+| **Feature or deliverable** | |
+| **Status** | 🟢 / 🟡 / 🔴 / 🔵, and one line |
+| **Last checked against the work** | YYYY-MM-DD |
+| **Primary files** | |
 
 ---
 
 ## 1. Behavior / contract
 
-<!-- Authoritative rules this feature must obey. Update when behavior changes. -->
+<!-- What this must do, and what done looks like. Change it when the rules change. -->
 
 ---
 
 ## 2. Current State
 
 ### 2.1 Why
-### 2.2 Behavior today vs contract
-### 2.3 Code anchors
+### 2.2 Today against the contract
+### 2.3 Where the work is (files, places)
 
 ---
 
 ## 3. Target State
 
-<!-- Matches §1 when complete -->
+<!-- Equal to §1 when complete. The design goes here before the work starts. -->
 
 ---
 
 ## 4. Backlog / Plan (WBS)
 
-<!-- Required WBS shape when multi-step or pattern is staged/milestone. Tiny one-shot fixes may use a single row. -->
-<!-- Mirror each active row to: agictl task add "…" --project <id> (see task_scheduling / software_engineering). -->
+<!-- One row per unit of work. A small one-step fix may be a single row. -->
+<!-- Each active row has a task: agictl task add "<title>" --project <project_id> --due-date "YYYY-MM-DD HH:MM" -->
 
 | ID | Deliverable | Depends | Agent verify | QA | Status | Task ID |
 |----|-------------|---------|--------------|-----|--------|---------|
-| WU-01 | Example: ship X | — | ⬜ | ⬜ | ⬜ | |
-| WU-02 | Example: wire Y | WU-01 | ⬜ | ⬜ | ⬜ | |
+| WU-01 | | — | | | 🔴 | |
 
-- **Agent verify** — tests/checks the agent ran for this unit.
-- **QA** — pending / passed / notes (reviewer = PU or elected Connection from § Collaboration).
-- **Task ID** — `agictl task` id for this row (`--project` required).
+- **Agent verify:** the checks the agent ran for this unit.
+- **QA:** what the checker named in the project skill found.
+- **Status:** 🟢 done, 🟡 in progress, 🔴 not started, 🔵 needs the Primary User.
+- **Task ID:** the id of the row's task.
 
 ---
 

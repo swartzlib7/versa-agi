@@ -1,118 +1,102 @@
-# Workspace Housekeeping
+# Workspace housekeeping: a task to tidy, inspect or scan your own home and workspace for leftovers
 
-> **Purpose:** Scan this agent’s home and workspace for leftover files and folders that sit outside registered project directories. Refile what still matters, remove what does not, and keep a living manifest of those decisions.
-> **Scope:** All agents (`all`).
-> **Trigger:** A housekeeping **task** assigned by COA (**monthly**, first Friday 03:00 host time, or ad-hoc tidy / inspect / report). Load this skill before acting.
-> **Assignment:** COA assigns *who runs the scan* with `agictl task add … --assignee <agent>` (with `--project` and `--due-date`, as every task). Any agent may be assigned. Sub-agents do not run `skill new` and do not scan other homes.
+> **Load this when:** you hold a housekeeping task (the monthly one, or a one-time "tidy up", "inspect" or "what is lying around"), or the Primary User asks what takes up room in your folders.
+> **Not here:** another agent's home, system folders, and what is inside a project's own folder. Those are not yours to tidy.
 
-> **Harness tools:** Examples use shell form (`agictl group …`). In a work cycle, call the matching tool (`agictl_task`, `agictl_cycle`, …) and pass only the part **after** `agictl` as the `command` argument. Never prefix `agictl` in the argument. Full map: **cli_reference_agent.md** (*Harness tool invocation*).
+For an `agictl` command, pass the part after `agictl` to the matching tool.
 
-## What this is for
+## 1. Who makes the task
 
-Registered work lives in `workspace/<project-slug>/` for a project from `agictl project list`. Scratch, old review trees, deleted-project shells, screenshot dumps, and files in `$HOME` outside `workspace/` are leftovers. They waste disk, confuse later cycles, and can hold stale secrets or build artifacts.
+- **The monthly task is made for you.** Setup makes one task "Workspace housekeeping" for COA and for each subagent that has none, and the approval of a new subagent makes that subagent's. It is in the project `General`, first due on the first Friday of next month at 03:00. Do not add a second one.
+- It is a normal task that the agent moves on to next month itself (section 8). It is not a Script Task.
+- To stop the monthly run for one agent, COA cancels that agent's task: `agictl task cancel <task_id>`. A cancelled one is not made again. A task that was closed as done is made again at the next update.
+- A one-time tidy is a task COA adds: `agictl task add "Tidy up <what>" --assignee <agent> --project <id of General> --due-date "YYYY-MM-DD HH:MM"`. The project is the one named `General` (`agictl project list`).
+- COA makes its own digest task for the same morning (section 7). Nothing makes that one.
 
-This skill does **not** invent new project homes. It classifies what is already on disk and either files it correctly or reports it for a decision.
+## 2. The manifest: one for each agent
 
-## The manifest (primary)
+Your decisions live in `workspace/AGi-Tools/reports/HOUSEKEEPING_MANIFEST_<your agent name>.md`.
 
-The living file is `workspace/AGi-Tools/reports/HOUSEKEEPING_MANIFEST.md` (create `reports/` if needed). Copy `workspace_housekeeping/MANIFEST_TEMPLATE.md` once if the file does not exist. `reports/` is a System Design §IX path (`coa:agi_agents` `2770`) — `--update` restabilizes that directory so the fleet can keep writing. Do not `chown` other agents’ report files.
+- If it does not exist, load the template with `agictl_load_skill` (`workspace_housekeeping/MANIFEST_TEMPLATE.md`) and write the file from it.
+- It holds four lists: **Agreements** (decisions of the Primary User or COA that bind later runs), **Keep** (left on purpose, and why), **Cleaned** (what was removed or moved, by pattern, not file by file), **Open** (waiting for a decision).
+- Work against it on every run. Do not flag a Keep or Agreement path again unless the tree changed. Write a decision into it in the cycle you receive it.
+- Every agent can write in `reports/`. Do not change another agent's file there, or its owner.
+- An older `HOUSEKEEPING_MANIFEST.md` with no agent name was shared by all. COA moves each agent's rows into that agent's file, then removes it.
 
-**Execute every cleanup against this manifest.** Dated run reports are snapshots of one pass. They are not the decision log.
+## 3. What is yours to keep, and what is a leftover
 
-The manifest records, at a high level:
-
-- **Cleaned** — what was removed or refiled (path pattern + action + date). Not a file-by-file dump.
-- **Keep** — what was left on purpose, and why.
-- **Agreements** — PU (or COA, for sub-agent reports) decisions that bind later runs.
-
-Do not re-flag a **Keep** or **Agreement** path unless the tree changed (gone, moved, or a new leftover appeared beside it). Honor those rows. When the PU answers a decision, write it into the manifest in the same cycle — do not leave it only in chat.
-
-## Allowed vs leftover
-
-| Keep without reporting | Treat as leftover |
+| Keep, do not report | Why |
 |---|---|
-| `workspace/<registered-project>/` | Anything else under `workspace/` |
-| `$HOME/.ssh/`, `$HOME/.gitconfig` | Files/folders in `$HOME` that are not `workspace/` or a standard OS/dotfile |
-| AGi-Tools (reserved), including the housekeeping manifest and dated reports | Git worktrees that are not the project's current checkout |
-| In-project `__tmp/` you created this cycle | Empty shells of deleted projects; parked copies under `screenshots/`; detached review trees |
-| Paths listed **Keep** or **Agreement** on the manifest | The same path if it is no longer covered by that row |
+| Each project folder of yours under `workspace/` | Registered work (section 4 says which they are) |
+| `workspace/AGi-Tools` | The shared tools folder. Its own rules are in section 6 |
+| `workspace/screenshots/` | The browser and the knowledge tool save there. Files in it older than a month that no task names may go |
+| A cloud folder such as `~/cloud/<remote>` | A person's cloud account, mounted (`cloud_storage.md`). It is on your manifest as Keep |
+| `.agent/`, `.ssh/`, `.gitconfig`, `.git-credentials`, `.config/`, `.cache/`, `.local/` and the usual dot files | The system's and your tools' own |
+| A path under Keep or Agreement on your manifest | Decided |
 
-Do **not** scan other agents' homes. Do **not** touch `/etc`, system packages, or another agent's workspace.
+Everything else directly under `workspace/` or your home is a leftover: scratch, an old copy of a repository, a review tree, the folder of a project that no longer exists, a git worktree that is not a project's own checkout.
 
-## Procedure (every run)
+**Never through a mount or a link.** A cloud folder is the person's own files: measuring it reads their whole account, and removing through it deletes in their cloud. A local project and AGi-Tools are links into COA's workspace. Do not measure, follow or remove through either. `findmnt -rn -o TARGET | grep "^$HOME"` lists the mounts in your home; `find workspace -maxdepth 1 -type l` lists the links.
 
-### 1. Inventory registered projects
+## 4. Scan
 
-```bash
-agictl project list
-```
+1. **Your project folders.** COA: the `workspace_path` of each project in `agictl project list`. A subagent: `agictl project members <project_id>` for each project, and the `workspace` in the row with your own name. A project you are not a member of gives none.
+2. **Read your manifest.**
+3. **List** the direct children of your workspace (its path is in your cycle parameters) and of your home, and set aside what section 3 keeps.
+4. **Git worktrees:** `git worktree list` inside each git project. One whose path is not the project's own folder is a leftover.
+5. **Size and age** of each leftover: `du -shx <path>` (the `x` stays out of mounts) and `ls -ld --time-style=long-iso <path>`.
+6. Compare with the manifest. Carry Open rows forward when they are still on disk.
 
-Build the allow-list of `workspace_path` values. Your workspace root is under your home (`~/workspace/` or COA: `/home/coa/coa-env/workspace/`).
+## 5. Act
 
-### 2. Read the manifest
+**Remove now, and list under Cleaned:**
 
-Open `HOUSEKEEPING_MANIFEST.md` before scanning. Note **Keep**, **Agreement**, and **Open** rows. Those are the filesystem-state record for this home.
+- An empty folder left by a project that no longer exists.
+- Scratch you made yourself: `__tmp*`, a failed review worktree (`git worktree remove <path>` from the main checkout, never `rm -rf`).
+- A second copy of a file whose first copy you have confirmed in its project.
 
-### 3. Scan
+**Put under Open and wait:**
 
-From your home, list:
+- Anything that may still be the only copy: data, an unpublished text, a file that holds a key, a worktree a running program uses.
+- Anything another agent made.
+- Anything inside a project folder (`node_modules`, build output): it belongs to that project.
 
-1. Direct children of `workspace/` that are **not** on the allow-list.
-2. Git worktrees (`git worktree list` inside each git project) whose path is not the registered `workspace_path`.
-3. Top-level items in `$HOME` other than `workspace/`, `.ssh`, `.gitconfig`, and normal OS/dotfiles (`.bashrc`, `.cursor`, `.local`, `.cache`, …). Flag unexpected named folders (handover dumps, extra repo copies).
-4. Size and age: `du -sh` and `ls -ld --time-style=long-iso`.
+**Move** a leftover that still matters into the project it belongs to, then remove the old path. Record the move.
 
-Compare each finding to the manifest. Skip decided keeps. Carry **Open** rows forward if they are still on disk.
+Before any removal: the path is not a mount, not a link, and not under one.
 
-Write this run’s snapshot to `workspace/AGi-Tools/reports/housekeeping-$(date +%Y-%m-%d)-$VERSA_AGENT_NAME.md`. Copy `workspace_housekeeping/REPORT_TEMPLATE.md`. Point the report at the manifest path.
+## 6. The shared tools folder (AGi-Tools)
 
-### 4. Act (safe by default)
+AGi-Tools is for tools that more than one project uses (`shared_tooling.md`). Single-use scripts and backup copies do not belong there. On every run, each agent clears its own:
 
-**Do now, then list in the manifest (Cleaned) and the dated report:**
+1. List what you put there: `find workspace/AGi-Tools/ -maxdepth 2 -type f -user "$(id -un)"`.
+2. **A single-use script:** one written for one piece of work that is done, a check that was run once, a fix that has been applied. **A backup copy:** `*.bak`, `*.orig`, `*.old`, `*~`, a file with a date or `copy` added to a tool's name.
+3. Before you remove one, make sure nothing calls it: no script task names it (`agictl task list`), and no other file in the folder does (`grep -rl "<file name>" workspace/AGi-Tools/`).
+4. Remove it. A script that still serves one project moves into that project's folder.
+5. A file like these that another agent made: do not remove it. Name it in your report. COA asks the agent in the file's header.
 
-- Empty directory that is only a deleted-project shell (README saying "empty shell" / no unique data).
-- Obvious scratch you created: `__tmp*`, failed review worktrees that are **not** the running app checkout. Remove git worktrees with `git worktree remove <path>` from the main checkout — do not `rm -rf` a worktree.
-- Duplicate state files after the canonical copy is confirmed elsewhere.
+`reports/` in that folder holds the manifests and the dated reports. They stay.
 
-**Do not delete without naming it on the manifest (Open) and waiting:**
+`email_access/`, `contact_watch/`, `printing/` and `contact_watch_run.sh` are kept by the product's skills. They stay.
 
-- Anything that might still be source of truth (JSON state, credentials, unpublished copy, a worktree the live process is using).
-- Another agent's files.
-- `node_modules` / `.next` inside a registered project (those belong to that project).
+## 7. Report
 
-**Refile** leftover that still matters into the matching registered project. Then remove the old path. Record the move on the manifest.
+1. Write this run's report to `workspace/AGi-Tools/reports/housekeeping-<date>-<your agent name>.md`, from the template `workspace_housekeeping/REPORT_TEMPLATE.md`.
+2. Update the manifest: Cleaned, Keep, Open, last run, next due, the name of this report.
+3. **A subagent** tells COA and nobody else: `agictl message internal coa "Housekeeping done. Report: <path>. Waiting for a decision: <number>."` Send it also when nothing was found.
+4. **COA** does not wait inside a cycle. Its digest is a task of its own, due at an hour of the same day when the Primary User is awake. In it COA reads the reports that are there and sends one typed message with the digest as a Markdown attachment: `agictl message send <uid> "<one line>" --mode typed --markdown <digest file>`. The digest says what was removed, what was kept, what was already agreed, and what needs their decision. An agent with no report is named.
+5. When the Primary User answers, COA writes the decision into that agent's manifest, or tells the agent to, before the next run.
 
-### 5. Update the manifest
+## 8. Close the run
 
-In the same run, before messaging:
+A one-time tidy task: mark it done after the report.
 
-1. Append **Cleaned** rows for this pass.
-2. Add **Keep** rows for leftovers you left on purpose (with reason).
-3. Add or close **Agreement** rows when the PU has decided.
-4. Refresh **Open** (still waiting) and **Last run** / **Next due**.
-5. Link this run’s dated report at the top of the manifest.
-
-### 6. Report
-
-- **Sub-agents:** send COA the dated report **and** say the manifest was updated (`agictl message send` COA's UID, `--mode typed`, `--markdown` the report file). Do **not** message the Primary User. One message. If the scan found zero leftovers and the manifest has no new Open rows, send a one-line "clean" to COA so the digest can close.
-- **COA:** wait until the other agents' reports are in (or 90 minutes after the scheduled start), merge into one digest, send **one** message to the Primary User. Translate from the manifests: what was removed, what was kept, what the PU already agreed, what still needs a decision. No internal task IDs unless useful. When the PU replies, COA writes the agreement onto the relevant agent’s manifest (or tells that agent to) before the next monthly run.
-
-### 7. Close the task for next month (recurring only)
-
-This is a **normal recurring task**, not a Script Task. After the report, if the task is the monthly run:
+The monthly task: note what you did, then move it to the first Friday of next month and leave it `planned`.
 
 ```bash
-agictl task progress <id> "DONE: [what you scanned/removed/refiled; manifest updated]. NEXT: first Friday 03:00 host time."
-agictl task update <id> --due-date "YYYY-MM-DD 03:00:00"
+agictl task progress <id> "DONE: <what was scanned, removed, moved>. Manifest updated. NEXT: first Friday of next month, 03:00."
+d=$(date -d "$(date +%Y-%m-01) +1 month" +%F); date -d "$d +$(( (12 - $(date -d "$d" +%u)) % 7 )) days" +%F
+agictl task update <id> --due-date "<that date> 03:00"
 ```
 
-Set `--due-date` to the **first Friday of next month at 03:00:00**. Due dates are read in the host's time zone, so type 03:00 as it is. Leave status `planned`. Do not leave `in_progress`. Ad-hoc tidy tasks: mark done after the report and manifest update.
-
-## Related commands
-
-```bash
-agictl project list
-agictl task progress <id> "..."
-agictl task update <id> --due-date "YYYY-MM-DD 03:00:00"
-agictl message send <uid> "..." --mode typed --markdown <report.md>
-```
+The second line prints the date. Times are read in this machine's own time zone: type 03:00 as it is.

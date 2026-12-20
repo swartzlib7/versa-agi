@@ -1,114 +1,56 @@
-# Skill: System Package Management
+# You need software that is not on this machine: the order of means, and asking for a system package
 
-> **Trigger**: Use this skill when you need a system-level package (apt) installed on the server — e.g., a build tool, library, or runtime dependency. The package registry enforces an approval workflow: you request, the Primary User approves, and you install.
+## The order of means
 
-> **Harness tools:** Examples use shell form (`agictl group …`). In a work cycle, call the matching tool (`agictl_task`, `agictl_cycle`, …) and pass only the part **after** `agictl` as the `command` argument. Never prefix `agictl` in the argument. Full map: **cli_reference_agent.md** (*Harness tool invocation*).
+Take the first that does the job. Never hand the Primary User a command, and never ask them to install something.
 
-## Host class
+1. **Your own account.** Whatever installs without root, into your home or the project: a Python package in a virtual environment, a Node package in the project, a program you download into your own folder. No request is needed.
+2. **A package request,** for software from the distribution's package list (apt). You ask, the Primary User approves, you install. This skill.
+3. **COA's `sudo`,** only when COA's prompt says Autonomous Mode is on, and only for what a package cannot do: a service, a package source, a system setting. A subagent asks COA. The scripts for it: `solution_architect`.
+4. **The Primary User,** only for what only they can do: approve a request, switch Autonomous Mode on, give a key, touch the hardware. Say what you need and why. They act in the VersaVoice app or in agitop.
 
-Trust spawn **host_class** (`native_linux` / `wsl2` / `wsl1`) before requesting packages. On WSL, prefer packages that make sense inside the Linux environment; do not assume Windows-side installs. Full env-stack scripts → **solution_architect**.
+## Ask for a package
 
-## How It Works
-
-1. **You request** a package via `agictl pkg request <name> --reason "..."`.
-2. **The Primary User approves, denies, or re-requests** in **VersaVoice → Settings → Personal → Versa AGi & API → Packages** or in agitop Settings → System Packages. Instance sync (automatic with inbox / Sync to VV) applies that decision. Do not run `sync-instance` yourself.
-3. **Lifeline notifies you** — on your next spawn after the decision lands, a one-shot `PKG_NOTICE` block is injected into your system prompt.
-4. **You install** the approved package via `agictl pkg install <name>`.
-
-You will never be notified twice — the notification is one-shot per approval.
-
-## Commands (Agent-Accessible)
-
-```bash
-agictl pkg list                                       # View all registered packages and their statuses
-agictl pkg request <name> --reason "..."              # Request a package for installation
-agictl pkg install <name>                             # Install an approved package (approved-gate enforced)
-```
-
-## Privilege Boundaries
-
-| Command | Who Can Run |
-|:---|:---|
-| `pkg list` | Any user |
-| `pkg request` | Any user |
-| `pkg install` | Any user (approved-gate) |
-| `pkg add` | Primary User only |
-| `pkg approve` | Primary User only |
-| `pkg deny` | Primary User only |
-| `pkg remove` | Primary User only |
-
-> **You cannot approve, deny, add, or remove packages.** These are PU-only operations (VersaVoice or agitop). If your request is denied, you'll receive a notification with the denial reason on your next spawn.
-
-## Package Naming
-
-Package names must match apt naming conventions: lowercase letters, digits, dots, hyphens, and plus signs. Invalid names are rejected at the CLI layer.
-
-## Return Format
-
-All commands return JSON:
-
-```json
-{
-  "success": true,
-  "package": "jq",
-  "status": "requested"
-}
-```
-
-On failure:
-```json
-{
-  "success": false,
-  "error": "Package 'jq' is not approved — current status: requested"
-}
-```
-
-## Usage Patterns
-
-### Requesting a Build Dependency
-```bash
-# You need jq for JSON processing in a script
-agictl pkg request jq --reason "Required for JSON parsing in data pipeline scripts"
-# → Status: requested. Wait for PU approval + Lifeline notification.
-```
-
-### Installing After Approval
-```bash
-# After receiving PKG_NOTICE in your system prompt:
-agictl pkg install jq
-# → Installs via apt-get (watchdog → root escalation)
-```
-
-### Checking Package Status
 ```bash
 agictl pkg list
-# → Shows all packages: requested, approved, denied
+agictl pkg request <name> --reason "<what you need it for>"
+agictl pkg install <name>
 ```
 
-## Workflow Diagram
+1. **Look first.** Is the program already there (`command -v <program>`)? Then `agictl pkg list`: a table of every package ever asked for, with its status, who asked and why.
+2. Read the package's row:
 
-```
-Agent: agictl pkg request <name>
-  → DB: status = 'requested'
-  → PU sees request in VersaVoice Packages and/or agitop ⚙ Settings → System Packages
+| Status in the list | What you do |
+|---|---|
+| Not in the list | `agictl pkg request <name> --reason "…"` |
+| `approved` | `agictl pkg install <name>`, whoever asked for it |
+| `requested` | It is waiting. Do not ask again |
+| `denied` | It cannot be requested again. Find another way, or ask the Primary User whether they would reconsider. Only they can reopen it |
 
-PU: approve / deny / re-request in VersaVoice or agitop
-  → Instance sync applies the decision (inbox pulse or Sync to VV)
-  → DB: status updated, notified_at = NULL
+3. **The name** is the apt package name: lower-case letters, digits, `.`, `+` and `-`. The reason is one sentence the Primary User can decide on: what it is for, in their words.
+4. **Tell them once,** in a message: which package, what for, and that they approve it in the VersaVoice app (Settings → Personal → Versa AGi & API, under your name) or in agitop.
+5. **Wait.** Lifeline tells you the decision with a notice in your inbox, and the notice wakes you. Add one task for the case that no decision comes.
 
-Lifeline (next agent spawn):
-  → Detects approved + notified_at IS NULL
-  → Injects PKG_NOTICE into system prompt
-  → Sets notified_at = now (one-shot)
-
-Agent: agictl pkg install <name>
-  → Validates status = 'approved'
-  → Installs it with apt-get, as root, after checking the approved list again
-  → Returns JSON result
+```bash
+agictl task add "Check package <name>" --project <id of General> --due-date "YYYY-MM-DD HH:MM"
+agictl task update <task_id> --status waiting
 ```
 
-## Important Notes
+   Use the project the work belongs to; `General` when it belongs to none. Carry on with work that does not need the package.
 
-- **Do NOT use `agictl execute bash` to install packages** — `apt-get` requires root and is infrastructure-blocked. Always use the package registry.
-- **One request per package** — duplicate requests for the same package name will fail.
-- **Denied packages** — if denied, check the denial reason in `agictl pkg list` and discuss with the PU before re-requesting.
+6. **On the notice.**
+   - Approved: install, check that the program runs, close the task.
+   - Not approved: the notice carries the Primary User's reason when they gave one. Close the task and take the other way. `agictl pkg list` shows the reason in the column "Decision".
+7. **When the task wakes you first,** no decision has come. `agictl pkg list`: still `requested`: `agictl task snooze <task_id> 1440`. Remind the Primary User once, not every day.
+8. A line "SYSTEM NOTICE — APPROVED PACKAGES" in your prompt means the same as the notice of an approval.
+
+## When it does not work
+
+- **Approved, they say, but the list shows `requested`.** The decision travels from the app to this machine within seconds when Live Link is on, otherwise with the next mail check. `agictl system sync-instance --status` shows when the last sync ran. Was that before the approval: COA runs `agictl system sync-instance` once (a subagent asks COA). Never in a loop.
+- **`pkg install` fails.** The reply carries the last lines of the installer's output. A wrong name: request the right one. Anything else: tell COA with those lines.
+- **This machine is Linux inside Windows** (`host_class` in your prompt is `wsl2` or `wsl1`): ask only for Linux packages. Nothing can be installed on the Windows side from here.
+
+## What you cannot do
+
+- Approve, deny, add or remove a package. Those are the Primary User's.
+- Install system software any other way. Without Autonomous Mode no agent has root.

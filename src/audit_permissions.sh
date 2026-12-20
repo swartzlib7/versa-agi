@@ -1,7 +1,8 @@
 #!/bin/bash
 # ─────────────────────────────────────────────────────
 # Versa AGi — OPS Manifest Permissions Audit
-# Audits deployed file system against System Design §IX
+# Audits deployed file system against the permissions manifest
+# (design/spec/state/state_paths_permissions.md)
 # Run as: sudo ./audit_permissions.sh
 # ─────────────────────────────────────────────────────
 
@@ -85,7 +86,7 @@ check() {
 }
 
 echo ""
-echo -e "${BOLD}═══ Versa AGi OPS Manifest Audit (System Design §IX) ═══${NC}"
+echo -e "${BOLD}═══ Versa AGi OPS Manifest Audit ═══${NC}"
 echo ""
 
 # ──────────────────────────────────────────────────────

@@ -3,7 +3,7 @@
 # Versa AGi — Uninstall Script
 #
 # ⛔ MANIFEST: Any file path changes MUST be reflected in
-#    design/Versa AGi - System Design.md §IX
+#    design/spec/state/state_paths_permissions.md
 #
 # Cleanly removes Versa AGi from the system:
 #   1. Stops Sentinel service and removes CRON entry

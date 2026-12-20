@@ -197,9 +197,10 @@ class TestCountUnprocessedWindow(unittest.TestCase):
         self.assertNotEqual(result.exit_code, 0)
         self.assertIn("0 (no window) or a number of seconds", result.output)
 
-    def test_the_documents_say_what_zero_means(self) -> None:
-        with open(os.path.join(CORE_INFRA, "skills", "cli_reference.md"), encoding="utf-8") as fh:
-            self.assertIn("0 = no window", fh.read())
+    def test_the_command_says_what_zero_means(self) -> None:
+        # Lifeline's own command: it is in no skill. Its help is where a reader finds the rule.
+        shown = " ".join(self._count("--help").output.split())
+        self.assertIn("0 counts all of them", shown)
 
 
 class TestDeleteLocalMessages(unittest.TestCase):

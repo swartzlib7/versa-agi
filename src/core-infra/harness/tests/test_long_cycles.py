@@ -422,11 +422,12 @@ class TestHarnessClose(unittest.TestCase):
                 stderr = ""
                 # The real shape of `agictl cycle get`: the row is under "cycle".
                 stdout = ('{"success": true, "cycle": {"id": "web-dev-300", "handoff": %s}}'
-                          % ('"Open: X"' if saved_handoff else "null")) if cmd[1:3] == ["cycle", "get"] else "ok"
+                          % ('"Open: X"' if saved_handoff else "null")) if cmd[0:2] == ["cycle", "get"] else "ok"
             return P()
 
         env = {"VERSA_CYCLE_ID": "web-dev-300", "VERSA_LISTENING": "open", "VERSA_LISTEN_MINUTES": "15"}
-        with mock.patch.object(agent_harness.subprocess, "run", fake_run), \
+        # agictl_call.run is the harness's one start of agictl: it is given the arguments.
+        with mock.patch.object(agent_harness.agictl_call, "run", fake_run), \
                 mock.patch.dict(os.environ, env, clear=False), \
                 mock.patch.object(agent_harness, "tlog", lambda *_: None):
             agent_harness._finalize_cycle_with_handoff(
@@ -437,12 +438,12 @@ class TestHarnessClose(unittest.TestCase):
 
     def test_writes_a_harness_handoff_when_the_agent_saved_none(self):
         calls = self._run(saved_handoff=False)
-        self.assertEqual(calls[0][0], ["agictl", "cycle", "get", "web-dev-300"])
+        self.assertEqual(calls[0][0], ["cycle", "get", "web-dev-300"])
         end, env = calls[1]
-        self.assertEqual(end[:4], ["agictl", "cycle", "end", "[Harness] Time limit reached (60 min, 41 steps). Work continues on the next spawn."])
-        self.assertEqual(end[4], "--handoff")
-        self.assertIn("Your last reply: Reading source two.", end[5])
-        self.assertIn("Your last tool call: agictl_browser browser goto x", end[5])
+        self.assertEqual(end[:3], ["cycle", "end", "[Harness] Time limit reached (60 min, 41 steps). Work continues on the next spawn."])
+        self.assertEqual(end[3], "--handoff")
+        self.assertIn("Your last reply: Reading source two.", end[4])
+        self.assertIn("Your last tool call: agictl_browser browser goto x", end[4])
         self.assertEqual(end[-2:], ["--agent", "web-dev"])
         self.assertNotIn("VERSA_LISTENING", env)
 

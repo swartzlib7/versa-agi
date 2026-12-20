@@ -62,7 +62,8 @@ SETTINGS = {
 COA_AGENT = "coa"
 # `ide`: COA's IDE mode on or off (state_coa_ide_mode.md §3.3). What the app
 # asks is the Primary User's own act, so it may turn the mode on as well as off.
-KINDS = tuple(AGENT_KINDS) + ("lifeline", "setting", "ide", "refresh")
+# `agent_comms`: a subagent's External Comms on or off (`value`), RL-38. COA always has them.
+KINDS = tuple(AGENT_KINDS) + ("agent_comms", "lifeline", "setting", "ide", "refresh")
 # Seconds a command may take. Turning IDE mode on writes the session file
 # through Lifeline (up to three minutes there) and tries the login.
 COMMAND_SECONDS = 120
@@ -107,6 +108,15 @@ def commands_for(request: dict, agents: dict, live_call_blocked: str = ""):
         if kind == "agent_disable" and agents[name].get("protected"):
             return None, "This agent cannot be disabled. Switch Lifeline off to stop it."
         return [argv + [name] for argv in AGENT_KINDS[kind]], ""
+    if kind == "agent_comms":
+        name, value = request.get("agent"), request.get("value")
+        if not isinstance(name, str) or name not in agents:
+            return None, "There is no agent of that name on this machine."
+        if agents[name].get("protected"):
+            return None, "This agent always has External Comms."
+        if not isinstance(value, bool):
+            return None, "External Comms can be switched on or off only."
+        return [["agent", "toggle-comms", name, "--on" if value else "--off"]], ""
     if kind == "lifeline":
         value = request.get("value")
         if not isinstance(value, bool):
@@ -252,11 +262,12 @@ def spawn_holds(directory: str = SPAWN_HOLD_DIR, now=None) -> dict:
 def agent_states(rows, name_to_uid: dict, holds: dict) -> list:
     """One entry per agent of the registry, for the app's agent cards.
 
-    `rows` are (name, status, inactive, protected). An agent waiting for approval
-    has no VersaVoice account yet, so it is listed by name with an empty uid.
+    `rows` are (name, status, inactive, protected, can_message_connections). An
+    agent waiting for approval has no VersaVoice account yet, so it is listed by
+    name with an empty uid. A protected agent always has External Comms (RL-38).
     """
     out = []
-    for name, status, inactive, protected in rows:
+    for name, status, inactive, protected, comms in rows:
         out.append({
             "name": name,
             "uid": name_to_uid.get(name, ""),
@@ -264,6 +275,7 @@ def agent_states(rows, name_to_uid: dict, holds: dict) -> list:
             "inactive": bool(inactive),
             "protected": bool(protected),
             "pausedUntil": holds.get(name),
+            "externalComms": bool(protected) or bool(comms),
         })
     return out
 
@@ -349,7 +361,7 @@ def shown_state_fingerprint(system: dict, agents: list) -> str:
     setting: credit, the link's detail text, and an agent going from resting
     to working and back (only a status in STANDING_STATUSES counts). IDE mode
     is in: it and its loop change only when someone turns them on or off, or
-    the loop runs out.
+    the loop runs out. So is each agent's External Comms (RL-38).
     """
     import hashlib
     system = system if isinstance(system, dict) else {}
@@ -365,6 +377,7 @@ def shown_state_fingerprint(system: dict, agents: list) -> str:
             bool(agent.get("inactive")),
             bool(agent.get("protected")),
             agent.get("pausedUntil"),
+            bool(agent.get("externalComms")),
         ])
     shown = {
         "version": system.get("version"),

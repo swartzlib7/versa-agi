@@ -1,85 +1,37 @@
-# Skill: Reminder Management
+# Reminders: a person asks to be reminded of something at a time ("remind me", "in ten minutes", "don't let me forget")
 
-> **Harness tools:** Examples use shell form (`agictl group …`). In a work cycle, call the matching tool (`agictl_task`, `agictl_cycle`, …) and pass only the part **after** `agictl` as the `command` argument. Never prefix `agictl` in the argument. Full map: **cli_reference_agent.md** (*Harness tool invocation*).
+A reminder always has a time. It is a task that comes due at that time and wakes you.
 
-## Trigger
+## 1. Set it
 
-- A contact (including the Primary User) asks you to remind them of something
-- A contact asks to be notified at a specific time or after a delay
-- Keywords: "remind me", "in X minutes", "later", "don't let me forget", "set a reminder"
+1. **No time given:** ask, "When would you like to be reminded?"
+2. **Add the task.** The person's UID goes in the title, so the cycle that delivers it knows who to tell.
 
-## Procedure
-
-### 1. Parse the Request
-
-Extract two things from the message:
-- **What** to remember (the content)
-- **When** to trigger (the timing)
-
-Common time patterns and their snooze duration:
-
-| Natural language | Snooze minutes |
-|---|---|
-| "in 5 minutes" | `5` |
-| "in 10 minutes" | `10` |
-| "in half an hour" | `30` |
-| "in 1 hour" | `60` |
-| "in 2 hours" | `120` |
-| "tomorrow" | `1440` |
-| "in a few minutes" | `5` |
-| No time given | omit snooze (persistent reminder) |
-
-### 2. Create the Reminder
-
-```bash
-# Timed reminder (has a due time) — create task + snooze
-agictl task reminder "Remind Alex to go to bed" --category general
-agictl task snooze <task_id> 10
-
-# Persistent reminder (no time — stays active until marked done)
-agictl task reminder "Alex prefers typed messages for casual chat" --category preference
-```
-
-### 3. Acknowledge Immediately
-
-**Always** respond to the sender confirming the reminder was set:
-
-```
-"Done — I've set a reminder for you in 10 minutes to go to bed. I'll message you when it's time."
-```
-
-Or for persistent reminders:
-```
-"Noted — I'll keep that in mind."
-```
-
-### 4. When a Timed Reminder Comes Due
-
-When you wake up and see a reminder task that is past its `wake_after` time:
-
-1. Send a message to the contact who requested it:
-   ```
-   "Hey Alex — this is your reminder to go to bed. 🛏️"
-   ```
-2. Mark the task as done:
    ```bash
-   agictl task done <task_id>
+   agictl task add "Remind <name>, <uid>: <what>" --project <general_project_id> --due-date "YYYY-MM-DD HH:MM" --requested-by <uid>
    ```
 
-### Categories
+   | They said | The time |
+   |---|---|
+   | A clock time or a day ("at three", "tomorrow morning", "on the 14th") | `--due-date "YYYY-MM-DD HH:MM"`, in local time |
+   | A delay ("in twenty minutes", "in two hours") | `--due-date now`, then `agictl task snooze <task_id> <minutes>`: 5 to 10080 (7 days). A longer delay is a date |
 
-Use appropriate categories to organize reminders:
+   `<general_project_id>` is the id of the project named `General` in `agictl project list`. A reminder about a project's work takes that project's id.
+3. **Confirm** in one line, with the time: "Done. I'll remind you at three this afternoon to call the bank."
 
-| Category | When to use |
-|---|---|
-| `general` | Default — one-time reminders |
-| `preference` | User preferences that should persist ("prefers typed mode") |
-| `instruction` | Standing instructions ("always check inbox first") |
-| `constraint` | Limitations or restrictions to remember |
+`agictl task reminder` needs a time too: it is refused without `--due-date`. Use the `task add` line above, which puts the person's UID in the title.
 
-### Important
+## 2. Deliver it
 
-- **Always acknowledge** reminder requests — silence is never acceptable
-- For timed reminders, be specific in your confirmation about when it will fire
-- If you cannot determine the timing, ask: "When would you like to be reminded?"
-- Use `agictl task list` to review all active tasks (including reminders) at the start of each cycle
+When the task wakes you:
+
+1. Send the reminder to the UID in the title. `translate` when their language is not yours.
+2. `agictl task done <task_id>`.
+
+A reminder that repeats ("every Monday"): add the next one before you close this one.
+
+## 3. Not a reminder
+
+- "Remember that I prefer typed messages" is a preference, not a reminder. It goes in memory: `memory_management`.
+- "I'll get back to you on that" is your own promise. It is work: a task with a due date, under the task protocol.
+- To see what is scheduled: `agictl task list --all`. The plain list shows only what is due now.

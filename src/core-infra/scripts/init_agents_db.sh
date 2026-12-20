@@ -145,6 +145,10 @@ SQL
 # ─── Schema Migration: system_packages notified_at column ───
 sqlite3 "${DB_PATH}" "ALTER TABLE system_packages ADD COLUMN notified_at DATETIME;" 2>/dev/null || true
 
+# ─── Schema Migration: system_packages decision_reason column ───
+# The Primary User's reason for a denial, when they gave one.
+sqlite3 "${DB_PATH}" "ALTER TABLE system_packages ADD COLUMN decision_reason TEXT;" 2>/dev/null || true
+
 # ─── Schema Migration: scope column ───
 # Safely add scope column for older databases (ignore if already exists).
 # Must run BEFORE the scope index — on existing DBs without scope,

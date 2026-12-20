@@ -11,6 +11,8 @@ import hashlib
 import json
 from collections import deque
 
+from harness import secret_mask
+
 WINDOW = 20
 NOTICE_AT = 3
 STOP_AT = 6
@@ -29,7 +31,8 @@ def _text(value) -> str:
 def call_label(tool: str, args) -> str:
     """`{tool} {arguments}` for the message and the cycle summary."""
     if isinstance(args, dict) and set(args) == {"command"}:
-        shown = str(args["command"])
+        # A key or password that is the command's argument is not written down.
+        shown = secret_mask.command_text(str(args["command"]))
     else:
         shown = _text(args if args is not None else "")
     label = f"{tool} {shown}".strip()

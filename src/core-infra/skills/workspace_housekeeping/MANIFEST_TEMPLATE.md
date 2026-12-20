@@ -1,41 +1,41 @@
-# Housekeeping manifest — {{agent}}
+# Housekeeping manifest: {{agent}}
 
 Workspace: `{{workspace_root}}`
 
 | Field | Value |
 |---|---|
 | **Last run** | |
-| **Next due** | first Friday 03:00 host time |
-| **Latest dated report** | `housekeeping-YYYY-MM-DD-{{agent}}.md` |
+| **Next due** | |
+| **Latest report** | `housekeeping-YYYY-MM-DD-{{agent}}.md` |
 
-This file is the **primary** record. Execute each monthly (or ad-hoc) cleanup against it. Dated reports are one-run snapshots.
+This file is the record of decisions for this agent's home. Every run works against it. A dated report shows one run only.
 
-## Agreements (PU / COA)
+## Agreements (Primary User or COA)
 
-Decisions that bind later runs. Do not re-ask unless the path changed.
+Decisions that bind later runs. Do not ask again unless the path changed.
 
-| Path / pattern | Decision | By | Date | Notes |
+| Path or pattern | Decision | By | Date | Notes |
 |---|---|---|---|---|
-| | keep / remove / refile to … | PU / COA | | |
+| | keep / remove / move to … | | | |
 
 ## Keep (on purpose)
 
-High-level. Not every file — the leftover or folder that was left, and why.
+The folder or leftover that was left, and why. Not every file. A mounted cloud folder is listed here.
 
-| Path / pattern | Why keep | Date | Notes |
+| Path or pattern | Why | Date | Notes |
 |---|---|---|---|
 | | | | |
 
 ## Cleaned
 
-High-level log of what left the tree.
+What left the tree, by pattern.
 
-| Date | Path / pattern | Action | Notes |
+| Date | Path or pattern | Action | Notes |
 |---|---|---|---|
-| | | removed / refiled to … | |
+| | | removed / moved to … | |
 
 ## Open (needs a decision)
 
-| Path / pattern | Why flagged | Asked | Status |
+| Path or pattern | Why flagged | Asked (date, whom) | Status |
 |---|---|---|---|
-| | | date / whom | waiting |
+| | | | waiting |

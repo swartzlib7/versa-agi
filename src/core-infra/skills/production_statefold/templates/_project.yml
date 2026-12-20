@@ -1,5 +1,6 @@
-# Versa AGi production statefold config for this project.
-# Paths are relative to the project root (workspace/{slug}/).
+# Where this project's documents are kept (Versa AGi).
+# Every path is relative to the project root.
 doc_home: docs/production/state/
 archive_home: docs/production/state/__archive/
-shape_file:          # optional; a shape_<solution>.md map, leave empty if none
+shape_file: docs/production/state/shape_{PROJECT_DIR}.md
+project_skill: docs/production/state/_project_skill.md

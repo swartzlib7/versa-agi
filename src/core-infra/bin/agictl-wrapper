@@ -130,17 +130,7 @@ done
 # AGICTL_AGENT_USER names the caller for agictl. agictl does not rely on it:
 # it takes the caller from SUDO_USER, which sudo sets (caller_identity.py).
 #
-# IDE door lives at the workspace root (755, COA's own). Watchdog cannot unlink
-# it. COA still can — do that before the sudo hop. Seed delete stays in
-# Python (.agent/ is group-writable).
-_prev=""
-for _a in "$@"; do
-  if [ "${_prev}" = "ide" ] && [ "${_a}" = "off" ] && [ "${CALLER}" = "${_COA_USER}" ]; then
-    rm -f "${_COA_ENV}/AGENTS.md" "/home/${_COA_USER}/AGENTS.md"
-    break
-  fi
-  _prev="${_a}"
-done
-
+# Nothing here depends on what is asked: the arguments may not be on this
+# command line at all (agictl --arguments-stdin hands them on standard input).
 export AGICTL_AGENT_USER="${CALLER}"
 exec sudo -u "${_WD_USER}" "${REAL_BINARY}" "$@"

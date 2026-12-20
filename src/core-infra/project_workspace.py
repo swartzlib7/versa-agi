@@ -18,10 +18,11 @@ COA_WORKSPACE_BASE = os.path.join(system_accounts.coa_env(), "workspace")
 
 # Shared / shipped system projects — name and on-disk directory must stay fixed.
 # AGi-Tools is fleet-shared (SHARED_SYSTEM_PROJECTS).
+# General holds the tasks that belong to no project (project_docs.GENERAL).
 # Versa-BusinessAdmin is COA-only (seeded when [features] business_admin is on).
 # AGi-Knowledgebase is decommissioned — not reserved, not seeded.
 RESERVED_SYSTEM_PROJECTS = frozenset(
-    {"AGi-Tools", "Versa-BusinessAdmin"}
+    {"AGi-Tools", "General", "Versa-BusinessAdmin"}
 )
 BUSINESS_ADMIN_PROJECT_NAME = "Versa-BusinessAdmin"
 BUSINESS_ADMIN_REMOTE_URL = "https://github.com/swartzlib7/versa-business-admin.git"

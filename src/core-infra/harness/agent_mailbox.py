@@ -11,6 +11,8 @@ import json
 import os
 import subprocess
 
+from harness import agictl_call
+
 def identity_ids(agent_name: str, config_path: str | None = None) -> list[str]:
     """Sub-account UID plus the internal agent name. Either may be to_user_id."""
     ids: list[str] = []
@@ -52,13 +54,16 @@ def rows_for_agent(rows: list, ids: list[str]) -> list[dict]:
     return kept
 
 
-def _run_json(argv: list[str], runner=None):
-    """Return parsed JSON, or None when the command fails."""
+def _run_json(arguments: list[str], runner=None):
+    """Return parsed JSON of `agictl <arguments>`, or None when the command fails.
+
+    `runner` stands in for agictl in a test and is given the command as words.
+    """
     try:
         if runner is not None:
-            raw = runner(argv)
+            raw = runner(["agictl", *arguments])
         else:
-            proc = subprocess.run(argv, capture_output=True, text=True, timeout=20)
+            proc = agictl_call.run(arguments, timeout=20)
             if proc.returncode != 0:
                 return None
             raw = proc.stdout
@@ -75,7 +80,7 @@ def load_received_unread(agent_name: str, runner=None) -> list[dict] | None:
     if not name:
         return []
     data = _run_json(
-        ["agictl", "message", "received-unread", "--agent", name],
+        ["message", "received-unread", "--agent", name],
         runner=runner,
     )
     if data is None:
@@ -91,7 +96,7 @@ def load_registry(agent_name: str, runner=None) -> dict | None:
     if not name:
         return {"projects": [], "tasks": []}
     data = _run_json(
-        ["agictl", "task", "triage-registry", "--agent", name],
+        ["task", "triage-registry", "--agent", name],
         runner=runner,
     )
     if not isinstance(data, dict) or "projects" not in data or "tasks" not in data:

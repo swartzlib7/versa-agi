@@ -1,6 +1,6 @@
 """Organization domain writer — validated mutations for agitop (D33).
 
-Counterpart to :mod:`organization_reader`. Per the TS-11 UI Specification agitop
+Counterpart to :mod:`organization_reader`. Per the data reader rule (state_agitop.md §1.10) agitop
 **never executes raw SQL inside a panel**; reads go through a Reader and writes
 go through this Writer. The Writer is deliberately thin: it delegates to the same
 :mod:`organization_store` path that ``agictl`` uses, so the UI and agents share

@@ -3,7 +3,7 @@
 # Versa AGi — System Backup
 #
 # ⛔ MANIFEST: This script is governed by:
-#    design/spec/Versa AGi - Backup Manifest.md
+#    design/spec/state/state_backup_restore.md (§1.2 to §1.5)
 #    All capture/exclude changes MUST be reflected there first.
 #
 # Creates a complete system-level backup of all Versa AGi
@@ -34,7 +34,7 @@ set -euo pipefail
 VERSION="2.0"
 
 # ─── Global Exclude List ────────────────────────────
-# See: design/spec/Versa AGi - Backup Manifest.md § Global Exclude List
+# See: design/spec/state/state_backup_restore.md §1.3 Global exclude list
 # These patterns are excluded from ALL home directory captures.
 GLOBAL_EXCLUDES=".ollama .gemini .cache .npm node_modules __pycache__ .local venv .vagrant .vagrant.d VirtualBox VMs"
 

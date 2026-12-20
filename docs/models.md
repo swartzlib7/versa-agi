@@ -1,6 +1,6 @@
 # Models
 
-Operator page for catalog layers, first-login COA assign, and Import. Local add/activate is summarized here; the full local-models Owner Manual chapter is assembled later (**TD-OWNER-MANUAL-001**). This page is a seed for that book, not the book itself.
+Operator page for catalog layers, first-login COA assign, and Import. Local add/activate is summarized here; the owner's chapter on local models is in the [Versa AGi Manual](manual/versa-agi-manual.md), Part 4, "Local models".
 
 ## First login (follow this order)
 
@@ -43,11 +43,13 @@ Remote class is **`cloud`**. Google is an ordinary provider. Extra / utility rem
 - Neither Import path writes generic `[model_params_custom]`.
 - **COA eligibility** is the live catalog `coa` flag only.
 
-Current shipped offerings (picker order): Opus 5.5, Sonnet 5.5, Grok 4.7, Grok 4.6, Gemini 4 Carbon, Gemini 3.7 Flash, GPT-6.1 Sol, GPT-6 Sol, GPT-5.6 Terra, Opus 4.8, Sonnet 5, Fable 5.2, Gemini 4 Hydrogen, GPT-5.6 Sol, GLM 5.3 Flash, DeepSeek V4Flash0731, DeepSeek V4.1 Flash 1017, GPT-5.6 Luna, Gemini 4 Neon, Gemini 4 Argon, GPT-6.2 Astra. COA Setup suggests the first offering the chosen provider has: Opus 5.5 for Anthropic and for OpenRouter, Grok 4.7 for xAI, Gemini 4 Carbon for Google, GPT-6.1 Sol for OpenAI. Dual-provider offerings import both keys when both providers are enabled. Grok 4.6 and Grok 4.7 default to high reasoning (`low` / `medium` / `high` / `xhigh`) and image ingest is ◆ on both native xAI and OpenRouter keys.
+Current shipped offerings (picker order): Opus 5.5, Sonnet 5.5, Grok 4.7, Grok 4.6, Gemini 4 Carbon, Gemini 3.7 Flash, GPT-6.1 Sol, GPT-6 Sol, GPT-5.6 Terra, Opus 4.8, Sonnet 5, Fable 5.2, Gemini 4 Hydrogen, GPT-5.6 Sol, GLM 5.3 Flash, DeepSeek V4Flash0731, DeepSeek V4.1 Flash 1017, DeepSeek V4.1 Flash 1214, GPT-5.6 Luna, Gemini 4 Neon, Gemini 4 Argon, GPT-6.2 Astra. COA Setup suggests the first offering the chosen provider has: Opus 5.5 for Anthropic and for OpenRouter, Grok 4.7 for xAI, Gemini 4 Carbon for Google, GPT-6.1 Sol for OpenAI. Dual-provider offerings import both keys when both providers are enabled. Grok 4.6 and Grok 4.7 default to high reasoning (`low` / `medium` / `high` / `xhigh`) and image ingest is ◆ on both native xAI and OpenRouter keys.
 
 **GLM 5.3 Flash** (`z-ai/glm-5.3-flash`, OpenRouter) is native multimodal: image and video ingest (◆). Reasoning cannot be turned off — stock default is `max` (`low` / `high` / `max`). Use `agictl_view_image` / `agictl_view_video` (mp4, mkv, mov, 200 MB max).
 
 **DeepSeek V4.1 Flash 1017** (`deepseek/deepseek-v4.1-flash-1017`, OpenRouter) takes images (◆). Reasoning can be turned off; stock default is `high` (`none` / `low` / `high` / `max`). DeepSeek V4 Flash 0731 stays on the list.
+
+**DeepSeek V4.1 Flash 1214** (`deepseek/deepseek-v4.1-flash-1214`, OpenRouter) is the December 14 update of the same model, with the same settings: it takes images (◆), reasoning can be turned off, and the stock default is `high` (`none` / `low` / `high` / `max`). 1017 stays on the list. Through OpenRouter this model is served by many providers at different prices; the price OpenRouter lists is the lowest of them.
 
 **Gemini 3.7 Flash** is two catalog offerings. Image ingest is ◆ on both. Video ingest is ◆ on native Google (`gemini-3.7-flash`, inline ~20 MB) and on OpenRouter (`google/gemini-3.7-flash`, same `video_url` path as GLM, 200 MB VIEW gate). Declared audio input stays ◇. Use `agictl_view_image` / `agictl_view_video`.
 
@@ -91,8 +93,9 @@ A Live Call runs its work on a **call model**. These are the shipped ones, best 
 | 5 | Claude Opus 4.8 | `claude-opus-4-8` | `anthropic/claude-opus-4.8` | medium |
 | 6 | Grok 4.6 | `grok-4.6` | `x-ai/grok-4.6` | low |
 | 7 | Gemini 3.7 Flash | `gemini-3.7-flash` | `google/gemini-3.7-flash` | low |
-| 8 | DeepSeek V4.1 Flash 1017 | — | `deepseek/deepseek-v4.1-flash-1017` | low (not timed yet) |
-| 9 | GLM 5.3 Flash | — | `z-ai/glm-5.3-flash` | low (not timed yet) |
+| 8 | DeepSeek V4.1 Flash 1214 | — | `deepseek/deepseek-v4.1-flash-1214` | high (it has no medium level) |
+| 9 | DeepSeek V4.1 Flash 1017 | — | `deepseek/deepseek-v4.1-flash-1017` | low (not timed yet) |
+| 10 | GLM 5.3 Flash | — | `z-ai/glm-5.3-flash` | low (not timed yet) |
 
 - **Choose one:** agitop → System Settings → **Live Call** → Call model, or `sudo agictl model live-call use <key>`. You can also ask COA to change it. The change applies from COA's next cycle.
 - **Reasoning on a call:** **Auto** (stock) uses the level in the table, measured so a spoken answer stays quick. Low, Medium or High asks every call model for that level: agitop, same tab, or `sudo agictl model live-call use --reasoning medium`.
@@ -146,7 +149,7 @@ Model Manager (agitop) is the same surface: Import, `coa` tick, params. After a 
 
 ## Local models (pointer)
 
-**What is supported:** [Local AI support](local-ai-support.md) (Ollama vs SYCL vs sd-cli). Design detail: [System Design §4.5.0](../design/Versa%20AGi%20-%20System%20Design.md).
+**What is supported:** [Local AI support](local-ai-support.md) (Ollama vs SYCL vs sd-cli).
 
 Weights live only on the GPU host (`topology=local` or `server`). A `topology=client` host never downloads weights — import on the server, then `sudo agictl model refresh`.
 

@@ -4,7 +4,7 @@ Local AI is **not one stack**. Chat and media use different Providers, stores, a
 
 A capability on a model card is not product support. Support is an exact ModelDriver binding (`◆`) on that catalog key.
 
-Architecture notes (same facts): [System Design §4.5.0](../design/Versa%20AGi%20-%20System%20Design.md). Add and activate: [Models](models.md).
+Add and activate: [Models](models.md).
 
 ## Three runtimes
 

@@ -5,13 +5,15 @@ due-selection helper (``utility_store.list_due_script_tasks``), the AGi-Tools
 containment guard (``script_runner.contain_script_path``), and the deterministic
 subprocess runner (``script_runner.run_script_task`` — return code, parameters,
 timeout). The lifeline routing/alert command (``agictl task run-due-scripts``)
-needs a Click context + VV alert side effects and is exercised manually, not here.
+is in ``test_run_notices`` and ``test_script_agent``.
+
+The runner starts a script as the Linux account of the task's agent. Here it is
+given the test's own account (``script_task_case.own_account``): no ``sudo``.
 
 Run:  python -m unittest harness.tests.test_script_tasks   (from core-infra)
 """
 
 import os
-import stat
 import sys
 import tempfile
 import unittest
@@ -26,6 +28,7 @@ from script_runner import (  # noqa: E402
     contain_script_path,
     run_script_task,
 )
+from harness.tests.script_task_case import OWN, own_account  # noqa: E402
 
 # Minimal tasks schema — only the columns the script-task selection query reads.
 _TASKS_SCHEMA = """
@@ -39,6 +42,7 @@ CREATE TABLE tasks (
   script_path             TEXT,
   script_parameters       TEXT,
   script_interval_seconds INTEGER,
+  script_last_rc          INTEGER,
   utility_model_id        TEXT,
   utility_start_alert     INTEGER DEFAULT 0,
   utility_stop_alert      INTEGER DEFAULT 0,
@@ -200,13 +204,13 @@ class TestRunScriptTask(unittest.TestCase):
         p = os.path.join(self.root, name)
         with open(p, "w", encoding="utf-8") as f:
             f.write(body)
-        os.chmod(p, os.stat(p).st_mode | stat.S_IEXEC)
+        os.chmod(p, 0o750)      # executable, and no other account can change it
         return name
 
     def test_success_returns_zero_and_stdout(self):
         self._script("ok.sh", "#!/bin/bash\necho hello-script\nexit 0\n")
         res = run_script_task(
-            "ok.sh", agitools_root=self.root,
+            "ok.sh", agitools_root=self.root, run_as=own_account, owners=OWN,
             max_runtime_seconds=30, output_tail_lines=10,
         )
         self.assertTrue(res["success"])
@@ -217,7 +221,7 @@ class TestRunScriptTask(unittest.TestCase):
     def test_nonzero_exit_is_not_success(self):
         self._script("fail.sh", "#!/bin/bash\necho boom >&2\nexit 7\n")
         res = run_script_task(
-            "fail.sh", agitools_root=self.root,
+            "fail.sh", agitools_root=self.root, run_as=own_account, owners=OWN,
             max_runtime_seconds=30, output_tail_lines=10,
         )
         self.assertFalse(res["success"])
@@ -227,7 +231,7 @@ class TestRunScriptTask(unittest.TestCase):
     def test_parameters_are_passed_as_argv(self):
         self._script("args.sh", "#!/bin/bash\necho \"$1:$2\"\n")
         res = run_script_task(
-            "args.sh", agitools_root=self.root, parameters="alpha beta",
+            "args.sh", agitools_root=self.root, run_as=own_account, owners=OWN, parameters="alpha beta",
             max_runtime_seconds=30, output_tail_lines=10,
         )
         self.assertIn("alpha:beta", res["stdout_tail"])
@@ -235,7 +239,7 @@ class TestRunScriptTask(unittest.TestCase):
     def test_timeout_reports_124(self):
         self._script("slow.sh", "#!/bin/bash\nsleep 5\n")
         res = run_script_task(
-            "slow.sh", agitools_root=self.root,
+            "slow.sh", agitools_root=self.root, run_as=own_account, owners=OWN,
             max_runtime_seconds=1, output_tail_lines=10,
         )
         self.assertTrue(res["timed_out"])
@@ -251,7 +255,7 @@ class TestRunScriptTask(unittest.TestCase):
         self.assertIsNotNone(lock)
         with self.assertRaises(ScriptRunError) as ctx:
             run_script_task(
-                "locked.sh", agitools_root=self.root, task_id=42,
+                "locked.sh", agitools_root=self.root, run_as=own_account, owners=OWN, task_id=42,
                 max_runtime_seconds=30, output_tail_lines=10,
             )
         self.assertEqual(ctx.exception.code, "running")

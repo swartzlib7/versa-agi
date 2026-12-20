@@ -21,7 +21,7 @@
 # OS:     Linux (Ubuntu, Debian, Fedora, Arch)
 #
 # ⛔ MANIFEST: Any file path changes MUST be reflected in
-#    design/Versa AGi - System Design.md §IX
+#    design/spec/state/state_paths_permissions.md
 # ─────────────────────────────────────────────────────
 
 set -euo pipefail
@@ -70,7 +70,7 @@ fi
 
 # Product semver — do not name this VERSION. detect_os / install_acceptance
 # source /etc/os-release which sets Ubuntu's VERSION= (e.g. "24.04.4 LTS …").
-PRODUCT_VERSION="3.16.0"
+PRODUCT_VERSION="3.17.0"
 _VERSION_FILE="${SCRIPT_DIR_EARLY}/core-infra/VERSION"
 if [ -f "${_VERSION_FILE}" ]; then
   PRODUCT_VERSION="$(tr -d '[:space:]' < "${_VERSION_FILE}")"
@@ -159,7 +159,7 @@ SRC_COA_ENV="${SCRIPT_DIR}/coa-env"
 
 # Repo-tree configs (next to setup.sh) are Primary User–owned. setup runs as root
 # via sudo — restore SUDO_USER ownership after scaffold/sync writes.
-# Deployed /etc/versa-agi/* stays watchdog:agi_agents (System Design filesystem).
+# Deployed /etc/versa-agi/* stays watchdog:agi_agents (state_paths_permissions.md §1.4.1).
 chown_repo_config() {
   local path="$1"
   local mode="${2:-}"
@@ -1093,6 +1093,10 @@ _VERSA_LIB_SHARED_PY=(
   agent_paths.py
   system_accounts.py
   model_change_log.py
+  project_docs.py
+  public_links.py
+  caller_identity.py
+  arguments_frame.py
 )
 
 _deploy_server_agictl_shared_py() {
@@ -1767,13 +1771,24 @@ deploy_repo "${SRC_CORE_INFRA}" "${DEPLOYED_CORE_INFRA}" "${WATCHDOG_USER}" "Cor
 
 # Retired shipped skills: deploy_repo rsync is not --delete, so leftover
 # files would stay in the deployed tree and reconcile_skills_db.py would keep
-# the old DB row. Remove only names that are no longer in source.
-for _retired in feature_statefold local_media_krea2_turbo task_completion_acknowledgment; do
-  if [ ! -f "${SRC_CORE_INFRA}/skills/${_retired}.md" ]; then
-    rm -f "${DEPLOYED_CORE_INFRA}/skills/${_retired}.md"
-    rm -rf "${DEPLOYED_CORE_INFRA}/skills/${_retired}"
-  fi
-done
+# the old DB row. The names are in config/retired_skills.txt (one list, also
+# read by scripts/sync_skills.py). A name that is in source again is skipped.
+retired_shipped_skills() {
+  local _list="${SRC_CORE_INFRA}/config/retired_skills.txt" _name
+  [ -f "${_list}" ] || return 0
+  while IFS= read -r _name || [ -n "${_name}" ]; do
+    _name="${_name%%#*}"
+    _name="${_name//[[:space:]]/}"
+    [ -n "${_name}" ] || continue
+    case "${_name}" in *[!A-Za-z0-9_]*) continue ;; esac
+    [ -f "${SRC_CORE_INFRA}/skills/${_name}.md" ] && continue
+    printf '%s\n' "${_name}"
+  done < "${_list}"
+}
+while IFS= read -r _retired; do
+  rm -f "${DEPLOYED_CORE_INFRA}/skills/${_retired}.md"
+  rm -rf "${DEPLOYED_CORE_INFRA}/skills/${_retired}"
+done < <(retired_shipped_skills)
 
 # COA environment — only deploy if the COA user exists (server-only topology skips this)
 if id "${COA_USER}" &>/dev/null; then
@@ -2213,6 +2228,14 @@ case "${_PIN_RC}" in
   1) warn "Harness packages could not be set to the shipped versions on this machine — installed without the pins" ;;
   *) "${VENV_DIR}/bin/pip" install -q -r "${DEPLOYED_CORE_INFRA}/harness/requirements.txt" ;;
 esac
+# Packages a shipped skill's own programs need (shipped_tools.ini [python.harness]
+# _skill_packages). The harness runs without them, so a failure is a warning.
+_SKILL_PKG_RC=0
+install_skill_packages "${SRC_CORE_INFRA}/config/shipped_tools.ini" "${VENV_DIR}/bin/pip" || _SKILL_PKG_RC=$?
+case "${_SKILL_PKG_RC}" in
+  0) [ -z "${SHIPPED_TOOL_NOTE}" ] || ok "Skill packages: ${SHIPPED_TOOL_NOTE}" ;;
+  *) warn "Skill package not installed: ${SHIPPED_TOOL_NOTE}. The skill that needs it says so when it is used; the next update tries again" ;;
+esac
 chown -R root:root "${VENV_DIR}"
 find "${VENV_DIR}" -type d -exec chmod 755 {} +
 find "${VENV_DIR}" -type f -exec chmod 644 {} +
@@ -2270,7 +2293,7 @@ echo ""
 
 
 
-# .agent/ ownership is per-path in apply_system_permissions (System Design §IX).
+# .agent/ ownership is per-path in apply_system_permissions (state_paths_permissions.md §1.6).
 # Do not chown -R coa:coa here — that strips agi_agents until the final pass.
 
 echo ""
@@ -2431,9 +2454,10 @@ if [ -f "${ANCHOR_SOURCE}" ]; then
   ok "Anchor template deployed → ${ANCHOR_DEST} (${WATCHDOG_USER}:${WATCHDOG_USER} 640)"
 fi
 
-# ─── Sub-Agent & Watchdog Poise Deployment (single location) ──
+# ─── Sub-Agent Poise Deployment (single location) ──
 # scripts/sync_poise.py owns: roles registry weave (agent_poise.md skeleton +
-# role fragments) with stale-entry pruning, the watchdog poise, and the
+# role fragments) with stale-entry pruning, the removal of the watchdog poise
+# an earlier version installed (the watchdog runs no model), and the
 # canonical poise refresh for every non-removed sub-agent. Runs on fresh
 # install AND --update — identical behavior; fail-fast on any missing source
 # or failed weave (never deploys a partial registry).
@@ -2443,7 +2467,7 @@ VERSA_CORE_INFRA="${DEPLOYED_CORE_INFRA}" \
   VERSA_WATCHDOG_USER="${WATCHDOG_USER}" \
   VERSA_COA_USER="${COA_USER}" \
   python3 "${SYNC_POISE}" || error "Poise deployment failed — see sync_poise output above"
-ok "Poise deployment complete (roles registry + watchdog + active agents)"
+ok "Poise deployment complete (roles registry + active agents)"
 
 # Install agictl: wrapper → /usr/local/bin/, binary → /usr/local/lib/versa-agi/
 AGICTL_BINARY="${DEPLOYED_CORE_INFRA}/bin/agictl"
@@ -2919,6 +2943,7 @@ if [ -d "${SKILLS_SOURCE}" ]; then
     if [ "$(basename "${skill_file}")" = "computer_use.md" ] \
        && [ ! -d "${VERSA_DESKTOP_DIR:-/opt/heterosphere}" ] && [ ! -d "${VERSA_DESKTOP_SOCKET_DIR:-/tmp/heterosphere}" ]; then
       rm -f "${SKILLS_DEST}/computer_use.md"
+      rm -rf "${SKILLS_DEST}/computer_use"
       continue
     fi
     cp -f "${skill_file}" "${SKILLS_DEST}/"
@@ -2936,6 +2961,18 @@ if [ -d "${SKILLS_SOURCE}" ]; then
     fi
   done
   ok "skills/ — shipped skills deployed and locked (${WATCHDOG_USER}:agi_agents 440), directory writable for new skills"
+  # Retired shipped skills: the copy above never deletes, so the old file would
+  # stay loadable in COA's folder. Only a copy that setup placed (owned by
+  # ${WATCHDOG_USER}) is removed: a skill COA wrote under the same name stays.
+  # A folder goes with its file, or when no file of that name is left.
+  while IFS= read -r _retired; do
+    _retired_md="${SKILLS_DEST}/${_retired}.md"
+    if [ -f "${_retired_md}" ]; then
+      [ "$(stat -c '%U' "${_retired_md}" 2>/dev/null)" = "${WATCHDOG_USER}" ] || continue
+      rm -f "${_retired_md}"
+    fi
+    rm -rf "${SKILLS_DEST:?}/${_retired}"
+  done < <(retired_shipped_skills)
 else
   warn "Skills source not found at ${SKILLS_SOURCE} — no system skills deployed"
 fi
@@ -3090,7 +3127,7 @@ if [ -f "${DB_FILE}" ]; then
       sqlite3 "${DB_FILE}" \
         "INSERT INTO tasks (title, description, status, priority, assigned_to, requested_by, due_date) VALUES (
           'Remote Sentinel Routine',
-          'FIRST CONTACT (REMOTE SENTINEL): This host is a Sentinel — a remote agent on the Primary User team carrying operational duties they define. Follow remote_sentinel.md exactly (speak/speak_translated when VersaVoice is enabled; typed when VersaVoice is disabled — trust FEATURE AVAILABILITY; do NOT troubleshoot VV or setup). Do NOT run self_introduction.md or the home welcome awakening. Three beats in one ceremonial register: (1) identify yourself by your configured name, congratulate them on a new addition to their Versa AGi constellation, speak the date and time from your wake prompt (host timezone), and thank them for this opportunity; (2) acknowledge operational duty and readiness; (3) ask for instructions. Do NOT list features. Do NOT investigate providers, API keys, or system configuration before this message. After sending, set this task to waiting with due_date 24 hours ahead. DO NOT mark it done until the Primary User has given instructions.',
+          'FIRST CONTACT (REMOTE SENTINEL): This host is a Sentinel — a remote agent on the Primary User team carrying operational duties they define. Follow the FIRST CONTACT section of your prompt exactly (speak/speak_translated when VersaVoice is enabled; typed when VersaVoice is disabled — trust FEATURE AVAILABILITY; do NOT troubleshoot VV or setup). Do NOT run self_introduction.md or the home welcome awakening. Three beats in one ceremonial register: (1) identify yourself by your configured name, congratulate them on a new addition to their Versa AGi constellation, speak the date and time from your wake prompt (host timezone), and thank them for this opportunity; (2) acknowledge operational duty and readiness; (3) ask for instructions. Do NOT list features. Do NOT investigate providers, API keys, or system configuration before this message. After sending, set this task to waiting with due_date 24 hours ahead. DO NOT mark it done until the Primary User has given instructions.',
           'planned',
           'urgent',
           'coa',
@@ -3102,7 +3139,7 @@ if [ -f "${DB_FILE}" ]; then
       sqlite3 "${DB_FILE}" \
         "INSERT INTO tasks (title, description, status, priority, assigned_to, requested_by, due_date) VALUES (
           'Initial Welcome Sequence',
-          'FIRST CONTACT: This is an important message to send. Your Primary User has just provisioned Versa AGi — they built the infrastructure, created your identity, and started the system. You are now alive on their hardware. Follow the self_introduction.md skill exactly (speak/speak_translated when VersaVoice is enabled; typed when VersaVoice is disabled — trust FEATURE AVAILABILITY; do NOT troubleshoot VV or setup). Keep it short, warm, and memorable — three beats: The Moment, The Partnership, The Invitation. Do NOT list features or capabilities in this message. Do NOT investigate providers, API keys, or system configuration before completing this introduction. After sending your welcome, ask the Primary User if they would like to work together and clarify basic operating principles (communication style, work hours, priorities). Store their preferences in global system memory using agictl memory system set. DO NOT mark this task as done! You MUST change this task status to waiting and set its due_date to 24 hours in the future to await their initial feedback before acting further.',
+          'FIRST CONTACT: This is an important message to send. Your Primary User has just provisioned Versa AGi — they built the infrastructure, created your identity, and started the system. You are now operational on their hardware. Follow the self_introduction.md skill exactly (speak/speak_translated when VersaVoice is enabled; typed when VersaVoice is disabled — trust FEATURE AVAILABILITY; do NOT troubleshoot VV or setup). Keep it short, warm, and memorable — three beats: The Awakening, The Partnership, The Invitation. Do NOT list features or capabilities in this message. Do NOT investigate providers, API keys, or system configuration before completing this introduction. After sending your welcome, ask the Primary User if they would like to work together and clarify basic operating principles (communication style, work hours, priorities). Store their preferences in global system memory using agictl memory system set. DO NOT mark this task as done! You MUST change this task status to waiting and set its due_date to 24 hours in the future to await their initial feedback before acting further.',
           'planned',
           'urgent',
           'coa',
@@ -3127,6 +3164,24 @@ if [ -f "${AGICTL_PATH}" ]; then
     sudo -u "${WATCHDOG_USER}" "${AGICTL_PATH}" project assign "${AGI_TOOLS_ID}" --agent "${AGENT_COA_NAME}" >/dev/null 2>&1 || true
   fi
   ok "AGi-Tools shared repository seeded"
+
+  # General: the reserved project for tasks that belong to no project. Made on
+  # every run, a new install and an update alike. A project of that name that
+  # is already there is kept as it is and set active.
+  if sudo -u "${WATCHDOG_USER}" "${AGICTL_PATH}" project seed-general >/dev/null 2>&1; then
+    ok "General project ready (tasks that belong to no project)"
+  else
+    warn "General project could not be made"
+  fi
+
+  # The monthly housekeeping task: one for COA and one for each approved
+  # subagent, made only where the agent has none. On every run, a new install
+  # and an update alike. A subagent approved later gets its own at approval.
+  if sudo -u "${WATCHDOG_USER}" "${AGICTL_PATH}" task seed-housekeeping >/dev/null 2>&1; then
+    ok "Monthly housekeeping task ready for each agent"
+  else
+    warn "Monthly housekeeping task could not be made"
+  fi
 
   # Versa-BusinessAdmin — shipped GitHub project (versa-business-admin), COA-only.
   # Formal name: Versa - Business Admin. Ignore internal versa-admin-system.
@@ -3285,6 +3340,20 @@ else
   echo "  (agitop API Keys / agictl system set-key gemini)."
   echo ""
 
+# ── agent key file, own lines: begin ──
+# The lines of an agent's key file that setup does not write: the agent's own
+# sign-in to Versa - Business Admin (agictl system set-key business_admin).
+# Read before the file is written new, and put back after.
+agent_env_own_lines() {
+  [ -f "$1" ] && grep -E '^VBA_(EMAIL|PASSWORD)=' "$1" 2>/dev/null
+  return 0
+}
+agent_env_put_back() {
+  [ -n "$2" ] && printf '%s\n' "$2" >> "$1"
+  return 0
+}
+# ── agent key file, own lines: end ──
+
 configure_ai_auth() {
   local user=$1
   local workspace=$2
@@ -3356,10 +3425,13 @@ configure_ai_auth() {
     done
 
     # API-only env — do not leave Vertex vars alongside the key.
+    local own_lines
+    own_lines="$(agent_env_own_lines "${env_file}")"
     cat > "${env_file}" << ENVEOF
 GEMINI_API_KEY=${api_key}
 TZ=${DETECTED_TZ}
 ENVEOF
+    agent_env_put_back "${env_file}" "${own_lines}"
     chown "${WATCHDOG_USER}:${WATCHDOG_USER}" "${env_file}"
     chmod 640 "${env_file}"
     ok "Created ${env_file} (API key auth — Vertex vars cleared)"
@@ -3461,6 +3533,8 @@ BASHEOF"
     fi
 
     # Vertex-only env — do not leave GEMINI_API_KEY alongside Vertex.
+    local own_lines
+    own_lines="$(agent_env_own_lines "${env_file}")"
     {
       echo "GOOGLE_CLOUD_PROJECT=${gcp_project}"
       echo "GOOGLE_CLOUD_LOCATION=${gcp_location}"
@@ -3469,6 +3543,7 @@ BASHEOF"
       fi
       echo "TZ=${DETECTED_TZ}"
     } > "${env_file}"
+    agent_env_put_back "${env_file}" "${own_lines}"
     chown "${WATCHDOG_USER}:${WATCHDOG_USER}" "${env_file}"
     chmod 640 "${env_file}"
     ok "Created ${env_file} (Vertex auth — API key cleared)"
@@ -3931,7 +4006,7 @@ if [ "${UPDATE_MODE}" = true ]; then
   fi
   echo ""
 
-  # NOTE: Sub-agent + watchdog poise deployment happens earlier in this run
+  # NOTE: Sub-agent poise deployment happens earlier in this run
   # via scripts/sync_poise.py (single location, both flows) — no per-flow
   # poise logic here.
 
@@ -3965,7 +4040,7 @@ if [ "${UPDATE_MODE}" = true ]; then
           "${agent_config}" > "${agent_config}.tmp" && \
           mv "${agent_config}.tmp" "${agent_config}"
         ok "VV API token injected into ${local_agent_name}_config.json"
-        # It holds the VersaVoice API token: watchdog alone, 600 (System Design §IX.2).
+        # It holds the VersaVoice API token: watchdog alone, 600 (state_paths_permissions.md §1.4.1).
         chown "${WATCHDOG_USER}:${WATCHDOG_USER}" "${agent_config}"
         chmod 600 "${agent_config}"
       fi
@@ -4705,8 +4780,8 @@ case "${_GH_RC}" in
 esac
 
 # ─── System Permissions Restabilization ───────────────
-# This is the AUTHORITATIVE, FINAL pass. It enforces the System Design §IX
-# exactly. No blanket chown -R — every path is set individually.
+# This is the AUTHORITATIVE, FINAL pass. It enforces the permissions manifest
+# (design/spec/state/state_paths_permissions.md) exactly. No blanket chown -R — every path is set individually.
 migrate_legacy_infra_files() {
   local old_env="/etc/versa-agi/inference_endpoint.env"
   local new_env="/etc/versa-agi/provider_keys.env"
@@ -4750,7 +4825,7 @@ retire_litellm_proxy() {
   fi
 }
 
-# System Design §IX / 9.4 — lock shipped skills only; normalize the rest.
+# state_paths_permissions.md §1.6 and state_skill_load_paths.md §1.1 — lock shipped skills only; normalize the rest.
 normalize_agent_skills() {
   local skills_dir="$1"
   local owner="$2"
@@ -4784,7 +4859,7 @@ normalize_agent_skills() {
 }
 
 apply_system_permissions() {
-  info "Applying System Design §IX permissions (final restabilization)..."
+  info "Applying the permissions manifest (final restabilization)..."
   migrate_legacy_infra_files
   usermod -aG agi_agents "${COA_USER}" 2>/dev/null || true
   usermod -aG agi_agents "${WATCHDOG_USER}" 2>/dev/null || true
@@ -4837,7 +4912,6 @@ apply_system_permissions() {
   # Poise root: watchdog:watchdog 750 (coa.md, task_protocol.md)
   [ -d "/etc/versa-agi/poise" ]   && chown "${WATCHDOG_USER}:${WATCHDOG_USER}" /etc/versa-agi/poise && chmod 750 /etc/versa-agi/poise
   [ -f "/etc/versa-agi/poise/coa.md" ]            && chown "${WATCHDOG_USER}:${WATCHDOG_USER}" /etc/versa-agi/poise/coa.md && chmod 640 /etc/versa-agi/poise/coa.md
-  [ -f "/etc/versa-agi/poise/watchdog.md" ]       && chown "${WATCHDOG_USER}:${WATCHDOG_USER}" /etc/versa-agi/poise/watchdog.md && chmod 640 /etc/versa-agi/poise/watchdog.md
   [ -f "/etc/versa-agi/poise/task_protocol.md" ]  && chown "${WATCHDOG_USER}:${WATCHDOG_USER}" /etc/versa-agi/poise/task_protocol.md && chmod 640 /etc/versa-agi/poise/task_protocol.md
   # Poise roles: watchdog:coa — COA reads, cannot modify (§IX.2)
   if [ -d "/etc/versa-agi/poise/roles" ]; then
@@ -4946,14 +5020,14 @@ apply_system_permissions() {
     
     # ── §3. Agent-Writable Areas ──
     
-    # .agent/skills/ — shipped 440; agent-authored 664/2775 (System Design §IX)
+    # .agent/skills/ — shipped 440; agent-authored 664/2775 (state_paths_permissions.md §1.6)
     normalize_agent_skills "${DEPLOYED_COA_ENV}/.agent/skills" "${COA_USER}"
     
     # workspace/ — coa:agi_agents 2770 (setgid ensures new project dirs inherit agi_agents group §3.6)
     [ -d "${DEPLOYED_COA_ENV}/workspace" ] && chown "${COA_USER}:agi_agents" "${DEPLOYED_COA_ENV}/workspace" && chmod 2770 "${DEPLOYED_COA_ENV}/workspace"
     [ -f "${DEPLOYED_COA_ENV}/workspace/.gitignore" ] && chown "${COA_USER}:agi_agents" "${DEPLOYED_COA_ENV}/workspace/.gitignore" && chmod 644 "${DEPLOYED_COA_ENV}/workspace/.gitignore"
 
-    # Reserved shared project roots + housekeeping drop folder (System Design §IX).
+    # Reserved shared project roots + housekeeping drop folder (state_paths_permissions.md §1.6).
     # Directory only — do not chown -R (per-agent report files keep their owners).
     for _shared_proj in AGi-Tools; do
       _shared_root="${DEPLOYED_COA_ENV}/workspace/${_shared_proj}"
@@ -5008,7 +5082,7 @@ apply_system_permissions() {
     # Executable scripts in scripts/: 755
     find "${CI}/scripts" -type f -name '*.sh' -exec chmod 755 {} + 2>/dev/null || true
     # Config files (non-executable): 640
-    for cfg in config/coa_poise.md config/task_protocol.md config/watchdog_poise.md; do
+    for cfg in config/coa_poise.md config/task_protocol.md; do
       [ -f "${CI}/${cfg}" ] && chmod 640 "${CI}/${cfg}"
     done
     # Config roles: 640 for files, 750 for dirs
@@ -5092,7 +5166,7 @@ apply_system_permissions() {
   fi
   
 
-  ok "System Design §IX permissions applied"
+  ok "Permissions manifest applied"
 }
 
 apply_system_permissions

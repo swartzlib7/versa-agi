@@ -29,7 +29,7 @@ SKILLS = os.path.join(CORE_INFRA, "skills")
 SERVER = os.path.join(CORE_INFRA, "..", "..", "..", "app", "functions", "src", "index.ts")
 APP = os.path.join(CORE_INFRA, "..", "..", "..", "app", "lib", "features", "common", "data",
                    "media_upload_service.dart")
-PU = "2yLBOuDkgBaq8rIXVZb6HBuTY5c4"
+PU = "Jo1Example2Uid3For4Docs56789"
 
 
 def _read(path: str) -> str:
@@ -179,8 +179,8 @@ class TestInsideTheInstall(_Files):
 
 
 class TestSkillsSayTheSame(unittest.TestCase):
-    def test_table_in_both_communication_skills(self):
-        for name in ("communication_basic.md", "communication.md"):
+    def test_table_in_the_always_present_rules(self):
+        for name in ("communication_basic.md",):
             text = _read(os.path.join(SKILLS, name))
             self.assertIn(f"| A picture: photo, screenshot, chart | `--media <path>` | {rules.PICTURE_KINDS}; "
                           "20 MB each |", text, name)
@@ -213,19 +213,19 @@ class TestSkillsSayTheSame(unittest.TestCase):
         self.assertIn("The message goes with every attachment or not at all.", section)
 
     def test_nothing_says_media_takes_documents_or_50_mb(self):
-        for name in ("communication.md", "communication_basic.md", "cli_reference.md", "cli_reference_agent.md"):
+        for name in ("communication_basic.md", "message_history.md", "cli_reference.md", "cli_reference_agent.md"):
             text = _read(os.path.join(SKILLS, name))
             self.assertNotIn("images, audio, documents", text, name)
             self.assertNotIn("10 per message, 50MB per file", text, name)
             self.assertNotIn("truncate silently", text, name)
 
-    def test_references_name_the_kinds_and_the_refusal(self):
-        for name in ("cli_reference.md", "cli_reference_agent.md"):
+    def test_the_command_cards_leave_attachments_to_the_always_present_rules(self):
+        # One home: the table is in communication_basic.md, which is in every prompt
+        # (test_table_in_the_always_present_rules). A second copy would fall behind it.
+        for name in ("cli_reference.md", "cli_reference_agent.md", "cli_reference_coa.md"):
             text = _read(os.path.join(SKILLS, name))
-            self.assertIn(f"A picture: {rules.PICTURE_KINDS}, 20 MB each", text, name)
-            self.assertIn(f"| `--file` | File path |", text, name)
-            self.assertIn(f"{rules.FILE_KINDS}, 20 MB each", text, name)
-            self.assertIn("the send is refused and nothing goes out", text, name)
+            self.assertNotIn("--media", text, name)
+            self.assertNotIn("20 MB", text, name)
 
 
 @unittest.skipUnless(os.path.isfile(SERVER) and os.path.isfile(APP),

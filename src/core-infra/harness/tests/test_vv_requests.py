@@ -31,6 +31,26 @@ class TestKindToCommand(unittest.TestCase):
                            ("agent_remove_cancel", ["agent", "cancel-remove", "clerk"])):
             self.assertEqual(vv.commands_for(req("r", kind, agent="clerk"), AGENTS), ([argv], ""), kind)
 
+    def test_external_comms_is_set_on_or_off_never_flipped(self):
+        """RL-38: the request carries the value; the command sets it."""
+        on = vv.commands_for(req("r", "agent_comms", agent="clerk", value=True), AGENTS)
+        off = vv.commands_for(req("r", "agent_comms", agent="clerk", value=False), AGENTS)
+        self.assertEqual(on, ([["agent", "toggle-comms", "clerk", "--on"]], ""))
+        self.assertEqual(off, ([["agent", "toggle-comms", "clerk", "--off"]], ""))
+
+    def test_external_comms_refusals(self):
+        for request, why in (
+                (req("r", "agent_comms", agent="coa", value=False), "always has External Comms"),
+                (req("r", "agent_comms", agent="nobody", value=True), "no agent of that name"),
+                (req("r", "agent_comms", agent="clerk", value="yes"), "on or off only"),
+                (req("r", "agent_comms", agent="clerk"), "on or off only")):
+            commands, text = vv.commands_for(request, AGENTS)
+            self.assertIsNone(commands, request)
+            self.assertIn(why, text)
+
+    def test_the_machine_lists_the_external_comms_kind(self):
+        self.assertIn("agent_comms", vv.KINDS)
+
     def test_live_call_is_not_switched_on_where_it_cannot_run(self):
         # Live Call needs an OpenAI key and a call model on the machine.
         on = req("r", "setting", setting="features.live_call", value=True)
@@ -296,14 +316,20 @@ class TestWhatGoesUp(unittest.TestCase):
         self.assertEqual(vv.spawn_holds(self.tmp.name, now=1000), {"clerk": 2000})
 
     def test_an_agent_waiting_for_approval_is_listed_by_name_without_an_account(self):
-        rows = [("coa", "idle", 0, 1), ("clerk", "circuit_breaker", 0, 0), ("newbie", "pending_approval", 1, 0),
-                ("gone", "removal_requested", 1, 0)]
+        rows = [("coa", "idle", 0, 1, 0), ("clerk", "circuit_breaker", 0, 0, 0),
+                ("newbie", "pending_approval", 1, 0, 0), ("gone", "removal_requested", 1, 0, 0)]
         states = vv.agent_states(rows, {"coa": "uid-coa", "clerk": "uid-clerk"}, {"clerk": 2000})
         self.assertEqual(states[0], {"name": "coa", "uid": "uid-coa", "status": "idle", "inactive": False,
-                                     "protected": True, "pausedUntil": None})
+                                     "protected": True, "pausedUntil": None, "externalComms": True})
         self.assertEqual(states[1]["pausedUntil"], 2000)
         self.assertEqual((states[2]["uid"], states[2]["status"], states[2]["inactive"]), ("", "pending_approval", True))
         self.assertEqual(states[3]["status"], "removal_requested")
+
+    def test_external_comms_goes_up_for_each_agent(self):
+        rows = [("coa", "idle", 0, 1, 0), ("clerk", "idle", 0, 0, 1), ("scout", "idle", 0, 0, 0),
+                ("legacy", "idle", 0, 0, None)]
+        states = {s["name"]: s["externalComms"] for s in vv.agent_states(rows, {}, {})}
+        self.assertEqual(states, {"coa": True, "clerk": True, "scout": False, "legacy": False})
 
     def test_credit_carries_figures_and_never_a_key(self):
         view = {"checked_at": 5, "providers": {
@@ -386,7 +412,7 @@ class TestWhatGoesUp(unittest.TestCase):
         self.assertIn("_vv_apply_app_requests_as_root(quote(_vv_instance_id(), safe=\"\"), token)", command)
 
     def test_the_kinds_the_machine_names_are_the_ones_it_applies(self):
-        self.assertEqual(set(vv.KINDS), set(vv.AGENT_KINDS) | {"lifeline", "setting", "ide", "refresh"})
+        self.assertEqual(set(vv.KINDS), set(vv.AGENT_KINDS) | {"agent_comms", "lifeline", "setting", "ide", "refresh"})
 
 
 if __name__ == "__main__":

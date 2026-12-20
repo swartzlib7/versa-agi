@@ -5,8 +5,7 @@ State: design/spec/state/state_message_body.md (rules 9 to 13). No click, no net
 MEDIA_TYPES is what the VersaVoice AI server's `/attachments/upload` accepts
 (`handleUploadMedia`, app/functions/src/index.ts), which is what the app itself can send
 (`extensionMimeMap`, app/lib/features/common/data/media_upload_service.dart). Change the server
-and the app first, then this list and the table in skills/communication_basic.md and
-skills/communication.md.
+and the app first, then this list and the table in skills/communication_basic.md.
 """
 
 from __future__ import annotations

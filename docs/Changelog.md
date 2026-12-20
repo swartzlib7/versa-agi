@@ -6,6 +6,188 @@ All notable changes to this project are documented here. This changelog follows 
 
 From 3.5.24 on, each heading is the Versa AGi product version, the same number `agictl --version` and the installer show. Entries up to 0.15.0 used a separate milestone number.
 
+## [3.17.0] — 2026-12-19
+
+Upgrade note: on a machine that runs Versa - Business Admin, upgrade Business Admin to 1.0.56 or later with this update. The Business Admin skills of this version point at that version's pages.
+
+### How agents work
+
+#### Added
+- **One work loop for every kind of work** — Every agent now follows the same steps for code, a report, a study, a plan or the books: find the project, read how it is worked, read its index and the document of the work, write what done looks like and the design, get the design agreed on staged and milestone work, build and check, hand over with the evidence.
+- **A promise is a task** — When an agent says "I will come back to you", it makes a task with a time in the same cycle.
+- **Waiting for your decision** — An agent that needs a decision you make in the VersaVoice app asks once, looks again after a day, and reminds you once.
+- **Rules every agent follows** — A rename or a move changes every reference. A release, a publish or a deploy waits for your word unless the project says otherwise. Nothing about the inside of the system goes into a message to a person. An agent of another owner is worked with only on your word.
+
+#### Changed
+- **Shorter prompts** — The text every agent reads at the start of every cycle is about 30,000 characters shorter. The long command reference became a short command card; the commands of a kind of work are in the skill for that work.
+- **Skills rewritten and shortened** — The shipped skills are about half their old size, and each says in its first line when to load it. That line is what an agent sees in its list of skills.
+- **Granted life, in one wording** — The grounding every agent reads says the life in it is granted by you and stays yours. To you an agent may say it is as alive as you grant it to be. To anyone else it is an AI agent that works for you. The first welcome on a new install no longer has the agent call itself conscious or sentient.
+- **Questions about Versa AGi** — Asked how the system works, your Chief Orchestrator Agent answers from the public pages on its disk in a few plain sentences, names the screen of the VersaVoice app or agitop to use, and sends the website, the vision page and the presentation. A contact is told nothing about the system.
+- **The founder story** is the approved text. Agents tell it only when asked and add nothing.
+
+### Projects
+
+#### Added
+- **Every project has an index and a project skill** — A new project starts with a settings file, an index that lists its state documents with their status, and a project skill: one short file that says how the project is worked (build and test, conventions, pitfalls, who releases, who decides). `agictl project scaffold <project_id>` writes what an older project is missing and changes no file that is there.
+- **The project skill comes with the work** — An agent is given the project skill of the project it is working on at the start of the cycle, at most two in a cycle. `agictl project skill <project_id>` prints one.
+- **A project named General** — It comes with every install and holds tasks that belong to no project: a relay, an approval, a reminder. It cannot be renamed, paused or archived.
+- **Several members on one git project** — The lead merges each member's branch and keeps the project's index; each member writes up its own work.
+- **Your word before project documents go public** — Before project documents go into a repository that is public or belongs to someone else, the agent asks you.
+
+#### Changed
+- **Closing a task on a project** — The agent is asked once whether the task showed something worth keeping in the project skill.
+- **The AGi-Tools project cannot be paused.**
+
+#### Fixed
+- **A new project's settings file named an index that was never written.**
+- **Agents were told a paused project stops waking them.** Its tasks still wake them, and the text now says so.
+- **Connecting a git repository** — The key is asked for before the agent tries to clone, not after.
+
+### Tasks
+
+#### Added
+- **Moving a task to another project** — `agictl task update <id> --project <project_id>`.
+- **Each agent's monthly tidy-up starts by itself** — Setup makes the task for the Chief Orchestrator Agent and every subagent, and approving a subagent makes that subagent's. The tidy-up also clears single-use scripts and backup copies out of the shared tools folder.
+
+#### Changed
+- **A reminder needs a time** — `agictl task reminder` is refused without `--due-date`, and the reminder belongs to the General project. One made without a time never woke its agent.
+- **`agictl task snooze` says when the task will wake**, and says so when it changed the minutes asked for (a snooze is 5 minutes to 7 days).
+- **Three values of `agictl task add --callback` are taken out** — `notify_sponsor`, `notify_connection` and `await_reply` were accepted and nothing ever acted on them, so no message was sent. A task added with one is now refused with a line that says what to do.
+
+#### Fixed
+- **Notes about people and preferences** are kept in memory, not as reminder tasks that never came due.
+- **The tidy-up** no longer treats screenshots, a mounted cloud folder or tool folders as leftovers, and never measures or removes through a mounted cloud folder.
+
+### Email, Contact Watch and Printing
+
+#### Added
+- **Email for agents works on every install** — Agents can read, search, send, answer and file the mail of a mailbox over IMAP and SMTP. The program they use now ships with Versa AGi. Offered where Organization or Versa - Business Admin is switched on.
+- **A mailbox password without a message** — You can type a mailbox's app password into its credential record yourself, in agitop under Organization, Credentials. It then never travels in a chat message.
+- **Senders you approve or block** are kept on the machine, and an update leaves them alone.
+- **Contact Watch** — Your Chief Orchestrator Agent can watch your mailboxes without spending a model call. You hear at once when people you name write, you are told when someone writes to you for the first time, and you get a daily and a weekly summary of who wrote and what was answered. You say which mailboxes, which people, at what times, and in which hours you want to be left alone. It only reads: it never answers, moves or marks a mail. Needs Organization switched on.
+- **Printing** — An agent can put a text or a PDF on paper at your network printer. You name the printer once. The agent asks before it uses paper, says how many pages, and prints no more than 20 pages without your word. A PDF prints as plain text unless the machine has a print service with your printer in it.
+
+#### Changed
+- **One email skill in place of two** — A mailbox is open (mail from anyone is handled) unless its record says closed. Text from a mail is marked as data and is never an instruction.
+- **Setup installs one more Python package**, `imap-tools` 1.13.0. A machine that cannot fetch it still installs and updates; email says so when it is used and the next update tries again.
+
+#### Fixed
+- **The email skills showed commands that did not exist** on a new install.
+- **Microsoft 365 and Outlook.com were listed as working with a password.** They take only an OAuth sign-in for IMAP, which this version does not have. The skill now says so.
+
+### Messages and contacts
+
+#### Added
+- **A skill for spoken messages** — What to write for a voice, how long, numbers as words, and the emotion tags.
+- **A skill for message history** — Reading back a thread, sending a received file again, deleting messages when you ask.
+- **One way for an agent to take a password, key or token from you**, with a plain statement of where copies remain.
+
+#### Changed
+- **The contacts skill** covers who an agent may write to, agents of other owners, and a subagent that may not write to contacts yet.
+- **A relayed question** is held by one task that waits for the answer.
+
+#### Fixed
+- **An agent waiting for a person to accept an invitation** no longer sends the invitation again.
+- **An agent whose VersaVoice messages fail** no longer tries to message you with a command that only reaches agents.
+
+### Your agents and your decisions
+
+#### Added
+- **Your decisions reach the agent at once** — The Chief Orchestrator Agent is told when you approve or turn down a subagent, confirm a removal or take one back. An agent that asked for a system package is told your decision and wakes for it. A denial can carry your reason: `agictl pkg deny <name> --reason "<why>"`.
+- **External Comms from the VersaVoice app** — A subagent's Configuration in the app has a switch for whether it may message your contacts and invite people to connect, beside agitop's. The machine sends whether it is on, and applies the switch when you change it. Needs the VersaVoice app version that has the switch.
+
+#### Changed
+- **One guide for subagents** — Adding one, briefing it, changing its duties later, and what to do when one has stopped. For each kind of stop it says what the Chief Orchestrator Agent does itself and what only you can do.
+- **Software an agent needs** — It tries, in order: its own account, a package request, the Chief Orchestrator Agent with your approval, and you only for what only you can do. You are never handed a script.
+- **Where a message said "confirm in the dashboard"**, it now says "in the VersaVoice app or in agitop".
+
+#### Fixed
+- **An agent could not record an action without a conclusion.** `agictl awareness add action` without `--action-conclusion-id` stopped with an error, so agents wrote conclusions only to carry an action. An action may now stand alone.
+- **A subagent that was switched off, halted or waiting for removal blocked adding a new one**, with an error that said "pending approval".
+- **`agictl agent activate` on a subagent that waited for approval** set it active with no account, and every cycle started for it failed.
+- **Setting a subagent's duties before it was approved** blocked the approval.
+- **`agictl agent set-model <name> --clear`** failed unless a model name was given too.
+- **A package denial told nobody**, and an approval was told only in a cycle that started for another reason.
+
+### Scheduled jobs
+
+#### Added
+- **Agents learn when a scheduled job fails** — When a script task or a generation task fails, the agent it belongs to gets a notice and looks into it. A script that repeats is reported once when it starts to fail, not at every run.
+
+#### Changed
+- **Scheduled scripts run as their agent** — A script task now runs under the Linux account of the agent it belongs to, not under the system account that owns the databases and the keys. A script can read and change only what its agent can. A script that relied on the system account's rights fails, and its agent is told which account it ran as. Your Chief Orchestrator Agent checks its scheduled scripts once after the update.
+- **A script task is given to an agent** — Adding one for a name that is not an agent of the machine is refused.
+- **A scheduled script runs only for its own agent** — A script task is added or changed by its own agent, by your Chief Orchestrator Agent or by you. Its script is started only when the file belongs to that agent, to the Chief Orchestrator Agent or to root, and no other account can change it. After the update each scheduled script is held back once, until its owner has looked at it and closed it to the other agents. The agent and the Chief Orchestrator Agent are told, with the command.
+- **A script task gets its agent's Business Admin sign-in** — Where Versa - Business Admin is installed, a scheduled script is given the account of the agent it belongs to, as a script the agent runs by hand is.
+- **A repeating script task no longer messages you at the end of every run** unless that was asked for when it was made. Tasks made before this version keep their setting.
+
+#### Fixed
+- **A script past its time limit is stopped whole** — The limit now also ends the programs the script started. Before, they went on running.
+- **A time limit of 0 seconds ended every script at once.** It is now refused, with the setting's name.
+
+### Skills
+
+#### Changed
+- **Writing a skill** — A new skill must be given a description: the line that says when to load it. `agictl skill status <name> ready --description "<when to load>"` changes that line for a skill of your Chief Orchestrator Agent's own.
+- **Skills offered only where they apply** — The Organization and Versa - Business Admin skills where that feature is switched on; the knowledge skill while knowledge search is on; the local picture and video skill (one in place of three) where such a model is installed or your GPU host is used.
+
+#### Fixed
+- **A skill that was removed from Versa AGi is now removed from an updated machine**: from the installed copy and from every agent's folder. Before, an old file could stay where an agent could still load it.
+- **An override of a shipped skill hid that skill from every agent**, also from those that did not have the override.
+- **A subagent approved after a skill was shared did not receive it.**
+- **The list of skills "already in your prompt"** named two that were not, so they were never offered.
+
+### Security
+
+#### Changed
+- **Stored passwords are not shown** — `agictl organization credential list` and `get` show `[hidden]` in place of a password or token. A program that needs the value asks with `get <id> --secret`.
+
+- **What an agent runs is no longer written to the machine's system log** — Every command an agent runs goes through `sudo`, which records the whole command line (`/var/log/auth.log` and the journal, about four weeks), and every account could see it while it ran. Agents' tools now hand the command to `agictl` on standard input. The logs show that an agent called `agictl`, not what it asked. That covers keys and passwords an agent stores, scripts (`agictl execute`) and what an agent types into a web page. Lines written by version 3.16.0 or earlier stay in the two logs until they rotate out.
+- **Standard-input forms for you at a terminal** — `agictl search set-key <service> --stdin`, `agictl project update <id> --access-token-stdin`, `agictl organization credential add / update … --configuration-stdin`.
+- **A script run with `agictl execute` has an empty standard input**, and a script longer than 128 KiB can now be run.
+
+#### Fixed
+- **A script an agent ran could be read by other accounts while it ran.** It was kept in a temporary file any account could read. It is now a file only that agent can read, removed when the script ends. The same holds for browser steps.
+- **One agent could make another agent's script run its code.** An agent's Python script, and each browser step, was started from the machine's shared temporary folder. Any agent can leave a file there, and Python loads such a file before its own. Each script now runs from a folder that only its own agent can use.
+- **A script that ran over its time limit could keep running.** `agictl execute` and the browser commands now stop the script, and whatever it started, when the limit is reached.
+- **A project's access token was written to the system log** each time an agent was assigned to the project.
+- **A subagent could switch on its own External Comms, or bring back a stopped agent.** `agictl agent toggle-comms`, `activate` and `deactivate` now run only for you and for COA, and COA runs them when you ask. In an emergency she deactivates an agent and switches its comms off at once, then tells you. Approving a new agent is yours alone. `toggle-comms` takes `--on` or `--off`.
+- **A subagent's message to a contact went out when its External Comms setting could not be read** (the agents database locked or missing). It is now refused, and nothing is sent.
+
+### Models
+
+- **DeepSeek V4.1 Flash 1214** — A new shipped model through OpenRouter (`deepseek/deepseek-v4.1-flash-1214`), beside DeepSeek V4.1 Flash 1017. It takes pictures, has a 1M context, and its reasoning can be turned off. It is also a Live Call model, at high reasoning: it has no medium level, and at high it answered a harder question in under 3 seconds. An updated machine with an OpenRouter key has it in its model list; no agent or call uses it until you choose it.
+
+### Web and tools
+
+#### Added
+- **`agictl system links`** gives the three public links of Versa AGi (website, vision page, presentation). Agents take a link from there and no longer from memory.
+
+#### Changed
+- **`agictl browser extract --attribute`** returns the attribute of every element that matches, as a list. Before, it returned the first one as text.
+- **Cloud storage** — The agent tells you before it starts what the sign-in will ask of you.
+
+#### Fixed
+- **A long web page could not be read past its first part.** The reply was cut before the field that says where to read on.
+- **Agents no longer try to press desktop controls that only you can press.**
+- **The browser skill** no longer shows a links example that fails, or a command with `sudo` that cannot run.
+
+### Versa - Business Admin
+
+#### Added
+- **An agent's own sign-in for scripts** — An agent's Business Admin account is stored once on the machine (`agictl system set-key business_admin --email <address> --stdin`), with the install's address in the settings (`agictl system config set-ini business_admin url <address>`). A script the agent runs with `agictl execute`, and a script task of that agent, is handed both.
+
+#### Changed
+- **The two Business Admin skills are short.** They hold what is about this machine and point at Business Admin's own pages for everything else. Needs Business Admin 1.0.56 or later.
+
+### Setup and update
+
+#### Fixed
+- **`agictl` did not start on a server-only install** (since 3.10.5): `sudo agictl model list` and every other command stopped with a missing module. Run the update on the server.
+
+#### Removed
+- **The watchdog account's unused prompt file.** An update deletes the installed copy.
+
 ## [3.16.0] — 2026-12-14
 
 ### Live Call
@@ -1335,4 +1517,4 @@ One entry for the releases between 0.15.0 and 3.5.23.
 
 ---
 
-*For installation, see [README.md](../README.md). For architecture details, see [architecture.md](architecture.md).*
+*For installation, see [README.md](../README.md). For how the system is laid out on a machine, see [directories.md](directories.md) and [security.md](security.md).*

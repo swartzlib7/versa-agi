@@ -25,7 +25,7 @@ set -euo pipefail
 REPO_URL="https://github.com/swartzlib7/versa-agi.git"
 REPO_BRANCH="main"
 INSTALL_DIR="/tmp/versa-agi-install-$$"
-VERSION="3.16.0"
+VERSION="3.17.0"
 TEST_MODE=false
 
 # ─── Parse Arguments ────────────────────────────────
@@ -312,7 +312,7 @@ else
     info "Launching setup..."
   fi
   echo ""
-  # Install acceptance (welcome, optional email, registration telemetry) runs inside setup.sh
+  # Install acceptance (welcome, required contact email, registration telemetry) runs inside setup.sh
   # via core-infra/install_acceptance.sh — shared for install and --update paths.
 
   # Hand off to setup.sh. Only force /dev/tty when stdin is not already a

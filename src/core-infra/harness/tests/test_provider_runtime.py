@@ -102,7 +102,8 @@ class TestExactProviderRoutes(unittest.TestCase):
             providers=PROVIDERS,
         )
         self.assertEqual(route.default_headers["X-OpenRouter-Title"], "Versa AGi")
-        self.assertEqual(route.default_headers["HTTP-Referer"], "https://versa-agi.com")
+        import public_links
+        self.assertEqual(route.default_headers["HTTP-Referer"], public_links.WEBSITE)
         self.assertEqual(
             route.default_headers["X-OpenRouter-Categories"], "personal-agent"
         )

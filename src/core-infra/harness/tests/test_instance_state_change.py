@@ -63,10 +63,10 @@ def _system(**changes) -> dict:
 
 def _agents(**changes) -> list:
     amy = {"name": "amy", "uid": "u-amy", "status": "idle", "inactive": False,
-           "protected": False, "pausedUntil": None}
+           "protected": False, "pausedUntil": None, "externalComms": False}
     amy.update(changes)
     return [{"name": "coa", "uid": "u-coa", "status": "idle", "inactive": False,
-             "protected": True, "pausedUntil": None}, amy]
+             "protected": True, "pausedUntil": None, "externalComms": True}, amy]
 
 
 class TheFingerprint(unittest.TestCase):
@@ -118,6 +118,8 @@ class TheFingerprint(unittest.TestCase):
             (_system(ide=vv_requests.ide_state("ide", {"last_on": "2026-12-14T11:00:00Z", "loop": {
                 "every_minutes": 30, "ended_at": "2026-12-14T19:00:00Z"}})), _agents()),
             (_system(), _agents(pausedUntil=1797000000)),
+            # RL-38: a subagent's External Comms switched in agitop or by COA.
+            (_system(), _agents(externalComms=True)),
             (_system(), _agents()[:1]),
         ]
         seen = {self.base}

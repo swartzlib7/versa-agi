@@ -1,119 +1,97 @@
-# Utility Models — One-Shot Generation
+# Make an image, audio, video or text file from a saved profile, now or on a schedule (Utility Models)
 
-> **Purpose**: Run catalog models as **Utility Models (UM)** — single-purpose profiles with a fixed system prompt and artifact output. Distinct from a Normal Agent work cycle.
-> **Scope**: All agents (`all`)
+A utility profile is a saved recipe: one model, one fixed system prompt, one kind of output. A run makes a file and nothing else: no tools, no memory, no judgment. Use one when the same kind of file is wanted again and again. Work that needs thought stays with an agent.
 
-> **Harness tools:** Examples use shell form (`agictl utility …`). In a work cycle, call tool **`agictl_utility`** and pass only the part **after** `agictl` as the `command` argument.
+In a cycle the tool is `agictl_utility`. It waits up to 900 seconds.
 
-## Mental model
-
-| Concept | What it is |
-|---------|------------|
-| **Normal Agent** | LangGraph cycle — tools, memory, tasks, conversation |
-| **Utility Model** | `utility_models` row — catalog key + system prompt + output path/modality |
-| **Utility Task** | `task_kind=utility` + `utility_model_id` FK — lifeline runs UM as **`assigned_to`** on due date |
-| **Manual run** | `agictl utility run <id>` — uses UM `run_as_agent` unless `--task-id` overrides |
-
-Use a UM when you need a **deterministic one-shot** (image, audio, text artifact) without spinning a full reasoning cycle. Use a Normal Agent when the work needs judgment, tools, or multi-step coordination.
-
-Local Qwen-Image-2512: read **`local_media_qwen_image_2512.md`** and `agictl model media usage qwen-image-2512` before painting.
-Local FLUX.1-dev: read **`local_media_flux1_dev.md`** and `agictl model media usage flux1-dev` before painting.
-Local LTX-2.5 Distilled video: read **`local_media_ltx_2_5_distilled.md`** and `agictl model media usage ltx-2.5-distilled` before generating. Do not use ComfyUI graphs.
-
-## Listing profiles
+## Look
 
 ```bash
-agictl utility model list
-agictl utility model show brand-hero-square
+agictl utility model list --table
+agictl utility model show <profile_id>
 ```
 
-**agitop:** System Settings → **Utility Models** tab — New / Edit / Delete profiles.
+A model on this machine that makes pictures or video: read `local_media` before the first run.
 
-When **Utility Models** is disabled in System Settings, the Task modal **Utility** tab is disabled and lifeline skips `utility run-due-tasks`. Active utility tasks are **frozen** automatically (prior status saved in `pre_freeze_status`).
-
-## Manual run
+## Run now
 
 ```bash
-agictl utility run weekly-summary \
-  --input-files reports/q1.pdf,notes.txt \
-  --vars '{"topic":"Q1 review"}'
-
-agictl utility run brand-hero-square --dry-run
+agictl utility run <profile_id> --dry-run
+agictl utility run <profile_id> --vars '{"topic":"Q1 review"}' --input-files reports/q1.pdf,notes.txt
 ```
 
-| Flag | Meaning |
-|------|---------|
-| `--input-files` | Comma-separated paths; validated against catalog mime map |
-| `--output-dir` | Override UM default output path |
-| `--vars` | JSON for `{{var}}` substitution in system prompt |
-| `--task-id` | Link to Utility Task; runs as task `assigned_to` |
+| Option | Meaning |
+|---|---|
+| `--vars` | JSON. Each `{{name}}` in the profile's system prompt is replaced |
+| `--input-files` | Paths, comma separated. Each must be a kind of file the model accepts |
+| `--output-dir` | Another folder for this run |
+| `--task-id` | Run it for a utility task, as that task's assignee |
+| `--dry-run` | Checks profile, model and inputs. Makes nothing |
 
-Artifacts land under the run context agent home (default `.agent/utility`). A `manifest.json` is written when enabled in `setup.ini [utility_models]`.
+- The reply names `output_dir` and `artifacts`. Take the paths from the reply; do not guess the folder.
+- Look at an image with `agictl_view_image` and a video with `agictl_view_video`. Read a text file with `agictl_execute`.
+- A person gets the file itself, never a path: `agictl message send <uid> "<text>" --media <path>`.
 
-## Long image / audio runs
-
-`agictl_utility` waits **900 seconds** (other `agictl_*` tools stay at 120). Local image paint on a client SSHs to the GPU host and copies the PNG back into the UM output dir — that path needs the longer budget.
-
-If you see `ERROR: Command timed out after 900 seconds` (or older 180/120s wording):
-
-1. **Do not immediately re-run** the same UM. A run lock (`running`) means generation is still in progress; a second start will fail or collide.
-2. **Check the UM `output_path`** (and `manifest.json` if present) for a new artifact. If a file appeared, treat the run as succeeded and continue (view / send / journal).
-3. If nothing is there yet: journal the expected path, **`agictl task snooze <id> 5`** (minimum 5 minutes), and `agictl cycle end`. On the next wake, inspect the directory again before starting a new run.
-4. Re-run only after the lock is gone **and** no new artifact exists.
-
-`--utility-spawn-agent` (or a follow-up Normal Agent task) is the right way to quality-check an image after it lands — do not burn the current cycle waiting in a tight poll loop.
-
-## Utility Tasks
-
-Create via CLI or agitop Task modal → **Utility Task** tab:
+## Run on a schedule: a utility task
 
 ```bash
-agictl task add "Weekly hero" --assignee coa --due-date "2026-06-20 09:00:00" \
-  --utility-task --utility-model brand-hero-square \
-  --utility-input-files '["brand/ref.jpg"]' \
-  --utility-start-alert --utility-stop-alert \
-  --utility-spawn-agent coa
+agictl task add "Weekly hero image" --due-date "YYYY-MM-DD HH:MM" --utility-task --utility-model <profile_id> --utility-input-files '["brand/ref.jpg"]' --utility-spawn-agent <agent>
 ```
 
-| Flag | Meaning |
-|-------|---------|
-| `--utility-task` | Sets `task_kind=utility` (mutually exclusive with `--script-task`) |
-| `--utility-model` | FK to `utility_models.id` (required) |
-| `--utility-input-files` | JSON array of paths (validated against catalog mime map) |
-| `--utility-start-alert` | VersaVoice short message to PU when run starts |
-| `--utility-stop-alert` | VV message to PU on completion (success or error) |
-| `--utility-spawn-agent` | Optional — spawn named agent on success with artifact paths in wake |
+| Option | Meaning |
+|---|---|
+| `--utility-model` | The profile. Required |
+| `--utility-input-files` | A JSON array of paths |
+| `--utility-output-override` | Another output folder for this task |
+| `--utility-spawn-agent` | After a successful run, wakes this agent with the file paths in its prompt. Use it to check or send the result |
+| `--utility-start-alert` | Also tells the Primary User when the run starts |
 
-Lifeline executes due Utility Tasks **before** normal spawn logic. Task status → `done` on success, `blocked` on failure.
+- Lifeline runs it at the due date with no agent cycle. The task ends `done`, or `blocked` when the run failed.
+- **The Primary User gets a message at the end of every run, success or failure.** That is the default. Switch it off for a task with `agictl task update <task_id> --no-utility-stop-alert`.
+- When the run fails, the agent whose task it is gets a notice from Lifeline in its inbox and wakes for it. The error is in `agictl task progress <task_id>`. After the fix, set the task going again: `agictl task update <task_id> --status planned --due-date "YYYY-MM-DD HH:MM"`.
+- When the Primary User has switched Utility Models off, the tasks are frozen and nothing runs. Tell them; do not unfreeze.
 
-## Reading artifacts
+## A run that takes long
 
-After a run, inspect paths from the JSON response or `manifest.json`:
+When the tool answers "timed out after 900 seconds", the run may still be going.
 
-- **Text** — `view` / read file in workspace
-- **Image** — `agictl_view_image` with artifact path
-- **Audio / video** — `listen` (when wired) or report path to PU
+1. Do not start it again. A second start is refused (`running`) or collides.
+2. Look in the profile's output folder for a new file. If one is there, the run succeeded.
+3. Nothing yet: note the folder in the task, `agictl task snooze <task_id> 5`, end the cycle. Look again on waking.
+4. Start again only when no run is going and no file came.
 
-If you need to **reason about the output** (quality check, describe to PU), do it in a **later Normal Agent spawn** — use `--utility-spawn-agent` or a follow-up task so the artifact paths arrive in that wake prompt.
+## When a run is refused
 
-## Mime validation errors
+| `code` | What to do |
+|---|---|
+| `not_found`, `disabled` | The profile is missing or off. COA adds or enables it (below) |
+| `invalid_model` | The profile's model is not in the catalog or is disabled. COA: `agent_model_management` |
+| `input_invalid` | A file is missing or of a kind the model does not accept. `agictl model modality-map show <catalog_key>` lists what it accepts |
+| `output_mismatch` | The model cannot make this kind of output. COA changes the profile's model or its `--output-modality` |
+| `no_driver` | Versa AGi has no way yet to get this kind of output from this model. Use another model. Do not retry |
+| `running` | A run of this profile is going. Wait |
+| `empty_response`, `output_invalid` | The model returned nothing usable. Try once more, then report |
 
-Input files must match `catalog_modality_maps` for the UM's `catalog_model`. The merged **`file`** modality covers PDF, DOCX, CSV, TXT, etc.
+A subagent that cannot fix it tells COA in one internal message: the profile, the `code`, the error text.
+
+## COA: add or change a profile
+
+You do this yourself. Ask the Primary User only for what only they have: a provider key ("Taking a secret from the owner" in `security_protocol`), or their word on a model that costs money per file.
 
 ```bash
-agictl model modality-map show gemini-2.5-flash
+agictl utility model add --id <profile_id> --label "<name>" --catalog-model <catalog_key> --output-modality image --system-prompt-file <file> --run-as-agent <agent>
+agictl utility model update <profile_id> --enabled
+agictl utility model update <profile_id> --catalog-model <catalog_key> --output-path <folder>
+agictl utility model remove <profile_id>
 ```
 
-Common errors: `input_invalid` (bad extension), `output_mismatch` (UM output modality not in catalog), `driver_pending` (image/audio/video driver not yet wired — use text UM for now).
+- `--output-modality` is `text`, `image`, `audio` or `video`. The model's catalog `output_modalities` must include it.
+- `--system-prompt "<text>"` in place of the file for a short prompt. `--config-json '<JSON>'` for model settings `local_media` names. `--disabled` adds it switched off.
+- `--run-as-agent` is whose workspace a manual run writes into. Default `coa`. A task writes into its assignee's.
+- `--output-path` is a folder inside that workspace.
+- What kinds of file a model accepts: `agictl model modality-map show <catalog_key>`. To change it, write the map to a file and `agictl model modality-map set <catalog_key> --json-file <file>`; `agictl model modality-map reset <catalog_key>` puts the shipped map back, and `agictl model modality-map seed` gives every model without a map the shipped one.
 
-## When to escalate to COA / PU
+## Neighbours
 
-- UM profile missing or disabled → PU adds via agitop Utility Models tab
-- Repeated `blocked` Utility Tasks → PU reviews task + input files
-- Need new catalog key or mime map → PU via Model Manager
-
-## Cross-links
-
-- Model assignments and routing: `agent_model_management.md`
-- Task lifecycle: `task_scheduling.md`
-- Full operator CLI: `cli_reference.md` (PU / COA admin)
+- A script on a schedule, with no model: `script_tasks`.
+- Tasks, due dates, snoozing: `task_scheduling`.

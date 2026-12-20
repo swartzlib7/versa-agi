@@ -3,7 +3,7 @@
 # Versa AGi — Lifeline
 #
 # ⛔ MANIFEST: Any file path changes MUST be reflected in
-#    design/Versa AGi - System Design.md (Section IX)
+#    design/spec/state/state_paths_permissions.md
 #
 # The system pulse — CRON-based heartbeat that keeps
 # agents alive and environments intact.
@@ -1227,7 +1227,7 @@ $(cat "${TASK_PROTOCOL}")"
     fi
 
     # Cycle parameters content
-    # STATIC-PREFIX RULE (Poise Layout Design Pattern, System Design §3.1):
+    # STATIC-PREFIX RULE (Poise Layout Design Pattern, state_spawn_context.md §1.1):
     # this block must stay byte-stable across cycles — the current timestamp
     # lives in the wake prompt only. Timezone is season-stable and kept here
     # for scheduling rules.
@@ -1293,8 +1293,8 @@ ${AGENT_REGISTRY_FOR_SYSTEM}"
     # - ON  → positive enablement for COA (+ Accountant for Organization)
     FEATURE_AVAILABILITY_CONTENT=""
     if [ -f "${SETUP_INI}" ]; then
-      _org_ui=$(sed -n '/^\[features\]/,/^\[/{s/^organization_ui=//p}' "${SETUP_INI}" 2>/dev/null | head -1 | tr '[:upper:]' '[:lower:]' | tr -d ' ')
-      _as_ui=$(sed -n '/^\[features\]/,/^\[/{s/^business_admin=//p}' "${SETUP_INI}" 2>/dev/null | head -1 | tr '[:upper:]' '[:lower:]' | tr -d ' ')
+      _org_ui=$(sed -n '/^\[features\]/,/^\[/{s/^organization_ui[[:space:]]*=//p}' "${SETUP_INI}" 2>/dev/null | head -1 | tr '[:upper:]' '[:lower:]' | tr -d ' ')
+      _as_ui=$(sed -n '/^\[features\]/,/^\[/{s/^business_admin[[:space:]]*=//p}' "${SETUP_INI}" 2>/dev/null | head -1 | tr '[:upper:]' '[:lower:]' | tr -d ' ')
       # Same truth as inbox sync (~688): not exactly "true" ⇒ VersaVoice cloud OFF
       _vv_enabled=$(sed -n '/^\[versavoice\]/,/^\[/{s/^enabled=//p}' "${SETUP_INI}" 2>/dev/null | head -1 | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')
       _features_off=""
@@ -1303,13 +1303,18 @@ ${AGENT_REGISTRY_FOR_SYSTEM}"
       case "${_org_ui}" in
         1|true|yes|on) _org_enabled=1 ;;
         *) _features_off="${_features_off}
-- Organization (accounting/business) is OFF — do not use \`agictl organization …\` or email access skills (**email_admin** / **email_technical**)." ;;
+- Organization (accounting/business) is OFF — do not use \`agictl organization …\`." ;;
       esac
       case "${_as_ui}" in
         1|true|yes|on) _as_enabled=1 ;;
         *) _features_off="${_features_off}
 - Versa - Business Admin is OFF — do not install, configure, or deploy \`Versa-BusinessAdmin\` / versa-business-admin. Do not use skill **business_admin**." ;;
       esac
+      # A mailbox's settings are a credential record in Organization or in Business Admin.
+      if [ "${_org_enabled}" = "0" ] && [ "${_as_enabled}" = "0" ]; then
+        _features_off="${_features_off}
+- Email access is OFF: a mailbox's settings are kept in Organization or in Versa - Business Admin, and neither is on. Do not use skill **email_access**."
+      fi
       if [ "${_vv_enabled}" != "true" ]; then
         _features_off="${_features_off}
 - VersaVoice cloud messaging is OFF — outbound routes as internal/SQLite. This is intentional, NOT an error. Do NOT troubleshoot the VV API, identity provision, or sub-account recovery. Use normal \`agictl message send\` (routes internally) or \`agictl message internal\` as skills describe. Stay on your active tasks (e.g. Welcome / Remote Sentinel Routine)."
@@ -1333,23 +1338,8 @@ Some optional features are OFF on this system. Do not use their commands / do no
           _org_on_block="
 **Organization is ON** — business records (orgs, products, invoices, transactions, exchange) via \`agictl organization …\`.
 
-- **Skill:** load **organization** when doing org/invoice/expense/exchange work.
-- **Email:** load **email_admin** / **email_technical** for inbox ops; prefer Organization credentials (\`credential_id=\`).
-- **Money:** integer **cents** only (e.g. \$45.00 → \`4500\`).
-- **COA:** owns **integration sync** / exchange execution; escalate sync failures here.
-- **Accountant:** owns invoicing, expense categorization, products, and financial summaries — not sync.
-
-Basic commands:
-\`\`\`
-agictl organization org list
-agictl organization product list
-agictl organization invoice list
-agictl organization invoice add --customer-org-id <id> --status draft
-agictl organization transaction list
-agictl organization exchange list
-agictl organization exchange get <id>
-\`\`\`
-Discover entity flags with \`agictl organization <entity> add --help\`. Full surface: cli_reference / skill **organization**."
+- **Skill:** load **organization** before any work with these records. It holds the commands and the rules (money in whole cents, who does what, which system holds the records).
+- **Email:** load **email_access** to read, send and file mail. A mailbox's settings are an Organization credential."
           if [ -z "${FEATURE_AVAILABILITY_CONTENT}" ]; then
             FEATURE_AVAILABILITY_CONTENT="## ── FEATURE AVAILABILITY ──
 ${_org_on_block}"
@@ -1364,7 +1354,8 @@ ${_org_on_block}"
 **Versa - Business Admin is ON** — shipped project \`Versa-BusinessAdmin\` (GitHub \`versa-business-admin\`) is assigned to you.
 
 - Ask the Primary User whether they would like it **installed and configured**. Do not deploy until they agree.
-- Procedure / skill: load **business_admin** (tool \`agictl_load_skill\`, name \`business_admin\`) before any install/configure work. The project README is for humans; the shipped skill is the agent procedure."
+- Procedure / skill: load **business_admin** (tool \`agictl_load_skill\`, name \`business_admin\`) before any install/configure work. The project README is for humans; the shipped skill is the agent procedure.
+- **Email:** load **email_access** to read, send and file mail. A mailbox's settings can be a Business Admin Credential."
         if [ -z "${FEATURE_AVAILABILITY_CONTENT}" ]; then
           FEATURE_AVAILABILITY_CONTENT="## ── FEATURE AVAILABILITY ──
 ${_as_on_block}"
@@ -1437,7 +1428,7 @@ ${CYCLE_PARAMS_CONTENT}"
 
       # Registry / feature flags / VV override are per-cycle (or per-agent runtime)
       # data — they must land AFTER the LIVE SITUATION sentinel so they do not
-      # break the static cacheable prefix (System Design §3.1). Built below into
+      # break the static cacheable prefix (state_spawn_context.md §1.1). Built below into
       # LIVE_SITUATION_PREFIX for the legacy SYSTEM_PROMPT assembly.
     fi
 
@@ -1461,7 +1452,7 @@ ${AGENT_REGISTRY_CONTENT}
 - Reply to contacts using: agictl message send RECIPIENT_UID \"MESSAGE_TEXT\" --mode MODE
 - After replying, mark the message processed: agictl message mark-processed MESSAGE_ID
 - For internal agent-to-agent communication, continue using: agictl message internal <agent_name> \"text\"
-- See \`.agent/skills/communication.md\` for full messaging rules and mode selection.
+- The messaging rules and modes are in the COMMUNICATION RULES section of this prompt.
 "
       fi
     fi
@@ -2337,7 +2328,7 @@ ${SYS_MEM}
       fi
 
       # ── COA: Awareness digest — metrics + recent slice ──
-      # Poise Layout Pattern (System Design §3.1): bounded summary with
+      # Poise Layout Pattern (state_spawn_context.md §1.1): bounded summary with
       # go-deeper footnotes instead of a verbatim 20-row dump. Games stay in
       # full (strategic frame). Conclusions are the agent's OWN (superseded
       # excluded); actions span the TEAM (active + completed) for
@@ -2550,14 +2541,14 @@ The following system packages you requested have been approved. You may now inst
       _fc_status=$(printf '%s' "${_fc_status}" | tr '[:upper:]' '[:lower:]' | tr -d ' ')
       case "${_fc_status}" in
         planned|in_progress)
-          _fc_skill="${SCRIPT_DIR}/skills/remote_sentinel.md"
+          _fc_skill="${SCRIPT_DIR}/config/first_contact_sentinel.md"
           if [ -f "${_fc_skill}" ]; then
             FIRST_CONTACT_CONTENT="## FIRST CONTACT
 
 $(cat "${_fc_skill}")
 "
             VERSA_FIRST_CONTACT="sentinel"
-            log "FIRST_CONTACT: ${AGENT_NAME} — Remote Sentinel Routine (${_fc_status}); injected remote_sentinel.md"
+            log "FIRST_CONTACT: ${AGENT_NAME} — Remote Sentinel Routine (${_fc_status}); injected config/first_contact_sentinel.md"
           else
             log "FIRST_CONTACT: WARN ${_fc_skill} missing"
           fi
@@ -2696,7 +2687,7 @@ $(cat "${_fc_skill}")
       # they govern (matches the COA template layout), and the static blocks
       # form a stable prompt prefix for provider-side caching. The LIVE
       # SITUATION header is the static/dynamic boundary sentinel — the harness
-      # inserts always-inject skills just before it (System Design §3.1).
+      # inserts always-inject skills just before it (state_spawn_context.md §1.1).
       SYSTEM_PROMPT="${AGENT_IDENTITY}
 
 ${PRIMARY_USER_CONTEXT}
@@ -2905,7 +2896,7 @@ ${IDE_RESUME_CONTEXT}"
   # Persist context prompt for dashboard/audit visibility.
   # Mode 660 watchdog:{agent}: Lifeline writes the pre-harness snapshot; the
   # harness (running as the agent user) overwrites with the effective prompt
-  # after skill injection — group-write is required (System Design §IX).
+  # after skill injection — group-write is required (state_paths_permissions.md §1.6).
   _LAST_PROMPT="${AGENT_STATE_DIR}/last_prompt.txt"
   if [ "${IDE_GENERATE}" != "true" ]; then
     cat "${SYSTEM_FILE}" "${WAKE_FILE}" > "${_LAST_PROMPT}" 2>/dev/null || true
@@ -2956,11 +2947,20 @@ ${IDE_RESUME_CONTEXT}"
       else
         log "IDE: ${_IDE_SESSION} missing — seed will lack session rules"
       fi
+      # The project skill of each project this agent has open tasks on
+      # (agictl prints the part; nothing when there is no such project).
+      _IDE_PROJECT_SKILLS="$(AGICTL_TASKS_DB="${TASKS_DB}" AGICTL_AGENTS_DB="${AGENTS_DB}" /usr/local/bin/agictl project skill-list "${AGENT_NAME}" 2>/dev/null || true)"
+      if [ -n "${_IDE_PROJECT_SKILLS}" ]; then
+        echo "---"
+        echo ""
+        echo "${_IDE_PROJECT_SKILLS}"
+        echo ""
+      fi
       echo "---"
       echo ""
       echo "## Always-on skills (IDE session)"
       echo ""
-      for _sk in skill_authoring.md memory_management.md communication_basic.md; do
+      for _sk in memory_management.md communication_basic.md; do
         if [ -f "${_SKILLS}/${_sk}" ]; then
           echo "### ${_sk}"
           echo ""
@@ -2972,10 +2972,12 @@ ${IDE_RESUME_CONTEXT}"
       echo ""
       echo "## CLI reference"
       echo ""
-      echo "Type full \`agictl\` commands in the terminal. Load the operator manual on demand:"
+      echo "Type full \`agictl\` commands in the terminal. The command card is \`cat .agent/skills/cli_reference_agent.md\`. Every option of a command: add \`--help\`."
       echo ""
-      echo "\`cat .agent/skills/cli_reference.md\`"
-      echo ""
+      if [ -f "${_SKILLS}/cli_reference.md" ]; then
+        echo "Which skill holds a command group: \`cat .agent/skills/cli_reference.md\`. COA's own commands: \`cat .agent/skills/cli_reference_coa.md\`."
+        echo ""
+      fi
       echo "---"
       echo ""
       echo "## Skills available"

@@ -4,6 +4,15 @@ Executes an agent-authored ``.sh`` from the shared **AGi-Tools** repository and
 captures the return code + output tail. **No LangGraph, no LLM, no agent wake** —
 this is pure subprocess execution with return-code-driven alerting.
 
+The script never runs as the account this code runs as (the system account).
+The runner starts no process itself: it hands one line of start text to the
+function it is given, which runs it as the Linux account of the task's agent.
+The lock, the run stamp and everything stored about a run are written here.
+
+A script is started only when its file belongs to an owner the caller allows
+and no other account can write it. The file is opened once, as the agent, and
+that open file is the one that is checked and the one that runs.
+
 Mirrors the structure of ``harness/utility_runner.py`` (run-lock + containment)
 but the payload is a script file, not a Utility Model run. Kept dependency-light
 (no harness/langchain imports) so lifeline can invoke it cheaply per tick.
@@ -14,6 +23,7 @@ import db_connect
 
 
 import os
+import pwd
 import shlex
 import sqlite3
 import subprocess
@@ -30,6 +40,59 @@ _DEFAULT_TAIL_LINES = 20
 
 # Exit code stamped when the runtime budget is exceeded (mirrors `timeout(1)`).
 TIMEOUT_RC = 124
+# What `timeout` returns when it had to kill the script.
+KILLED_RC = 137
+# Seconds between the stop signal and the kill, at the time limit.
+KILL_AFTER = 10
+# Seconds this code waits beyond that for the output, before it reports a timeout itself.
+OUTPUT_WAIT = 20
+
+# Return code of a script that was not started.
+NOT_STARTED_RC = 126
+# What the script's own name ($0) is: the open file that was checked.
+HELD = "/proc/self/fd/9"
+# The first word of the line that says a file was refused.
+REFUSED = "agictl-script-refused"
+
+# Run with bash as the task's agent, under the time limit. Fixed text.
+# $1 the script's real path, $2 the owners allowed ("0,1001"), the rest the
+# script's arguments. The file is opened once. Its path, owner, type and mode
+# are asked of that open file, and bash then reads the script from it: a file
+# put in its place in between is the one that is checked, or is never run.
+CHECK_AND_START = """\
+{ exec 9<"$1"; } 2>/dev/null || { echo "%(refused)s unreadable 0 0" >&2; exit %(rc)d; }
+_f="$(stat -L -c '%%u %%f' %(held)s 2>/dev/null)"; _u="${_f%%%% *}"; _m=$((16#${_f##* }))
+_o="$(printf %%o $((_m & 07777)))"
+[ -n "$_f" ] && [ "$(readlink %(held)s)" = "$1" ] && [ $((_m & 0170000)) -eq $((0100000)) ] \
+  || { echo "%(refused)s changed ${_u:-0} $_o" >&2; exit %(rc)d; }
+case ",$2," in *",$_u,"*) ;; *) echo "%(refused)s owner $_u $_o" >&2; exit %(rc)d;; esac
+[ $((_m & 022)) -eq 0 ] || { echo "%(refused)s mode $_u $_o" >&2; exit %(rc)d; }
+unset _f _u _m _o
+exec /bin/bash %(held)s "${@:3}"
+""" % {"refused": REFUSED, "rc": NOT_STARTED_RC, "held": HELD}
+
+# Why a file was refused, as a sentence that says what to do. {file} is quoted for a shell.
+FILE_SENTENCES = {
+    "file_owner": (
+        "The script file belongs to {owner}. A script task starts a file only when the task's agent, "
+        "COA or root owns it. The task's agent or COA reads the file, then puts its own copy in its "
+        "place: cp {file} {file}.new && chmod 750 {file}.new && mv {file}.new {file}"
+    ),
+    "file_mode": (
+        "Other accounts can write the script file (mode {mode}, owner {owner}). A script task starts "
+        "a file only when nobody but its owner can change it. {owner} reads the file, then takes "
+        "that away: chmod go-w {file}"
+    ),
+    "file_unreadable": (
+        "The account of the task's agent cannot read the script file. Its owner lets the group "
+        "read it: chmod g+r {file}"
+    ),
+    "file_changed": (
+        "The script file was replaced while it was being started, or is not a plain file, so it "
+        "was not run: {file}. Find out who changes it. The next run tries again."
+    ),
+}
+FILE_CODES = frozenset(FILE_SENTENCES)
 
 
 class ScriptRunError(Exception):
@@ -44,9 +107,8 @@ def resolve_agitools_path(tasks_db: str) -> str | None:
 
     The path is **dynamic** — never hardcoded. Today it deploys to
     ``workspace/AGi-Tools`` in COA's workspace but it is always read from the DB
-    so a relocated COA home still resolves correctly. Read-only connect: the
-    Script Task path runs as the sub-agent (``sudo -u``); a best-effort read is
-    fine because the AGi-Tools record is shared and group-readable.
+    so a relocated COA home still resolves correctly. Read-only connect: only
+    the path is needed here.
     """
     if not tasks_db or not os.path.isfile(tasks_db):
         return None
@@ -137,10 +199,52 @@ def _tail(text: str | None, max_lines: int) -> str:
     return "\n".join(lines[-max_lines:])
 
 
+def start_text(real_path: str, arg_list: list, max_runtime_seconds: int, owners) -> str:
+    """The one line that is run as the task's agent: the check of the file and
+    the script, under the time limit.
+
+    `timeout` runs as the agent, so it can stop the script and what the script
+    started. This code runs as another account and may not signal them.
+    `owners`: the numbers of the accounts whose file may be started.
+    """
+    return "exec " + shlex.join([
+        "timeout", "--signal=TERM", f"--kill-after={KILL_AFTER}", str(int(max_runtime_seconds)),
+        "/bin/bash", "-c", CHECK_AND_START, "agictl-script",
+        real_path, ",".join(str(int(uid)) for uid in owners), *arg_list,
+    ])
+
+
+def file_refusal(returncode, stderr: str, real_path: str) -> ScriptRunError | None:
+    """The refusal the start text reported, or None when the script was started."""
+    if returncode != NOT_STARTED_RC:
+        return None
+    for line in (stderr or "").splitlines():
+        words = line.split()
+        if len(words) == 4 and words[0] == REFUSED and f"file_{words[1]}" in FILE_CODES:
+            break
+    else:
+        return None
+    try:
+        owner = pwd.getpwuid(int(words[2])).pw_name
+    except (KeyError, ValueError, OverflowError):
+        owner = f"the account with the number {words[2]}"
+    code = f"file_{words[1]}"
+    return ScriptRunError(code, FILE_SENTENCES[code].format(
+        owner=owner, mode=words[3], file=shlex.quote(real_path)))
+
+
+def _text(output) -> str:
+    if isinstance(output, bytes):
+        return output.decode("utf-8", errors="replace")
+    return output or ""
+
+
 def run_script_task(
     script_path: str,
     *,
     agitools_root: str,
+    run_as,
+    owners,
     parameters: str | None = None,
     task_id: int | None = None,
     max_runtime_seconds: int | None = None,
@@ -148,7 +252,17 @@ def run_script_task(
 ) -> dict[str, Any]:
     """Execute a Script Task. Returns a result dict (never raises on non-zero rc).
 
-    Raises ``ScriptRunError`` only for pre-flight failures (containment, lock).
+    ``run_as(text, timeout, cwd)`` runs a line of bash as the Linux account of
+    the task's agent and returns its return code and output
+    (``caller_script.run``, the way ``agictl execute`` runs a caller's script).
+    It is required: no script is started as the account this code runs as.
+
+    ``owners``: the numbers of the accounts whose file may be started (the
+    task's agent, COA, root). A file of another owner, or one another account
+    can write, is refused (a code of ``FILE_CODES``).
+
+    Raises ``ScriptRunError`` only for pre-flight failures (containment, lock,
+    a file that is refused).
     A non-zero return code or a timeout is reported in the result dict so the
     caller can drive ``done`` / ``blocked`` routing and rc-based alerting.
     """
@@ -165,6 +279,14 @@ def run_script_task(
 
     real = contain_script_path(script_path, agitools_root)
 
+    # `timeout` reads 0 as "no limit". A setting that leaves no time is told, not turned into that.
+    if max_runtime_seconds < 1:
+        raise ScriptRunError(
+            "bad_limit",
+            "The time limit for scripts is below 1 second ([script_tasks] max_runtime_seconds), "
+            "so no script can run. The Primary User sets it; the stock value is 600",
+        )
+
     lock = _acquire_run_lock(task_id, real)
     if lock is None:
         raise ScriptRunError("running", "A run is already in progress for this script/task")
@@ -179,25 +301,38 @@ def run_script_task(
     started = datetime.now(timezone.utc)
     timed_out = False
     try:
-        proc = subprocess.run(
-            ["/bin/bash", real, *arg_list],
-            cwd=agitools_root,
-            capture_output=True,
-            text=True,
-            timeout=max_runtime_seconds,
+        proc = run_as(
+            start_text(real, arg_list, max_runtime_seconds, owners),
+            max_runtime_seconds + KILL_AFTER + OUTPUT_WAIT,
+            agitools_root,
         )
         rc = proc.returncode
-        stdout, stderr = proc.stdout, proc.stderr
+        stdout, stderr = _text(proc.stdout), _text(proc.stderr)
     except subprocess.TimeoutExpired as e:
+        # The limit is kept by `timeout`. This is reached when something the
+        # script started still holds its output open after that.
         timed_out = True
         rc = TIMEOUT_RC
-        stdout = e.stdout.decode() if isinstance(e.stdout, bytes) else (e.stdout or "")
-        stderr = e.stderr.decode() if isinstance(e.stderr, bytes) else (e.stderr or "")
+        stdout, stderr = _text(e.stdout), _text(e.stderr)
+    except OSError as e:
+        raise ScriptRunError(
+            "not_started", f"The script could not be started ({type(e).__name__})"
+        ) from e
     finally:
         _stamp_last_run()
         _release_run_lock(lock)
 
+    refused = file_refusal(rc, stderr, real)
+    if refused is not None:
+        raise refused
+    # The script's own name is the open file. What is kept names the path again.
+    stdout, stderr = stdout.replace(HELD, real), stderr.replace(HELD, real)
+
     duration = (datetime.now(timezone.utc) - started).total_seconds()
+    # 124, or 137 when the script had to be killed, is the time limit only when
+    # the limit was reached. A script may return either code itself.
+    if rc in (TIMEOUT_RC, KILLED_RC) and duration >= max_runtime_seconds:
+        timed_out, rc = True, TIMEOUT_RC
     return {
         "success": rc == 0,
         "returncode": rc,

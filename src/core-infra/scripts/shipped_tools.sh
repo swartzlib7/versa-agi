@@ -64,6 +64,32 @@ pip_install_pinned() {
   return 2
 }
 
+# install_skill_packages <shipped_tools.ini> <pip of the harness environment>
+# The packages a shipped skill's own programs need: the names in
+# [python.harness] _skill_packages, each at the version that section gives it.
+# One at a time, so one that cannot be fetched does not hold back the others.
+# Returns 0 every one is installed (or none is named), 2 at least one is not.
+# SHIPPED_TOOL_NOTE names them, for setup's line.
+install_skill_packages() {
+  local ini="$1" pip="$2" names name version got="" missed=""
+  SHIPPED_TOOL_NOTE=""
+  names=$(shipped_tool_value "${ini}" python.harness _skill_packages)
+  for name in ${names}; do
+    version=$(shipped_tool_value "${ini}" python.harness "${name}")
+    if [ -n "${version}" ] && "${pip}" install -q "${name}==${version}" > /dev/null 2>&1; then
+      got="${got}${got:+, }${name} ${version}"
+    else
+      missed="${missed}${missed:+, }${name}${version:+ ${version}}"
+    fi
+  done
+  if [ -n "${missed}" ]; then
+    SHIPPED_TOOL_NOTE="${missed}"
+    return 2
+  fi
+  SHIPPED_TOOL_NOTE="${got}"
+  return 0
+}
+
 # shipped_tools_arch — amd64, arm64, or nothing for a machine rclone is not pinned for.
 shipped_tools_arch() {
   case "${VERSA_TOOLS_MACHINE:-$(uname -m)}" in

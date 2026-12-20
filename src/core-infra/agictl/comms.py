@@ -60,7 +60,7 @@ def _rate_limit_notify(sleep_duration: float):
         subprocess.run(
             ["/usr/local/bin/agictl", "task", "add",
              f"RATE_LIMIT: VV API rate limit hit — throttled for {sleep_duration:.1f}s. High message volume detected.",
-             "--priority", "high", "--callback", "notify_sponsor"],
+             "--priority", "high"],
             capture_output=True, timeout=5
         )
     except Exception:

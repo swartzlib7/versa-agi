@@ -20,6 +20,10 @@ from harness import triage  # noqa: E402
 
 WORDS = re.compile(r"versa desktop|versa-desktop|heterosphere|perceptron|computer use|computer_use|agictl_desktop|"
                    r"\bdesktop (look|see|open|load|click)\b", re.I)
+# The founder text is fixed, word for word (state_shipped_skills_review.md §9.9, PU 2026-12-18).
+# It names the 2003 design once, as history. Nothing else in that file may name it.
+FOUNDER_SENTENCE = ("In 2003, years of research and study ended in a design he called HeteroSphere: "
+                    "a way to move through data and keep it secure.")
 
 
 def _read(*parts):
@@ -45,22 +49,52 @@ class TestNothingInWhatEveryAgentReads(unittest.TestCase):
                     if not name.endswith((".md", ".txt", ".ini", ".json")) or name == "computer_use.md":
                         continue
                     path = os.path.join(root, name)
+                    # The desktop skill's own folder goes where the skill goes.
+                    if os.path.relpath(root, CORE_INFRA) == os.path.join("skills", "computer_use"):
+                        continue
                     # The note that tells COA it is not released, and the scope table, may name it.
                     if name in ("3.10.2.md", "skills_scope.ini"):
                         continue
-                    if WORDS.search(_read(path)):
+                    text = _read(path)
+                    if name == "founder_story.md":
+                        self.assertEqual(text.count(FOUNDER_SENTENCE), 1, "the approved sentence, once")
+                        text = text.replace(FOUNDER_SENTENCE, "")
+                    if WORDS.search(text):
                         hits.append(os.path.relpath(path, CORE_INFRA))
         self.assertEqual(hits, [])
 
     def test_the_command_list_moved_into_the_desktop_skill(self):
         skill = _read(CORE_INFRA, "skills", "computer_use.md")
-        self.assertIn("## 6. Command reference", skill)
+        self.assertIn("## 1. Commands", skill)
         self.assertIn("agictl desktop look pu", skill)
         self.assertIn("agictl desktop press pu <key>", skill)
 
+    def test_the_skill_lists_every_step_and_every_error_the_command_has(self):
+        # Read from the source: the command module needs click, which the harness's own
+        # interpreter does not have.
+        code = _read(CORE_INFRA, "agictl", "desktop_cli.py")
+        steps = re.findall(r'^    "([a-z-]+)": \(', code[code.index("STEPS = {"):code.index("ERROR_TEXT = {")], re.M)
+        errors = re.findall(r'^    "([a-z_]+)": "', code[code.index("ERROR_TEXT = {"):], re.M)
+        self.assertIn("minimize", steps)
+        self.assertIn("no_reply", errors)
+        skill = _read(CORE_INFRA, "skills", "computer_use.md")
+        for step in steps:
+            self.assertIn(f"agictl desktop {step} pu", skill, step)
+        for error in errors:
+            self.assertIn(f"| `{error}` |", skill, error)
+
+    def test_the_node_list_is_a_part_loaded_by_name(self):
+        from harness.skill_loader import read_skill
+        skills = os.path.join(CORE_INFRA, "skills")
+        self.assertIn("computer_use/nodes", _read(skills, "computer_use.md"))
+        part = read_skill("computer_use/nodes", skills)
+        self.assertIn("`clipboard` (role `note`)", part)
+        self.assertNotIn("click `super-button`", part)
+        self.assertNotIn("click `clipboard-clear-tab`", part)
+
 
 class TestSkillCatalog(unittest.TestCase):
-    CATALOG = ('- "communication.md" — Message crafting\n'
+    CATALOG = ('- "git_operations.md" — Git in a project\n'
                '- "computer_use.md" — The Primary User\'s desktop\n'
                '- "git_operations.md" — Git operations\n')
 
@@ -113,10 +147,16 @@ class TestLifelineAndSetup(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             source, dest = os.path.join(tmp, "src"), os.path.join(tmp, "dest")
             os.mkdir(source), os.mkdir(dest)
-            for name in ("communication.md", "computer_use.md"):
+            for name in ("git_operations.md", "computer_use.md"):
                 with open(os.path.join(source, name), "w", encoding="utf-8") as out:
                     out.write("x")
+            os.mkdir(os.path.join(source, "computer_use"))
+            with open(os.path.join(source, "computer_use", "nodes.md"), "w", encoding="utf-8") as out:
+                out.write("x")
             with open(os.path.join(dest, "computer_use.md"), "w", encoding="utf-8") as out:
+                out.write("from an earlier version")
+            os.mkdir(os.path.join(dest, "computer_use"))
+            with open(os.path.join(dest, "computer_use", "nodes.md"), "w", encoding="utf-8") as out:
                 out.write("from an earlier version")
             present = os.path.join(tmp, "opt")
             if installed:
@@ -129,10 +169,11 @@ class TestLifelineAndSetup(unittest.TestCase):
             return sorted(os.listdir(dest))
 
     def test_setup_does_not_copy_it_and_removes_an_earlier_copy(self):
-        self.assertEqual(self._copy_loop(installed=False), ["communication.md"])
+        self.assertEqual(self._copy_loop(installed=False), ["git_operations.md"])
 
     def test_setup_copies_it_where_the_desktop_is_installed(self):
-        self.assertEqual(self._copy_loop(installed=True), ["communication.md", "computer_use.md"])
+        self.assertEqual(self._copy_loop(installed=True),
+                         ["computer_use", "computer_use.md", "git_operations.md"])
 
 
 class TestToolAndHelp(unittest.TestCase):

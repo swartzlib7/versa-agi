@@ -5,11 +5,13 @@
 Local data (tasks, memory, workspace) is preserved. Re-provision:
 
 ```bash
-sudo agictl identity provision <agent_name> \
-  --token "<VV_API_TOKEN>" \
+read -rs TOKEN && printf '%s\n' "$TOKEN" | sudo agictl identity provision <agent_name> \
+  --token-stdin \
   --first-name "<First>" --last-name "<Last>" \
-  --language en --country "United States" --voice female
+  --language en --country "United States" --voice female; unset TOKEN
 ```
+
+`read -rs` takes the VersaVoice API token without showing it. Given with `--token-stdin` it is in no command line, so `sudo` does not record it.
 
 The Chief agent is connected as it registers. For any other agent, accept the new connection request in the VersaVoice app afterward.
 
@@ -19,11 +21,15 @@ The Chief agent is connected as it registers. For any other agent, accept the ne
 agictl pkg list
 sudo agictl pkg approve <name>
 agictl pkg install <name>
-sudo agictl pkg deny <name>
+sudo agictl pkg deny <name> --reason "<why>"
 sudo agictl pkg remove <name>
 ```
 
-Or agitop → Settings → System Packages. Or VersaVoice → Versa AGi → Agents → the agent → Packages (Requested / Approved / Denied). With Live Link on, a decision lands within seconds. Otherwise decisions land on the next inbox pulse or **Retrieve Messages & Sync**; **Sync to VV** is the PU schedule when inbox does not run (every hour by default from 3.14.0). If a just-made VV approval has not landed, COA may check `agictl system sync-instance --status` and run the full command **once** — not on a timer.
+- The agent that asked is told your decision once, by a notice in its inbox, and wakes for it. This holds wherever you decide: the command, agitop or the VersaVoice app.
+- `--reason` on `pkg deny` is optional. The agent is given the reason, and `agictl pkg list` shows it in the **Decision** column.
+- `requester_notified: false` in the command's answer means the notice could not be stored, or the package was your own. An approval still reaches the agent in its prompt at its next cycle.
+
+Or agitop → Settings → Packages & Requests. Or VersaVoice → Versa AGi → Agents → the agent → Packages (Requested / Approved / Denied). With Live Link on, a decision lands within seconds. Otherwise decisions land on the next inbox pulse or **Retrieve Messages & Sync**; **Sync to VV** is the PU schedule when inbox does not run (every hour by default from 3.14.0). If a just-made VV approval has not landed, COA may check `agictl system sync-instance --status` and run the full command **once** — not on a timer.
 
 ## Agent not spawning
 
@@ -246,6 +252,43 @@ An agent can attach pictures, text documents, links and files: PDF, Word, Excel,
 Sending files needs Versa AGi 3.9.2 or newer (`agictl --version`). Older versions upload pictures only.
 
 A message is only sent when every attachment it names could be attached, so you do not get "see attached" with nothing there.
+
+## `agictl` stops with "No module named 'caller_identity'" on a server-only install
+
+On an inference-only server, every `agictl` command (`sudo agictl model list` and the others) stops with this error on versions 3.10.5 to 3.16.0: one file `agictl` loads at start was not copied to that kind of install.
+
+Run the update on the server (`sudo versa-agi-update`). Client installs were not affected.
+
+## An email command says the package imap-tools is not installed
+
+The email library needs the Python package `imap-tools`, which setup installs. On a machine that had no network at its last install or update, setup went on without it and printed a warning.
+
+Run `sudo versa-agi-update` with the network up. It installs the package and changes nothing else about your mailboxes.
+
+## Contact Watch tells you nothing
+
+| What you see | Why | What to do |
+|---|---|---|
+| Nothing after it was set up | The first run for a mailbox is quiet: mail that is already there is old | Wait for new mail |
+| No word about first-time senders in the first hours | It first reads the last year of the mailbox to learn who is known, which takes a few runs. First-time senders are then told at the scan times (08:05 and 20:45 unless changed), not at every run | Wait, or ask your Chief Orchestrator Agent for its status |
+| An alert comes late | Outside your day hours (08:00 to 21:00 unless changed) an alert waits for the first run inside them | Ask your Chief Orchestrator Agent to change the hours |
+| No daily summary | It is sent only on a day with mail from people or mail you sent | Nothing |
+| Nothing about a newsletter, a receipt or an address such as `info@` | Those are not counted as people | Ask for that sender to be watched |
+| Nothing at all, for a day or more | The run fails or is not scheduled | Ask your Chief Orchestrator Agent for the status of Contact Watch: the last run, failures in a row, and what waits to be sent. It is told at the first failed run |
+
+A sign-in the mail server refuses fails at once, for example after the mailbox's password was changed. A mail server that cannot be reached counts as failed after three runs in a row. A message that could not be sent goes with a later run, for up to 3 days.
+
+## A PDF prints as plain text
+
+The printer is stored by its network address. That way needs nothing installed, and it prints the text of a PDF only: no pictures, no fonts, no drawn layout.
+
+A PDF prints as it looks through the print service CUPS, with the printer added to it as a queue. An Ubuntu desktop usually has CUPS; a server and WSL do not.
+
+1. Ask your Chief Orchestrator Agent to print PDFs as they look. It requests the package `cups`, and you approve it (above, "System package requests").
+2. Adding the printer to CUPS is an administrator's step. The Chief Orchestrator Agent does it with sudo access switched on (COA Autonomous Mode); switch it off again afterwards.
+3. The agent then stores that queue as the printer.
+
+Other print faults (each line starting further right, a last page that stays in the printer, cut-off lines, wrong letters) are settings of the stored printer: tell the agent what the page looks like and it stores the printer again with the fitting setting.
 
 ## Agent halted
 

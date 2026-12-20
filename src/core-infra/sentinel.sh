@@ -3,7 +3,7 @@
 # Versa AGi — Sentinel
 #
 # ⛔ MANIFEST: Any file path changes MUST be reflected in
-#    design/Versa AGi - System Design.md (Section IX)
+#    design/spec/state/state_paths_permissions.md
 #
 # Reactive file watcher that detects local workspace
 # changes and triggers the Lifeline immediately —

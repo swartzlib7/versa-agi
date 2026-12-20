@@ -27,6 +27,7 @@ from harness.cycle_close import (
     time_limit_summary,
 )
 from harness.heartbeat import Heartbeat
+from harness import agictl_call
 from harness.repeat_guard import RepeatGuard, call_label
 from harness.step_clock import StepClock
 import local_time
@@ -456,21 +457,31 @@ def _run_agictl(args_str: str, timeout: int = AGICTL_TOOL_TIMEOUT_SECONDS, limit
     """Internal helper: execute an agictl command and return output. `limit` replaces the
     agent's tool output limit for this call when it is larger."""
     try:
-        cmd = ["agictl"] + shlex.split(args_str)
+        arguments = shlex.split(args_str)
     except ValueError as ve:
         return f"ERROR parsing command syntax: {ve}. Check quotation marks and escaping."
-    if "call-bridge" in cmd:
+    if "call-bridge" in arguments:
         return ("ERROR: there is no terminal command for placing a call. COA calls the Primary "
                 "User with the agictl_call_pu tool.")
 
     try:
-        result = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+        # Nothing the agent wrote goes on a command line: sudo writes every command
+        # line to the system log. The arguments are handed on standard input.
+        result = agictl_call.run(arguments, timeout=timeout)
         output = result.stdout
-        if result.stderr:
-            output += "\nSTDERR:\n" + result.stderr
+        errors = "\nSTDERR:\n" + result.stderr if result.stderr else ""
         cap = max(TOOL_OUTPUT_LIMIT, limit or 0) if TOOL_OUTPUT_LIMIT > 0 else 0
-        if cap > 0 and len(output) > cap:
-            output = output[:cap] + f"\n\n[OUTPUT TRUNCATED: Exceeded {cap} chars. Refine your query or paginate.]"
+        if cap > 0 and len(output) + len(errors) > cap:
+            # A page reply is shortened in its text, so the fields that say how to
+            # read on arrive (harness/page_fit.py). Anything else is cut.
+            from harness.page_fit import fit
+            fitted = fit(output, cap - len(errors))
+            if fitted is not None:
+                output = fitted + errors
+            else:
+                output = (output + errors)[:cap] + f"\n\n[OUTPUT TRUNCATED: Exceeded {cap} chars. Refine your query or paginate.]"
+        else:
+            output += errors
         return output if output else "Command executed successfully with no output."
     except subprocess.TimeoutExpired:
         return f"ERROR: Command timed out after {timeout} seconds."
@@ -500,6 +511,7 @@ def agictl_system(command: str) -> str:
       - 'system config set key value'
       - 'system workspace-link /path/to/project'
       - 'system sync-instance --status'
+      - 'system links' (the public links of Versa AGi: website, vision page, presentation)
       - 'system live-chat' (is Live Chat on, the listening time, Live Link)
       - 'system live-chat set 15' or 'set off'; 'system live-chat link on' (only when the Primary User asks)
     """
@@ -599,7 +611,7 @@ class TaskInput(BaseModel):
         "'task done 73', 'task cancel 73', 'task snooze 73 10', "
         "'task unfreeze 73' (resume a frozen task assigned to you), "
         "'task unfreeze-all <your_agent_name>' (resume all your frozen tasks), "
-        "'task reminder \"Check deployment\" --category instruction'."
+        "'task reminder \"Call the bank\" --due-date \"2026-05-20 15:00\"' (a reminder needs a time)."
     ))
 
 @tool("agictl_task", args_schema=TaskInput)
@@ -689,6 +701,10 @@ def agictl_cycle(command: str) -> str:
 # 7. PROJECT — Workspace and project management
 # ═══════════════════════════════════════════════════════
 
+# `project skill <id>` prints at most 8,000 characters and a closing line.
+PROJECT_SKILL_TOOL_LIMIT = 12_000
+
+
 class ProjectInput(BaseModel):
     command: str = Field(description=(
         "The full agictl project subcommand. "
@@ -696,7 +712,8 @@ class ProjectInput(BaseModel):
         "'project update 3 --desc \"New description\"', "
         "'project assign 3 --agent charlie', "
         "'project pause 3', 'project resume 3', "
-        "'project archive 3', 'project git-setup'."
+        "'project archive 3', 'project git-setup', "
+        "'project skill 3', 'project scaffold 3'."
     ))
 
 @tool("agictl_project", args_schema=ProjectInput)
@@ -707,12 +724,17 @@ def agictl_project(command: str) -> str:
       - 'project add myapp --desc "Web app" --remote git@github.com:org/repo.git'
       - 'project update 3 --desc "Updated summary"' — update metadata by project id
       - 'project assign 3 --agent charlie' — assign agent to project by id
-      - 'project pause 3' — pause project (skipped by Lifeline)
+      - 'project pause 3' — pause a project (its memory is no longer shown at spawn; its tasks still wake their agents)
       - 'project resume 3' — resume a paused project
       - 'project members 3' — list members for project id
       - 'project git-setup' — configure git identity and SSH keys
+      - 'project skill 3' — the project skill of project 3: how that project is worked (members only)
+      - 'project skill 3 --path' — where that file is
+      - 'project scaffold 3' — write a project's missing documents: _project.yml, the index, the project skill (its lead)
     """
-    return _run_agictl(command)
+    # A project skill is up to 8,000 characters and must arrive whole.
+    whole = PROJECT_SKILL_TOOL_LIMIT if command.strip().startswith("project skill ") else None
+    return _run_agictl(command, limit=whole)
 
 
 # ═══════════════════════════════════════════════════════
@@ -733,7 +755,7 @@ def agictl_connection(command: str) -> str:
       - 'connection list primary-user' — the Primary User's contacts, plus agents:
         kind own_agent (your Primary User's, any machine) and foreign_agent
         ("Agent (PU: Owner)"). Agents are messaged directly, no request.
-      - 'connection list agent' — list your established connections
+      - 'connection list agent' — the contacts you keep memory notes on (it does not show who accepted an invitation)
       - 'connection request UID' — send a connection invitation to a person
     """
     return _run_agictl(command)
@@ -902,7 +924,7 @@ class SearchInput(BaseModel):
         "The full agictl search subcommand to run. "
         "Examples: 'search web \"how to install Node.js 22 on Ubuntu 24.04\" --count 5', "
         "'search read \"https://docs.example.com/guide\"', "
-        "'search read \"https://docs.example.com/guide\" --offset 8000', "
+        "'search read \"https://docs.example.com/guide\" --offset <next_offset>', "
         "'search read \"https://example.com\" --links', 'search status'."
     ))
     query: str = Field(default="", description=(
@@ -932,7 +954,7 @@ def agictl_search(command: str = "", query: str = "", count: int = 5) -> str:
       - 'search web "<query>" --count 5' — find pages: title, URL, snippet
         (a repeat within a few minutes is answered from the last answer, marked "cached": true; add --fresh to ask again)
       - 'search read "<url>"' — the readable text of one page (documentation, articles, references)
-      - 'search read "<url>" --offset 8000' — read on when the reply says truncated (use its next_offset)
+      - 'search read "<url>" --offset <next_offset>' — read on when the reply says truncated: pass the next_offset it gave
       - 'search read "<url>" --links' — also list the page's links
       - 'search status' — which engines answer; use when a search returns nothing
     If 'search read' returns a `hint`, the page needs scripts: read it with the browser tool.
@@ -1003,14 +1025,14 @@ def agictl_browser(command: str) -> str:
     IMPORTANT: Only http:// and https:// URLs are allowed. file:// is blocked.
     Examples:
       - 'browser goto "https://example.com"' — load page and get text content
-      - 'browser goto "https://example.com" --offset 8000' — read on when the reply says truncated (use its next_offset)
+      - 'browser goto "https://example.com" --offset <next_offset>' — read on when the reply says truncated: pass the next_offset it gave
       - 'browser goto "https://example.com" --screenshot' — load + screenshot
       - 'browser click "https://example.com" "button.submit"' — click an element
       - 'browser run "https://example.com/login" --steps \'[{"do":"fill","selector":"#email","value":"me@test.com"},{"do":"click","selector":"button[type=submit]"}]\'' — several steps on one page (fill a form AND send it, sign in). Steps: fill, click, press, select, check, uncheck, wait_for, goto
       - 'browser fill "https://example.com" "#email" "user@test.com"' — fill one field (nothing is submitted; use run to send a form)
       - 'browser screenshot "https://example.com" --full-page' — full-page screenshot
       - 'browser extract "https://example.com" --selector "h1"' — extract text from selector
-      - 'browser extract "https://example.com" --selector "a" --attribute "href"' — extract attribute
+      - 'browser extract "https://example.com" --selector "nav a" --attribute "href"' — that attribute of every element that matches, as a list (for all of a page's links use 'search read "<url>" --links')
     Any command takes --user-agent "<text>" to set the user agent for that call.
     Any command takes --session <name>: the cookies and sign-in it ends with are kept under that name
     and loaded by the next command that names it (without it, every command starts a clean browser).
@@ -1284,7 +1306,7 @@ def _agictl_config_value(key: str) -> dict:
 def _agictl_json(args: list[str], timeout: int = 30):
     """agictl JSON for harness-internal reads (no tool-output cap)."""
     try:
-        proc = subprocess.run(["agictl", *args], capture_output=True, text=True, timeout=timeout)
+        proc = agictl_call.run(args, timeout=timeout)
         return json.loads(proc.stdout)
     except Exception:
         return None
@@ -1500,8 +1522,8 @@ _SKILLS_DIR: str | None = None
 class LoadSkillInput(BaseModel):
     name: str = Field(description=(
         "The skill's file name from your skills list, with or without '.md'. "
-        "Examples: 'task_scheduling', 'cli_reference.md'. "
-        "A file inside a skill's own folder: 'solution_architect/install_template.sh'. "
+        "Examples: 'task_scheduling', 'git_operations.md'. "
+        "A part of a skill, a file in the skill's own folder: 'workspace_housekeeping/REPORT_TEMPLATE'. "
         "A shipped reference document: 'docs/versa_agi_readme.md'."
     ))
 
@@ -1513,7 +1535,7 @@ def agictl_load_skill(name: str) -> str:
     that is cut at your tool output limit and you would act on half a skill.
     Examples:
       - agictl_load_skill(name="task_scheduling")
-      - agictl_load_skill(name="cli_reference")
+      - agictl_load_skill(name="git_operations")
     """
     from harness.skill_loader import read_skill, skills_folder
     return read_skill(name, skills_folder(_SKILLS_DIR))
@@ -1534,8 +1556,7 @@ def _build_view_image_message(
     channels in memory and never re-reads an externally written checkpoint
     mid-run, so an `update_state` injection is invisible to the agent node's
     next turn — the model would answer without ever seeing the image. See
-    "VIEW INJECT / multimodal re-invoke" in System Design § Development
-    Standards.
+    state_harness.md §1.7 (injecting context into a live agent run).
     """
     from model_drivers.registry import resolve_model_driver
 
@@ -1793,9 +1814,7 @@ def _saved_handoff(cycle_id: str) -> str:
     if not cycle_id:
         return ""
     try:
-        proc = subprocess.run(
-            ["agictl", "cycle", "get", cycle_id], capture_output=True, text=True, timeout=15,
-        )
+        proc = agictl_call.run(["cycle", "get", cycle_id], timeout=15)
         # `cycle get` answers {"success": true, "cycle": {...row...}}.
         reply = json.loads(proc.stdout or "{}") or {}
         row = reply.get("cycle") if isinstance(reply.get("cycle"), dict) else reply
@@ -1812,12 +1831,12 @@ def _close_cycle_from_harness(agent_name: str, summary: str, tag: str, handoff: 
     the agent saved earlier this cycle stays. Runs without the listening-window
     flag so the row is closed, not held open for a chat.
     """
-    cmd = ["agictl", "cycle", "end", summary]
-    cmd += ["--handoff", handoff] if handoff else ["--no-handoff"]
-    cmd += ["--agent", agent_name]
+    arguments = ["cycle", "end", summary]
+    arguments += ["--handoff", handoff] if handoff else ["--no-handoff"]
+    arguments += ["--agent", agent_name]
     env = {k: v for k, v in os.environ.items() if k not in ("VERSA_LISTENING", "VERSA_LISTEN_MINUTES")}
     try:
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=15, env=env)
+        proc = agictl_call.run(arguments, timeout=15, env=env)
         if proc.returncode != 0:
             err = (proc.stderr or proc.stdout or "").strip()
             tlog(f"{tag}: cycle finalize returned {proc.returncode}: {err}")
@@ -1856,12 +1875,12 @@ def _finalize_cycle_with_handoff(agent_name: str, summary: str, tag: str, messag
 
 def _write_checkin_line(line: str) -> None:
     """One line on the cycle row's check-in log (state_long_cycles.md §1.6). Best effort."""
-    cmd = ["agictl", "cycle", "checkin", line]
+    arguments = ["cycle", "checkin", line]
     cycle_id = os.environ.get("VERSA_CYCLE_ID", "")
     if cycle_id:
-        cmd += ["--cycle-id", cycle_id]
+        arguments += ["--cycle-id", cycle_id]
     try:
-        subprocess.run(cmd, capture_output=True, text=True, timeout=15)
+        agictl_call.run(arguments, timeout=15)
     except Exception as e:  # noqa: BLE001
         tlog(f"CHECK-IN: line not written — {e}")
 
@@ -1961,14 +1980,16 @@ def main():
     # ── Always-Inject skill blocks (static content) ──
     # Collected first, then inserted BEFORE the LIVE SITUATION sentinel so the
     # static prompt prefix (cache-eligible) includes them — appending after the
-    # per-cycle data would make this content uncacheable (System Design §3.1,
+    # per-cycle data would make this content uncacheable (state_spawn_context.md §1.1,
     # Poise Layout Design Pattern).
     DYNAMIC_BOUNDARY_SENTINEL = "## ── LIVE SITUATION"
     static_skill_blocks = []
 
-    # ── Always-Inject: CLI Reference (agent subset) ──
-    # cli_reference_agent.md — always injected for every agent (token-efficient spawn default).
-    # COA loads full cli_reference.md on demand via agictl_load_skill (see COA block below).
+    # ── Always-Inject: the command card ──
+    # cli_reference_agent.md is the card every agent carries. COA's own card
+    # (cli_reference_coa.md) follows it for COA only. Every other command is in
+    # the skill that owns the work, loaded with agictl_load_skill. The names
+    # here are the ones triage.already_loaded_skill_names() lists.
     cli_ref_injected = False
     if skills_dir:
         cli_ref_path = os.path.join(skills_dir, "cli_reference_agent.md")
@@ -1982,31 +2003,16 @@ def main():
             except Exception as e:
                 tlog(f"CLI REFERENCE (agent): Failed to read — {e}")
 
-    # ── COA: full operator CLI reference (on demand, not auto-injected) ──
     if skills_dir and args.agent == "coa":
-        full_ref_path = os.path.join(skills_dir, "cli_reference.md")
-        if os.path.isfile(full_ref_path):
-            static_skill_blocks.append(
-                "\n\n---\n## ── COA: FULL CLI REFERENCE (load on demand) ──\n"
-                "This spawn includes **cli_reference_agent.md** only. For model catalog, provider CRUD, "
-                "admin commands, and operator-only groups, load the full manual **before** that work:\n"
-                "- tool **`agictl_load_skill`**, argument **`cli_reference`** (it arrives whole)\n"
-                "Sub-agents do not have this file — never reference it to them.\n"
-            )
-            tlog("CLI REFERENCE (full): on-demand via .agent/skills/cli_reference.md")
-
-    # ── Always-Inject: Skill Authoring (COA-exclusive) ──
-    # skill_authoring.md is injected only for COA — sub-agents never see it.
-    if skills_dir and args.agent == "coa":
-        skill_auth_path = os.path.join(skills_dir, "skill_authoring.md")
-        if os.path.isfile(skill_auth_path):
+        coa_ref_path = os.path.join(skills_dir, "cli_reference_coa.md")
+        if os.path.isfile(coa_ref_path):
             try:
-                with open(skill_auth_path, "r") as f:
-                    skill_auth_content = f.read()
-                static_skill_blocks.append(f"\n\n---\n## ── SKILL AUTHORING REFERENCE ──\n\n{skill_auth_content}")
-                tlog(f"SKILL AUTHORING: Injected ({len(skill_auth_content)} chars)")
+                with open(coa_ref_path, "r") as f:
+                    coa_ref_content = f.read()
+                static_skill_blocks.append(f"\n\n---\n## ── TOOL REFERENCE FOR COA: cli_reference_coa.md ──\n\n{coa_ref_content}")
+                tlog(f"CLI REFERENCE (COA): Injected ({len(coa_ref_content)} chars)")
             except Exception as e:
-                tlog(f"SKILL AUTHORING: Failed to read — {e}")
+                tlog(f"CLI REFERENCE (COA): Failed to read — {e}")
 
     # ── Always-Inject: Memory Management (Awareness-First Procedure) ──
     # memory_management.md is mandatory — agents MUST execute the 5-step
@@ -2023,7 +2029,7 @@ def main():
                 tlog(f"MEMORY SKILL: Failed to read — {e}")
 
     # ── Always-Inject: Communication Basic (essential messaging rules) ──
-    # communication_basic.md is a ~2 KB condensed version of the full communication skill.
+    # communication_basic.md holds the rules for every message.
     # Always present — agents must know how to send/receive messages correctly.
     if skills_dir:
         comm_basic_path = os.path.join(skills_dir, "communication_basic.md")
@@ -2174,16 +2180,15 @@ def main():
     cycle_id = os.environ.get("VERSA_CYCLE_ID", "")
     if cycle_id:
         try:
-            import subprocess as _sp
-            cmd = [
-                "agictl", "cycle", "set-routing", cycle_id,
+            routing_arguments = [
+                "cycle", "set-routing", cycle_id,
                 "--assigned-model", args.model,
                 "--execution-model", execution_model,
                 "--routing-mode", routing_mode,
             ]
             if routing_work_modality:
-                cmd.extend(["--work-modality", routing_work_modality])
-            _sp.run(cmd, capture_output=True, text=True, timeout=15)
+                routing_arguments.extend(["--work-modality", routing_work_modality])
+            agictl_call.run(routing_arguments, timeout=15)
             tlog(f"ROUTING: recorded on cycle {cycle_id}")
         except Exception as e:
             tlog(f"ROUTING: cycle set-routing failed — {e}")
@@ -2241,16 +2246,11 @@ def main():
     # Inject skills based on triage classification
     # Filter out always-injected skills — they're not triage-driven.
     skill_content = ""
-    always_injected = {
-        "cli_reference_agent.md",
-        "skill_authoring.md",
-        "memory_management.md",
-        "communication_basic.md",
-        "communication.md",
-    }
-    # Lifeline injects remote_sentinel.md into {FIRST_CONTACT} for this cycle.
+    from harness.triage import already_loaded_skill_names
+    always_injected = already_loaded_skill_names(args.agent)
+    # Lifeline puts the Sentinel first-contact text (config/first_contact_sentinel.md)
+    # into {FIRST_CONTACT} for this cycle, so the home welcome is not offered.
     if os.environ.get("VERSA_FIRST_CONTACT", "").strip().lower() == "sentinel":
-        always_injected.add("remote_sentinel.md")
         if triage_result.skills_to_inject:
             before = list(triage_result.skills_to_inject)
             triage_result.skills_to_inject = [
@@ -2258,19 +2258,21 @@ def main():
             ]
             if before != triage_result.skills_to_inject:
                 tlog("FIRST_CONTACT: dropped self_introduction.md (VERSA_FIRST_CONTACT=sentinel)")
-        tlog("FIRST_CONTACT: remote_sentinel.md treated as already in system prompt")
+        tlog("FIRST_CONTACT: Sentinel first-contact text is in the system prompt")
     skill_mode = getattr(args, 'skill_mode', 'hybrid')
     tlog(f"SKILL MODE: {skill_mode}")
     if skills_dir and triage_result.skills_to_inject:
         triage_result.skills_to_inject = [s for s in triage_result.skills_to_inject if s not in always_injected]
         # ── Override Resolution ──
-        # Before injecting a skill, check if {name}_override.md exists.
-        # If an override exists, inject it instead of the shipped version.
+        # A machine's own replacement of a shipped skill takes its place where it
+        # is active for this agent: not a draft, and in this agent's skills folder
+        # (harness/skill_offer.py; the list of skills to load uses the same test).
+        from harness import skill_offer
+        skill_rows = skill_offer.registry(os.environ.get("AGICTL_AGENTS_DB", "/var/lib/versa-agi/agents.db"))
         resolved_skills = []
         for skill_name in triage_result.skills_to_inject:
             base = skill_name.replace(".md", "")
-            override_path = os.path.join(skills_dir, f"{base}_override.md")
-            if os.path.isfile(override_path):
+            if skill_offer.override_applies(base, skill_rows, skills_dir):
                 resolved_skills.append(f"{base}_override.md")
                 tlog(f"SKILL OVERRIDE: {skill_name} → {base}_override.md")
             else:
@@ -2319,6 +2321,18 @@ def main():
         except Exception as e:
             tlog(f"KNOWLEDGE: collections block skipped — {e}")
 
+    # ── Project skills: how each project this cycle is on is worked — dynamic tail, cache-safe ──
+    # Given in every skill mode: no model chooses it (state_project_skills.md §1.1).
+    try:
+        from harness import project_skill_block
+        from harness.agent_mailbox import load_registry
+        _ps_text, _ps_log = project_skill_block.build(load_registry(args.agent), triage_result.project_id)
+        enhanced_prompt += _ps_text
+        for _ps_line in _ps_log:
+            tlog(f"PROJECT SKILL: {_ps_line}")
+    except Exception as e:
+        tlog(f"PROJECT SKILL: skipped — {e}")
+
     # ── Live Call status + last call (COA, feature on) — dynamic tail, cache-safe ──
     if _LIVE_CALL_GATE is not None and _LIVE_CALL_GATE.settings and _LIVE_CALL_GATE.settings.enabled:
         try:
@@ -2353,7 +2367,7 @@ def main():
             f"{triage_context}\n\n"
             "⚠ TRIAGE/HARNESS GATE (advisory): Low confidence and parallel work not viable — "
             "clarify with the sender (see strategic brief / negative signals), then end this cycle. "
-            "Follow poise and communication skills for how to message.\n\n"
+            "Follow your poise and the communication rules in your prompt for how to message.\n\n"
             f"---\n\n{wake_prompt}"
         )
 
@@ -2542,11 +2556,11 @@ def main():
         if not summary:
             return None
         ids = ",".join(str(getattr(m, "id", "") or "") for m in span if getattr(m, "id", None))
-        proc = subprocess.run(
-            ["agictl", "cycle", "frames", "add", "--thread", args.thread_id or "",
+        proc = agictl_call.run(
+            ["cycle", "frames", "add", "--thread", args.thread_id or "",
              "--start", frame_start, "--end", frame_end, "--ids", ids or "-",
              "--cycle-id", os.environ.get("VERSA_CYCLE_ID", "")],
-            input=summary, capture_output=True, text=True, timeout=20,
+            input=summary, timeout=20,
         )
         try:
             written = _json.loads(proc.stdout or "{}")
@@ -2566,10 +2580,7 @@ def main():
         keep = frame_slots(CONTEXT_WINDOW_CHARS, size)
         extra = live[:-keep] if len(live) > keep else []
         for old in extra:
-            subprocess.run(
-                ["agictl", "cycle", "frames", "roll", "--id", str(old.get("id"))],
-                capture_output=True, text=True, timeout=20,
-            )
+            agictl_call.run(["cycle", "frames", "roll", "--id", str(old.get("id"))], timeout=20)
         return len(extra)
 
     def pre_model_hook(state, for_model=None):
@@ -2606,9 +2617,8 @@ def main():
             if _FRAME_CACHE.get("thread") == thread and "rows" in _FRAME_CACHE:
                 return _FRAME_CACHE["rows"]
             try:
-                proc = subprocess.run(
-                    ["agictl", "cycle", "frames", "list", "--thread", thread, "--harness"],
-                    capture_output=True, text=True, timeout=20,
+                proc = agictl_call.run(
+                    ["cycle", "frames", "list", "--thread", thread, "--harness"], timeout=20,
                 )
                 data = _json.loads(proc.stdout or "[]")
                 rows = data if isinstance(data, list) else []
@@ -2827,10 +2837,9 @@ def main():
                     try:
                         import json as _json
                         from harness.compaction import framed_ids, split_verbatim
-                        _proc = subprocess.run(
-                            ["agictl", "cycle", "frames", "list", "--thread", args.thread_id,
-                             "--harness"],
-                            capture_output=True, text=True, timeout=20,
+                        _proc = agictl_call.run(
+                            ["cycle", "frames", "list", "--thread", args.thread_id, "--harness"],
+                            timeout=20,
                         )
                         _rows = _json.loads(_proc.stdout or "[]")
                         _rows = _rows if isinstance(_rows, list) else []

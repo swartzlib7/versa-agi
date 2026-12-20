@@ -22,6 +22,17 @@ from rich.table import Table
 sys.path.append(os.path.dirname(os.path.dirname(__file__)))
 
 import caller_identity  # noqa: E402
+import arguments_frame  # noqa: E402
+
+# A caller that keeps its arguments off the command line hands them on standard
+# input (arguments_frame.py). They take the command line's place here, before
+# the caller is settled, so every check below sees the real arguments.
+if __name__ == "__main__" and sys.argv[1:] == [arguments_frame.FLAG]:
+    try:
+        sys.argv[1:] = arguments_frame.read(0)
+    except arguments_frame.Malformed as _unread:
+        print(json.dumps({"success": False, "error": str(_unread)}))
+        sys.exit(2)
 
 # Who is asking, taken from sudo's own record, before anything below reads it
 # (the database paths a few lines down, and every guard in this file).
@@ -44,6 +55,8 @@ import system_accounts  # noqa: E402
 import db_connect  # noqa: E402
 import agent_limits  # noqa: E402
 import local_time  # noqa: E402
+import project_docs  # noqa: E402
+import public_links  # noqa: E402
 
 # These modules are only available on full (client/local) installs.
 # Server-only topology deploys a minimal agictl subset (model commands only).
@@ -64,6 +77,8 @@ from identity import provision_identity, further_agent_last_name, rename_further
 from comms import fetch_inbox, send_message, mark_message_processed, build_attachments
 import message_attachments
 import message_language
+import business_admin_sign_in
+import caller_script
 from model_hf_ingest import (
     CLASS_VLM,
     HfIngestError,
@@ -273,7 +288,7 @@ def _product_version(default: str = "unknown") -> str:
 
 @click.group()
 @click.version_option(
-    version=_product_version(),
+    _product_version(), "--version", "-V",   # -V as the launcher scripts answer it
     prog_name="agictl",
     message="%(prog)s %(version)s",
 )
@@ -526,6 +541,26 @@ def system_config_set_ini(section, key, value):
         if not ok:
             json_response(False, error=err)
             sys.exit(1)
+    elif section_l == business_admin_sign_in.SECTION and key_l == business_admin_sign_in.KEY:
+        # The address of Versa - Business Admin: what every agent's script gets as VBA_URL.
+        kind, who = business_admin_sign_in.caller(os.environ, os.geteuid(), agents_db)
+        if kind == "other" or (kind == "agent" and who != agent_paths.COA):
+            json_response(False, error="The address of Business Admin is stored by COA, or by "
+                                       "the Primary User with sudo.")
+            sys.exit(1)
+        value_s = business_admin_sign_in.clean_address(value_s)
+        err = business_admin_sign_in.address_error(value_s) if value_s else ""
+        if err:
+            json_response(False, error=err)
+            sys.exit(1)
+        section, key, value = section_l, key_l, value_s
+        # An install whose settings file is older than the setting: the section is added,
+        # so the value is stored and not dropped.
+        with open(ini_path, encoding="utf-8") as fh:
+            has_section = any(line.strip() == f"[{section}]" for line in fh)
+        if not has_section:
+            with open(ini_path, "a", encoding="utf-8") as fh:
+                fh.write(f"\n[{section}]\n{key}=\n")
 
     try:
         _update_ini_key(ini_path, section, key, value)
@@ -887,14 +922,63 @@ def _set_balance_key(key_type: str, value: str) -> None:
                   note=note or f"{name} management key saved. Credit left: {pb.money(balance)}.")
 
 
+def _set_business_admin_sign_in(value, from_stdin, email, for_agent):
+    """`system set-key business_admin`: store or remove an agent's own sign-in
+    to Versa - Business Admin. Never prints the password."""
+    signin = business_admin_sign_in
+
+    def refuse(text):
+        json_response(False, error=text)
+        sys.exit(1)
+
+    # Arguments that came on standard input were never on a command line
+    # (arguments_frame.py): the password may then be the argument itself.
+    in_hand = (value is not None and not from_stdin and arguments_frame.handed()
+               and value.strip().lower() != signin.OFF)
+    if value is not None and not in_hand and (from_stdin or value.strip().lower() != signin.OFF):
+        refuse("The password is never an argument: a command line is recorded. Send it as one "
+               "line on standard input: agictl system set-key business_admin --email <address> "
+               "--stdin. To remove the sign-in: agictl system set-key business_admin off")
+    if value is None and not from_stdin:
+        refuse("Send the password as one line on standard input: agictl system set-key "
+               "business_admin --email <address> --stdin")
+    try:
+        kind, own = signin.caller(os.environ, os.geteuid(), agents_db)
+        name = signin.target(kind, own, for_agent, agents_db)
+        if in_hand:
+            password = value
+        elif value is not None:
+            password = signin.OFF
+        else:
+            # One line, without its line end. Nothing else is cut: a space can be part of it.
+            password = sys.stdin.readline().rstrip("\r\n")
+        if password.strip().lower() == signin.OFF:
+            had = signin.remove(name)
+            json_response(True, key_type="business_admin", agent=name, key_set=False,
+                          note="The Business Admin sign-in was removed." if had
+                          else "No Business Admin sign-in was stored.")
+            return
+        signin.write(name, (email or "").strip(), password)
+    except signin.Refused as exc:
+        refuse(str(exc))
+    json_response(True, key_type="business_admin", agent=name, email=(email or "").strip(),
+                  key_set=True, password_set=True,
+                  note="Stored. A script run with agictl execute gets VBA_EMAIL and VBA_PASSWORD "
+                       "from the next run on. The address is the setting [business_admin] url.")
+
+
 @system.command("set-key", hidden=True)
 @click.argument("key_type", type=click.Choice(
     ["gemini", "versavoice", "xai", "openai", "anthropic", "openrouter", "brave_search", "exa",
-     "openrouter_management", "xai_management", "huggingface"]))
+     "openrouter_management", "xai_management", "huggingface", "business_admin"]))
 @click.argument("value", required=False, default=None)
 @click.option("--stdin", "from_stdin", is_flag=True,
               help="Read the value from standard input (one line) instead of the command line.")
-def system_set_key(key_type, value, from_stdin):
+@click.option("--email", default=None,
+              help="business_admin only: the address of the agent's own Business Admin account.")
+@click.option("--agent", "for_agent", default=None,
+              help="business_admin only: the agent whose sign-in it is (COA or root; default: the caller).")
+def system_set_key(key_type, value, from_stdin, email, for_agent):
     """Update an API key/token and propagate to all locations. Requires root.
 
     The value is the second argument, or one line on standard input with
@@ -920,10 +1004,23 @@ def system_set_key(key_type, value, from_stdin):
       huggingface - Hugging Face token for model downloads → setup.ini [local_ai]
                    hf_token. Checked with Hugging Face first; every download uses it
                    from then on. `off` removes it (state_coa_first_login.md COA-MDL-11)
+      business_admin - An agent's own sign-in to Versa - Business Admin → that agent's
+                   key file (watchdog 600), handed to the scripts it runs with
+                   `agictl execute` as VBA_EMAIL and VBA_PASSWORD. No root needed: an
+                   agent stores its own, COA also a subagent's (--agent), root any
+                   agent's. The password is one line on standard input (--stdin) and
+                   never an argument. `off` removes the sign-in
     """
     import glob
     import re
     import configparser
+
+    if key_type == "business_admin":
+        _set_business_admin_sign_in(value, from_stdin, email, for_agent)
+        return
+    if email is not None or for_agent is not None:
+        json_response(False, error="--email and --agent belong to the key type business_admin only.")
+        sys.exit(1)
 
     if os.geteuid() != 0:
         json_response(False, error="system set-key requires root. Use: sudo agictl system set-key ...")
@@ -1190,7 +1287,7 @@ def system_set_key(key_type, value, from_stdin):
             try:
                 with open(provider_keys_env, "w") as f:
                     f.write(f"{env_var}={value}\n")
-                    f.write("OR_SITE_URL=https://versa-agi.com\n")
+                    f.write(f"OR_SITE_URL={public_links.WEBSITE}\n")
                     f.write("OR_APP_NAME=Versa AGi\n")
                 _ensure_provider_keys_env_permissions(provider_keys_env)
                 updated_files.append(provider_keys_env)
@@ -1199,7 +1296,7 @@ def system_set_key(key_type, value, from_stdin):
 
         if os.path.isfile(provider_keys_env):
             for attr_kv in (
-                ("OR_SITE_URL", "https://versa-agi.com"),
+                ("OR_SITE_URL", public_links.WEBSITE),
                 ("OR_APP_NAME", "Versa AGi"),
             ):
                 attr, attr_val = attr_kv
@@ -1506,6 +1603,16 @@ def system_live_chat_link(switch):
     json_response(True, was_enabled=before, **_live_chat_state(),
                   applies="The link service follows within a minute. Until it reports, "
                           "live_link.state still shows the earlier state.")
+
+
+@system.command("links")
+def system_links():
+    """The public links of Versa AGi: the website, the vision page, the presentation.
+
+    The one place they are held is public_links.py. A link in a message comes
+    from here, never from memory.
+    """
+    json_response(True, **public_links.as_dict())
 
 
 @system.command("lifeline")
@@ -2005,11 +2112,11 @@ def _collect_instance_payload():
 
 
 def _vv_registry_rows():
-    """(name, status, inactive, protected) of every agent; the system's own row is not one."""
+    """(name, status, inactive, protected, can_message_connections) of every agent; the system's own row is not one."""
     conn = db_connect.connect_compat(_get_agents_db_path(), timeout=5)
     try:
         return [tuple(row) for row in conn.execute(
-            "SELECT name, status, inactive, protected FROM agents WHERE name != ? ORDER BY id",
+            "SELECT name, status, inactive, protected, can_message_connections FROM agents WHERE name != ? ORDER BY id",
             (agent_paths.SYSTEM_ROW,))]
     finally:
         conn.close()
@@ -2179,7 +2286,7 @@ def _vv_apply_app_requests_as_root(encoded, token):
     requests_open = answer.get("requests") or []
     if not requests_open:
         return {}
-    agents = {name: {"protected": bool(protected)} for name, _, _, protected in _vv_registry_rows()}
+    agents = {row[0]: {"protected": bool(row[3])} for row in _vv_registry_rows()}
     done_path = os.path.join(os.path.dirname(os.path.abspath(tasks_db)), vv_requests.DONE_FILE)
     counts = {}
     for result in vv_requests.apply(requests_open, agents, _vv_run_request_command, done_path,
@@ -2333,8 +2440,45 @@ def _apply_remote_package_decision(name, status):
             (name,),
         )
     conn.commit()
+    if status in ("approved", "denied"):
+        _package_decided(conn, name, status)
     conn.close()
     return status
+
+
+def _package_decided(conn, name, status, reason=""):
+    """After a package decision is stored: keep the reason, tell the agent that asked, once.
+
+    `conn` is the open agents database. Returns True when the notice is stored.
+    Nothing here can fail the decision. An approval that was told is marked
+    (`notified_at`), so the line in the agent's prompt does not say it again.
+    """
+    from agictl import decision_notices
+    reason = decision_notices.clean_reason(reason)
+    try:
+        # The column is newer than the table: a table that lacks it keeps no reason.
+        conn.execute("UPDATE system_packages SET decision_reason=? WHERE name=?",
+                     ((reason or None) if status == "denied" else None, name))
+        conn.commit()
+    except sqlite3.Error:
+        pass
+    try:
+        row = conn.execute("SELECT requested_by FROM system_packages WHERE name=?", (name,)).fetchone()
+        requester = ((row[0] if row else "") or "").strip().lower()
+        if not requester or requester == agent_paths.SYSTEM_ROW:
+            return False
+        if not conn.execute("SELECT 1 FROM agents WHERE name=?", (requester,)).fetchone():
+            return False  # the Primary User's own package ('pu'), or an agent that is gone
+        text = (decision_notices.package_approved(name) if status == "approved"
+                else decision_notices.package_denied(name, reason))
+        if not decision_notices.deliver(messages_db, requester, text):
+            return False
+        if status == "approved":
+            conn.execute("UPDATE system_packages SET notified_at=datetime('now') WHERE name=?", (name,))
+            conn.commit()
+        return True
+    except sqlite3.Error:
+        return False
 
 
 # The outcomes the VersaVoice API and app know (state_long_cycles.md §1.8).
@@ -8738,7 +8882,7 @@ def remove_agent_files(name, os_user):
 
 
 def _ensure_agents_folders():
-    """The three folders that hold further agents' files, as setup makes them (System Design §IX.2).
+    """The three folders that hold further agents' files, as setup makes them (state_paths_permissions.md §1.3).
 
     Setup makes them; this is for an install where an agent is approved before setup has run again.
     Root only: called from `agent approve`.
@@ -8761,8 +8905,8 @@ def agent_add(name, role):
     """Register a new sub-agent in the database (metadata only).
 
     Creates a pending agent record (inactive=1, status=pending_approval).
-    The Primary User must approve via the agitop dashboard to provision
-    the OS user, home directory, and activate the agent for spawning.
+    The Primary User approves it in the VersaVoice app or in agitop; the
+    approval makes the OS user and the home and sets the agent active.
     """
     name = name.lower()
     problem = agent_name_problem(name)
@@ -8774,14 +8918,15 @@ def agent_add(name, role):
     try:
         conn = db_connect.connect_compat(agents_db, timeout=5)
         conn.row_factory = sqlite3.Row
-        # Guard: block creation if any inactive agent is pending approval
+        # One approval is open at a time. A subagent that is deactivated,
+        # stopped or waiting for removal does not block a new one.
         pending = conn.execute(
-            "SELECT name FROM agents WHERE inactive=1 AND protected=0"
+            "SELECT name FROM agents WHERE status='pending_approval' AND protected=0"
         ).fetchone()
-        if pending:
+        if pending and pending["name"] != name:
             conn.close()
             json_response(False, error=f"Agent creation blocked: '{pending['name']}' is still pending approval. "
-                          "Wait for the Primary User to approve or remove it before creating another agent.")
+                          "Wait for the Primary User to approve it before you add another subagent.")
             sys.exit(1)
         # Check if agent already exists (idempotent)
         existing = conn.execute("SELECT * FROM agents WHERE name=?", (name,)).fetchone()
@@ -8873,8 +9018,8 @@ def agent_add(name, role):
         if role_model:
             result_data["model"] = role_model
         json_response(True, **result_data,
-                      note="Agent registered. The Primary User must approve via the agitop dashboard "
-                           "to provision the OS user and activate for spawning.")
+                      note="Agent registered. It has no account yet: the Primary User approves it "
+                           "in the VersaVoice app or in agitop. Lifeline tells COA when they have.")
     except Exception as e:
         json_response(False, error=str(e))
         sys.exit(1)
@@ -8917,6 +9062,91 @@ def agent_list_roles():
         print(json.dumps({"error": f"No role templates found in {ROLES_DIR}"}))
 
 
+def _tell_coa(text):
+    """One notice from Lifeline in COA's inbox. True when it is stored."""
+    from agictl import decision_notices
+    return decision_notices.deliver(messages_db, agent_paths.COA, text)
+
+
+def _seed_housekeeping(names):
+    """Make the monthly housekeeping task for each agent named that has none.
+
+    Returns {name: (task_id, made)}. The first run is the first Friday of
+    next month, 03:00 in the machine's own time.
+    """
+    from agictl import housekeeping_task
+    due_utc = local_time.typed_to_store(housekeeping_task.first_run(housekeeping_task.today_local()))
+    result = {}
+    conn = db_connect.connect_compat(tasks_db, timeout=5)
+    try:
+        for agent_name in names:
+            result[agent_name] = housekeeping_task.seed(
+                conn, agent_name, is_coa=(agent_name == agent_paths.COA), due_utc=due_utc)
+        conn.commit()
+    finally:
+        conn.close()
+    return result
+
+
+def _after_subagent_approved(name, role_label):
+    """What follows a first approval: the subagent's housekeeping task, and COA is told once.
+
+    Neither can fail the approval. Returns (housekeeping_task_id or None, coa_notified).
+    """
+    from agictl import decision_notices
+    task_id = None
+    try:
+        task_id = _seed_housekeeping([name])[name][0]
+    except Exception:
+        task_id = None
+    return task_id, _tell_coa(decision_notices.subagent_approved(name, role_label, task_id))
+
+
+def _refuse_unless_primary_user(what: str, coa_may: bool = True) -> None:
+    """Stop here unless the Primary User asks, or COA when `coa_may`.
+
+    PERM-D1 (state_agent_account_permissions.md): the Primary User is root,
+    agitop, or a request from the VersaVoice app applied by the system. The
+    caller is the account sudo names, looked up in agents.db; a name the
+    caller passes is not asked. That COA asks only on the Primary User's word,
+    or at once in an emergency, is her rule (coa_poise.md, agent_management):
+    the code cannot tell why she asks.
+    """
+    from agictl import script_agent
+    kind, who = script_agent.caller(os.environ, agents_db)
+    if kind == "system" or (coa_may and kind == "agent" and who == agent_paths.COA):
+        return
+    allowed = "COA or the Primary User" if coa_may else "the Primary User"
+    json_response(False, error=f"Permission denied: only {allowed} can {what}.")
+    sys.exit(1)
+
+
+def _comms_refused(caller: str, what: str, contact_uid: str | None = None, sponsor_uid: str = "") -> str:
+    """Why `caller` may not write to a contact or invite one; "" when it may.
+
+    A subagent does so only with External Comms on (`can_message_connections`);
+    COA and the other protected agents always may, and anyone may write to the
+    Primary User. SEC-TD-13: when the setting cannot be read (the database is
+    locked, missing or unreadable) the answer is no, never yes.
+    """
+    if contact_uid is not None and sponsor_uid and contact_uid == sponsor_uid:
+        return ""
+    try:
+        conn = db_connect.connect_compat(agents_db, timeout=5)
+        try:
+            row = conn.execute(
+                "SELECT protected, can_message_connections FROM agents WHERE name=?", (caller,)
+            ).fetchone()
+        finally:
+            conn.close()
+    except Exception as e:
+        return (f"{what} External comms could not be checked ({e}). Nothing was sent. "
+                "Try again in a few minutes; if it keeps failing, report it to the COA.")
+    if row and not row[0] and not row[1]:
+        return f"{what} External comms not enabled. Do not retry — report this to the COA for activation."
+    return ""
+
+
 @agent.command("approve", hidden=True)
 @click.argument("name")
 @click.option("--force", is_flag=True, help="Provision again an agent whose account, home and data folder are already there and are its own.")
@@ -8925,7 +9155,9 @@ def agent_approve(name, force):
 
     This command requires root privileges (useradd). It is called by the
     agitop dashboard's 'Approve & Provision' button, NOT by agents directly.
+    The Primary User's alone: COA registers a subagent, it does not approve one (PERM-D1).
     """
+    _refuse_unless_primary_user("approve an agent", coa_may=False)
     import shutil
     name = name.lower()
     os_user = f"agi-{name}"  # OS user gets agi- prefix; DB name is the social name
@@ -8940,6 +9172,7 @@ def agent_approve(name, force):
         if row["inactive"] == 0 and not force:
             json_response(True, agent=name, note="Already active")
             return
+        first_approval = (row["status"] or "") == "pending_approval"
 
         role_label = row["role"] or "Custom Agent"
         reverse_roles = {v: k for k, v in ROLE_LABELS.items()}
@@ -9121,7 +9354,8 @@ def agent_approve(name, force):
         coa_env_path = "/etc/versa-agi/coa.env"
         agent_env_path = agent_paths.env_file(name)
         if os.path.exists(coa_env_path):
-            shutil.copy2(coa_env_path, agent_env_path)
+            # COA's own Business Admin sign-in stays with COA.
+            business_admin_sign_in.copy_without_sign_in(coa_env_path, agent_env_path)
             subprocess.run(["chown", system_accounts.owned_by_watchdog(), agent_env_path], check=False)
             subprocess.run(["chmod", "600", agent_env_path], check=False)
 
@@ -9251,6 +9485,10 @@ def agent_approve(name, force):
                              wake_guidance="The first VersaVoice message sent to this agent "
                                            "will trigger their first wake cycle.",
                              ssh_public_key=ssh_public_key)
+        if first_approval:
+            housekeeping_id, coa_notified = _after_subagent_approved(name, role_label)
+            result_kwargs["housekeeping_task_id"] = housekeeping_id
+            result_kwargs["coa_notified"] = coa_notified
         if duties_is_default:
             result_kwargs["duties_warning"] = (
                 f"duties.md is still the default template. Use 'sudo agictl agent set-duties {name} <file>' "
@@ -9264,7 +9502,11 @@ def agent_approve(name, force):
 @agent.command("activate")
 @click.argument("name")
 def agent_activate(name):
-    """Set inactive=0 and clear circuit breaker if tripped. Also unfreezes tasks."""
+    """Set inactive=0 and clear circuit breaker if tripped. Also unfreezes tasks.
+
+    COA or the Primary User only (PERM-D1).
+    """
+    _refuse_unless_primary_user("activate an agent")
     name = name.lower()
     try:
         conn = db_connect.connect_compat(agents_db, timeout=5)
@@ -9273,6 +9515,12 @@ def agent_activate(name):
         if not row:
             conn.close()
             json_response(False, error=f"Agent '{name}' not found in registry")
+            sys.exit(1)
+
+        if (row["status"] or "") == "pending_approval":
+            conn.close()
+            json_response(False, error=f"'{name}' waits for the Primary User's approval and has no account yet. "
+                                       "It becomes active when they approve it in the VersaVoice app or in agitop.")
             sys.exit(1)
 
         was_circuit_broken = (row["status"] or "") in ("circuit_breaker", "halted")
@@ -9430,6 +9678,71 @@ def _hand_to(path, os_user, group=None, recursive=False):
         subprocess.run(["chgrp", *flag, group, path], check=False, capture_output=True)
 
 
+def _subagent_skills_dir(os_user):
+    """A subagent's own skills folder (its home is its environment root)."""
+    return f"/home/{os_user}/.agent/skills"
+
+
+def _copy_shared_skill(skill_path, os_user):
+    """Copy one skill COA wrote, and its asset folder, into a subagent's skills folder.
+
+    The one copy routine of `agent share-skill` and of the catch-up after a
+    mirror. Returns True when the skill has an asset folder.
+    """
+    basename = os.path.basename(skill_path)
+    skill_name = basename[:-3] if basename.endswith(".md") else basename
+    asset_src = os.path.join(os.path.dirname(skill_path), skill_name)
+    has_assets = os.path.isdir(asset_src)
+
+    skills_dest = _subagent_skills_dir(os_user)
+    if not os.path.isdir(skills_dest):
+        os.makedirs(skills_dest, exist_ok=True)
+        _hand_to(skills_dest, os_user)
+        subprocess.run(["chmod", "775", skills_dest], check=False)
+    dest_file = os.path.join(skills_dest, basename)
+    # Remove existing read-only file before overwriting (440 blocks the copy)
+    _remove_owned(dest_file, os_user)
+    shutil.copy(skill_path, dest_file)
+    # A skill COA wrote is not shipped. Manifest: 664.
+    _hand_to(dest_file, os_user)
+    subprocess.run(["chmod", "664", dest_file], check=False)
+
+    if has_assets:
+        asset_dest = os.path.join(skills_dest, skill_name)
+        _remove_owned(asset_dest, os_user)
+        shutil.copytree(asset_src, asset_dest)
+        _hand_to(asset_dest, os_user, recursive=True)
+        for dirpath, _dirnames, filenames in os.walk(asset_dest):
+            os.chmod(dirpath, 0o2775)
+            for fn in filenames:
+                os.chmod(os.path.join(dirpath, fn), 0o664)
+    return has_assets
+
+
+def _copy_missing_shares(coa_skills_dir, share_names, os_user):
+    """Give a subagent the shared skills it does not have yet. Returns their names.
+
+    Lifeline hands a shared skill out once, to the subagents active at that
+    moment. A subagent approved later is brought level here, after every mirror.
+    Only a missing copy is made: a new text reaches a subagent when COA sets the
+    skill's status to `updated`, never from a file COA is still editing.
+    """
+    copied = []
+    if not coa_skills_dir:
+        return copied
+    skills_dest = _subagent_skills_dir(os_user)
+    for skill_name in share_names:
+        source = os.path.join(coa_skills_dir, f"{skill_name}.md")
+        if os.path.lexists(os.path.join(skills_dest, f"{skill_name}.md")) or not os.path.isfile(source):
+            continue
+        try:
+            _copy_shared_skill(source, os_user)
+            copied.append(skill_name)
+        except OSError:
+            continue
+    return copied
+
+
 def _rsync_skills_to_agent(name, os_user):
     """Mirror shipped system skills to a sub-agent's .agent/skills/ via rsync --delete.
 
@@ -9450,10 +9763,12 @@ def _rsync_skills_to_agent(name, os_user):
             "SELECT name FROM skills WHERE scope='coa_only'"
         ).fetchall()
         keep_share_names = _valid_shared_agent_created_names(conn)
+        coa_skills_dir = _coa_skills_dir(conn)
         conn.close()
     except Exception:
         coa_only_rows = []
         keep_share_names = []
+        coa_skills_dir = None
 
     if not os.path.isdir(agent_root):
         raise RuntimeError(f"Agent workspace not found: {agent_root}")
@@ -9521,11 +9836,14 @@ def _rsync_skills_to_agent(name, os_user):
                 continue
             _remove_skill_dest(os.path.join(skills_dest, item), os_user)
 
+    # A subagent approved after a skill was shared has no copy of it: bring it level.
+    _copy_missing_shares(coa_skills_dir, keep_share_names, os_user)
+
     # rsync -a preserves source ownership (watchdog) — restore dir per §IX.4
     subprocess.run(["chown", f"{os_user}:agi_agents", skills_dest], check=False)
     subprocess.run(["chmod", "775", skills_dest], check=False)
 
-    # Post-rsync: lock shipped only (System Design §IX). Agent-authored stay writable.
+    # Post-rsync: lock shipped only (state_paths_permissions.md §1.6). Agent-authored stay writable.
     deployed = 0
     asset_dirs_deployed = 0
     import glob
@@ -9599,7 +9917,6 @@ def agent_share_skill(skill_path, target_agent):
     Requires root privileges (called via sudo agictl).
     COA uses this to distribute custom-created skills to team members.
     """
-    import shutil
     if not os.path.isfile(skill_path):
         json_response(False, error=f"Skill file not found: {skill_path}")
         sys.exit(1)
@@ -9628,38 +9945,11 @@ def agent_share_skill(skill_path, target_agent):
         sys.exit(1)
 
     results = []
-    skill_name = basename.replace(".md", "")
-    # Check for co-located asset directory next to the skill file
-    asset_src = os.path.join(os.path.dirname(skill_path), skill_name)
-    has_assets = os.path.isdir(asset_src)
-
+    has_assets = False
     for ag in agents:
         agent_name = ag["name"]
         ag_os_user = ag["os_user"] or f"agi-{agent_name}"
-        skills_dest = f"/home/{ag_os_user}/.agent/skills"
-        if not os.path.isdir(skills_dest):
-            os.makedirs(skills_dest, exist_ok=True)
-            _hand_to(skills_dest, ag_os_user)
-            subprocess.run(["chmod", "775", skills_dest], check=False)
-        dest_file = os.path.join(skills_dest, basename)
-        # Remove existing read-only file before overwriting (440 blocks shutil.copy2)
-        _remove_owned(dest_file, ag_os_user)
-        shutil.copy(skill_path, dest_file)
-        # share-skill copies agent_created work — not shipped. Manifest: 664.
-        _hand_to(dest_file, ag_os_user)
-        subprocess.run(["chmod", "664", dest_file], check=False)
-
-        # Copy co-located asset directory if it exists
-        if has_assets:
-            asset_dest = os.path.join(skills_dest, skill_name)
-            _remove_owned(asset_dest, ag_os_user)
-            shutil.copytree(asset_src, asset_dest)
-            _hand_to(asset_dest, ag_os_user, recursive=True)
-            for dirpath, _dirnames, filenames in os.walk(asset_dest):
-                os.chmod(dirpath, 0o2775)
-                for fn in filenames:
-                    os.chmod(os.path.join(dirpath, fn), 0o664)
-
+        has_assets = _copy_shared_skill(skill_path, ag_os_user)
         results.append(agent_name)
 
     json_response(True, skill=basename, deployed_to=results, count=len(results), has_assets=has_assets)
@@ -9680,13 +9970,18 @@ def agent_set_duties(name, duties_file):
     try:
         conn = db_connect.connect_compat(agents_db, timeout=5)
         conn.row_factory = sqlite3.Row
-        row = conn.execute("SELECT name, os_user, protected FROM agents WHERE name=?", (name,)).fetchone()
+        row = conn.execute("SELECT name, os_user, protected, status FROM agents WHERE name=?", (name,)).fetchone()
         conn.close()
         if not row:
             json_response(False, error=f"Agent '{name}' not found")
             sys.exit(1)
         if row["protected"] == 1:
             json_response(False, error=f"Cannot set duties for protected agent '{name}'")
+            sys.exit(1)
+        if (row["status"] or "") == "pending_approval":
+            # The data folder is made at approval, and one that is already there blocks it.
+            json_response(False, error=f"'{name}' is not approved yet. "
+                                       "Set its duties after the Primary User has approved it.")
             sys.exit(1)
         os_user = row["os_user"] or f"agi-{name}"
         agent_data_dir = agent_paths.state_dir(name)
@@ -9707,7 +10002,11 @@ def agent_set_duties(name, duties_file):
 @agent.command("deactivate")
 @click.argument("name")
 def agent_deactivate(name):
-    """Set inactive=1. Blocked for protected agents (coa/watchdog)."""
+    """Set inactive=1. Blocked for protected agents (coa/watchdog).
+
+    COA or the Primary User only (PERM-D1).
+    """
+    _refuse_unless_primary_user("deactivate an agent")
     name = name.lower()
     try:
         conn = db_connect.connect_compat(agents_db, timeout=5)
@@ -9888,8 +10187,8 @@ def agent_kill(name):
 def agent_request_remove(name, reason):
     """Request removal of a sub-agent. Sets status to 'removal_requested' and deactivates.
 
-    This is the COA-level command — no root required. The Primary User must
-    confirm the removal via the agitop dashboard before the agent is purged.
+    This is the COA-level command — no root required. The Primary User
+    confirms the removal in the VersaVoice app or in agitop before the agent is purged.
     """
     name = name.lower()
     try:
@@ -9932,7 +10231,7 @@ def agent_request_remove(name, reason):
                     notify_text = f"Agent '{name}' has been flagged for removal."
                     if reason:
                         notify_text += f" Reason: {reason}"
-                    notify_text += " Please confirm via the dashboard."
+                    notify_text += " Confirm it in the VersaVoice app or in agitop."
                     send_message(token, sub_id, sponsor_uid, notify_text, "typed", msg_db)
                 except Exception:
                     pass  # Non-fatal — PU will see it in agitop anyway
@@ -10061,6 +10360,12 @@ def agent_confirm_remove(name):
         result["files_removed"] = files_removed
         if files_left:
             result["files_left"] = files_left
+        from agictl import decision_notices
+        if (row["status"] or "") == "pending_approval":
+            notice = decision_notices.registration_declined(name)
+        else:
+            notice = decision_notices.removal_confirmed(name, archived=bool(archive_path))
+        result["coa_notified"] = _tell_coa(notice)
         json_response(True, **result)
     except Exception as e:
         json_response(False, error=str(e))
@@ -10090,7 +10395,12 @@ def agent_cancel_remove(name):
         )
         conn.commit()
         conn.close()
-        json_response(True, agent=name, status="idle", message="Removal cancelled — agent reactivated")
+        reply = dict(agent=name, status="idle", message="Removal cancelled — agent reactivated")
+        if not os.environ.get("AGICTL_AGENT_USER", ""):
+            # The Primary User took it back (agitop, or the VersaVoice app): COA is told.
+            from agictl import decision_notices
+            reply["coa_notified"] = _tell_coa(decision_notices.removal_cancelled(name))
+        json_response(True, **reply)
     except Exception as e:
         json_response(False, error=str(e))
         sys.exit(1)
@@ -10149,8 +10459,9 @@ def agent_set_timeout(name, minutes):
 
 @agent.command("set-model")
 @click.argument("name")
-@click.argument("model")
-@click.option("--clear", "clear_model", is_flag=True, help="Clear model assignment (use system default)")
+@click.argument("model", required=False, default=None)
+@click.option("--clear", "clear_model", is_flag=True,
+              help="Given in place of the model: clear the assignment (use the system default)")
 @click.option("--source", "source", default="", hidden=True,
               help="What asked for it (agitop's COA Setup passes its name); written to the log.")
 def agent_set_model(name, model, clear_model, source):
@@ -10161,6 +10472,9 @@ def agent_set_model(name, model, clear_model, source):
     a `[MODEL]` line: agent, old model, new model, who, and through what.
     """
     name = name.lower()
+    if clear_model and model:
+        json_response(False, error="Give a model or --clear, not both.")
+        sys.exit(1)
     new_model = None if clear_model else model
     if not clear_model and not new_model:
         json_response(False, error="Model argument required (or pass --clear)")
@@ -10247,13 +10561,17 @@ def agent_set_model(name, model, clear_model, source):
 
 @agent.command("toggle-comms")
 @click.argument("name")
-def agent_toggle_comms(name):
-    """Toggle external comms (can_message_connections) for a sub-agent.
+@click.option("--on", "state", flag_value="on", default=None, help="Switch external comms on.")
+@click.option("--off", "state", flag_value="off", help="Switch external comms off.")
+def agent_toggle_comms(name, state):
+    """Switch external comms (can_message_connections) of a sub-agent on or off.
 
-    Dashboard/Primary User only — controls whether the agent can send
-    connection requests and messages to non-sponsor VersaVoice contacts.
-    Protected agents (COA, watchdog) are always enabled.
+    Controls whether the agent can send connection requests and messages to
+    VersaVoice contacts other than the Primary User. Protected agents (COA,
+    watchdog) always have them. COA or the Primary User only (PERM-D1).
+    --on or --off sets the value; with neither it flips.
     """
+    _refuse_unless_primary_user("switch an agent's external comms")
     name = name.lower()
     try:
         conn = db_connect.connect_compat(agents_db, timeout=5)
@@ -10267,7 +10585,10 @@ def agent_toggle_comms(name):
             conn.close()
             json_response(False, error=f"Protected agent '{name}' always has comms enabled")
             return
-        new_val = 0 if row["can_message_connections"] else 1
+        if state is None:
+            new_val = 0 if row["can_message_connections"] else 1
+        else:
+            new_val = 1 if state == "on" else 0
         conn.execute("UPDATE agents SET can_message_connections=?, updated_at=datetime('now') WHERE name=?",
                      (new_val, name))
         conn.commit()
@@ -10493,6 +10814,32 @@ def _assert_can_manage_task_row(task_row: dict) -> None:
         sys.exit(1)
 
 
+def _script_task_guard(task_id: int, *, new_assignee=None, new_kind=None, script_fields=False):
+    """Refuse a change of a Script Task by a caller that may not make it.
+
+    A script runs as the account of its task's agent. So a Script Task is
+    changed by its own agent, by COA or by the Primary User, and it is given
+    only to an agent. A task that is no Script Task before or after the
+    change, and gets no script field, is not looked at.
+    """
+    existing = tasks_reader.get_task(task_id)
+    if not existing:
+        return
+    kind_before = existing.get("task_kind") or "standard"
+    kind_after = new_kind or kind_before
+    if "script" not in (kind_before, kind_after) and not script_fields:
+        return
+    from agictl import script_agent
+    before = (existing.get("assigned_to") or "").strip().lower()
+    after = before if new_assignee is None else (new_assignee or "").strip().lower()
+    problem = script_agent.manage_problem(script_agent.caller(os.environ, agents_db), before, after, task_id)
+    if not problem and kind_after == "script" and (after != before or kind_before != "script"):
+        problem = script_agent.assignee_problem(after, agents_db)
+    if problem:
+        json_response(False, error=problem)
+        sys.exit(1)
+
+
 @cli.group()
 def task():
     """Agent task queue management."""
@@ -10622,7 +10969,7 @@ def task_progress(task_id, note, last_n):
 @click.option("--priority", default="normal", type=click.Choice(["low", "normal", "high", "urgent"]))
 @click.option("--assignee", default=None, help="Agent assigned to the task (defaults to the current agent, resolved from VERSA_AGENT_NAME or the agent config)")
 @click.option("--project", default=None, type=int, help="Project ID to link the task to")
-@click.option("--callback", default=None, type=click.Choice(["notify_sponsor", "notify_connection", "await_reply", "check_connection", "none"]))
+@click.option("--callback", default=None, help="check_connection or none. notify_sponsor, notify_connection and await_reply were taken out: nothing acted on them")
 @click.option("--source-msg", default=None, type=int, help="Source message ID")
 @click.option("--requested-by", default=None, help="UID of who originated the request")
 @click.option("--due-date", default=None,
@@ -10647,6 +10994,17 @@ def task_add(title, desc, priority, assignee, project, callback, source_msg, req
     # canonical resolver) rather than a hardcoded 'coa'.
     if assignee is None:
         assignee = os.environ.get("VERSA_AGENT_NAME") or get_agent_name()
+    # Three values of --callback were stored and read by nothing, so an agent that
+    # used one believed a message would be sent. They are refused, with what to do
+    # (state_agictl_commands.md §1.6.1). Tasks stored with one are left as they are.
+    if callback in ("notify_sponsor", "notify_connection", "await_reply"):
+        json_response(False, error=(f"--callback {callback} is no longer an option: nothing ever acted on it. "
+                                    "Add the task without --callback, and send the message yourself "
+                                    "(agictl message send) when the task closes."))
+        sys.exit(1)
+    if callback not in (None, "check_connection", "none"):
+        json_response(False, error="--callback takes check_connection or none")
+        sys.exit(1)
     # Tasks default to 'planned' status — due_date is mandatory
     if not due_date:
         json_response(False, error="--due-date is required for planned tasks")
@@ -10669,6 +11027,14 @@ def task_add(title, desc, priority, assignee, project, callback, source_msg, req
         if not script_path:
             json_response(False, error="--script-path is required with --script-task")
             sys.exit(1)
+        # The script runs as the account of the task's agent. So there must be one,
+        # and the task is added by that agent, by COA or by the Primary User.
+        from agictl import script_agent
+        problem = (script_agent.assignee_problem(assignee, agents_db)
+                   or script_agent.manage_problem(script_agent.caller(os.environ, agents_db), None, assignee))
+        if problem:
+            json_response(False, error=problem)
+            sys.exit(1)
     else:
         # Project is mandatory for standard tasks
         if project is None:
@@ -10680,7 +11046,10 @@ def task_add(title, desc, priority, assignee, project, callback, source_msg, req
         task_kind = "script" if script_task else ("utility" if utility_task else "standard")
         is_special = utility_task or script_task
         start_alert = 1 if utility_start_alert else 0
-        stop_alert = 1 if utility_stop_alert else (1 if is_special else 0)
+        # The end message to the Primary User is on for a task that runs once. A script
+        # that repeats would send one at every run, so there it is on only when asked for.
+        repeating_script = bool(script_task and script_interval and script_interval > 0)
+        stop_alert = 1 if utility_stop_alert else (1 if is_special and not repeating_script else 0)
         c.execute(
             "INSERT INTO tasks (title, description, priority, assigned_to, project_id, callback_action, "
             "source_message_id, requested_by, due_date, task_kind, utility_model_id, utility_input_files, "
@@ -10699,10 +11068,11 @@ def task_add(title, desc, priority, assignee, project, callback, source_msg, req
         task_id = c.lastrowid
         conn.commit()
         conn.close()
-        json_response(True, task_id=task_id, title=title, priority=priority, assigned_to=assignee,
-                      project_id=project, due_date=local_time.show(due_date), task_kind=task_kind,
-                      utility_model_id=utility_model if utility_task else None,
-                      script_path=script_path if script_task else None)
+        reply = dict(task_id=task_id, title=title, priority=priority, assigned_to=assignee,
+                     project_id=project, due_date=local_time.show(due_date), task_kind=task_kind,
+                     utility_model_id=utility_model if utility_task else None,
+                     script_path=script_path if script_task else None)
+        json_response(True, **reply)
     except Exception as e:
         json_response(False, error=str(e))
         sys.exit(1)
@@ -10716,10 +11086,16 @@ def task_run_due_scripts(agent_name, agent_workspace):
     Deterministic — runs a .sh from AGi-Tools as the owning agent, captures the
     return code, and drives done/blocked + rc-based VersaVoice alerts. No LLM,
     no harness, no agent spawn.
+
+    Each script runs as the Linux account of --agent, whoever calls this
+    command. This process (the system account) keeps the lock and the records.
+    A script is started only when its file belongs to that agent, to COA or to
+    root, and no other account can write it.
     """
     from utility_store import list_due_script_tasks
-    from script_runner import ScriptRunError, resolve_agitools_path, run_script_task
+    from script_runner import FILE_CODES, ScriptRunError, resolve_agitools_path, run_script_task
     from agictl.utility_cli import _vv_utility_alert
+    from agictl import decision_notices, run_notices, script_agent
 
     def _queue_script_spawn_wake(spawn_agent: str, task_id: int, title: str, script: str, rc: int) -> None:
         """Queue a lifeline wake for an agent after a successful Script Task."""
@@ -10749,7 +11125,19 @@ def task_run_due_scripts(agent_name, agent_workspace):
         json_response(True, agent=agent_name, count=0, runs=[])
         return
 
+    # The account the scripts run as: the agent's own. One that has none is told
+    # below, task by task, as a script that was not started.
+    refused = None
+    try:
+        runs_as = script_agent.find(agent_name, agents_db)
+    except script_agent.NotStartable as e:
+        runs_as, refused = None, e
+    if runs_as is not None and runs_as.inactive:
+        json_response(False, agent=agent_name, error=script_agent.INACTIVE.format(name=agent_name))
+        return
+
     agitools_root = resolve_agitools_path(tasks_db)
+    owners = script_agent.file_owners(runs_as, agents_db) if runs_as is not None else ()
     results = []
     for t in due:
         tid = t["id"]
@@ -10762,15 +11150,24 @@ def task_run_due_scripts(agent_name, agent_workspace):
             _vv_utility_alert(f"Script task #{tid} started — {title} ({basename}) on {agent_name}")
 
         rc = None
+        timed_out = False
+        not_run = ""
+        file_refused = ""
+        tail = ""
         try:
+            if refused is not None:
+                raise ScriptRunError(refused.code, refused.message)
             result = run_script_task(
                 t.get("script_path"),
                 agitools_root=agitools_root or "",
+                run_as=_run_as_agent(runs_as),
+                owners=owners,
                 parameters=t.get("script_parameters"),
                 task_id=tid,
             )
             rc = result["returncode"]
             success = result["success"]
+            timed_out = bool(result.get("timed_out"))
             tail = result.get("stderr_tail") or result.get("stdout_tail") or ""
             status_word = "ok" if success else ("timeout" if result.get("timed_out") else "FAIL")
             note = f"Script {basename} rc={rc} ({status_word})"
@@ -10784,6 +11181,12 @@ def task_run_due_scripts(agent_name, agent_workspace):
                 results.append({"success": False, "task_id": tid, "code": e.code, "skipped": True})
                 continue
             success = False
+            # A script that was not started has a return code too, so a streak of
+            # failures can be told from a first one.
+            rc = run_notices.NOT_RUN_RC
+            not_run = f"{e.code}: {e.message}"
+            if e.code in FILE_CODES:
+                file_refused = e.message
             note = f"Script preflight failed ({e.code}): {e.message}"
             ran_at = None
 
@@ -10821,6 +11224,35 @@ def task_run_due_scripts(agent_name, agent_workspace):
             outcome = "ok" if success else "FAILED"
             _vv_utility_alert(f"Script task #{tid} finished — {title} ({basename}): rc={rc} {outcome}")
 
+        # No agent wakes for a Script Task, so the agent whose task it is is told of
+        # a failure: once for a task that runs once, once per streak for one that repeats.
+        # A script that could not be started because its agent has no account to
+        # run as is told to COA: the assignee is the one that cannot act.
+        # A file that was refused is told to the task's agent and to COA.
+        told = False
+        coa_told = False
+        if not success and run_notices.tell_agent(recurring, t.get("script_last_rc")):
+            if refused is not None:
+                told = coa_told = decision_notices.deliver(
+                    messages_db, agent_paths.COA, run_notices.script_not_startable(
+                        tid, title, basename, agent_name, refused.message,
+                        recurring=recurring, interval_seconds=interval))
+            elif file_refused:
+                told = decision_notices.deliver(messages_db, agent_name, run_notices.script_file_refused(
+                    tid, title, basename, agent_name, file_refused,
+                    recurring=recurring, interval_seconds=interval))
+                if agent_name != agent_paths.COA:
+                    coa_told = decision_notices.deliver(
+                        messages_db, agent_paths.COA, run_notices.script_file_refused(
+                            tid, title, basename, agent_name, file_refused, to_coa=True,
+                            recurring=recurring, interval_seconds=interval))
+            else:
+                told = decision_notices.deliver(messages_db, agent_name, run_notices.script_failed(
+                    tid, title, basename, rc, recurring=recurring, interval_seconds=interval,
+                    timed_out=timed_out, not_run=not_run, account=runs_as.account,
+                    access_refused=run_notices.output_says_refused(tail),
+                    own_path=run_notices.output_says_own_path(tail)))
+
         # Spawn agent on successful, non-recurring completion (mirrors Utility Tasks).
         spawn_agent = (t.get("utility_spawn_agent") or "").strip()
         if spawn_agent and success and not recurring:
@@ -10830,6 +11262,12 @@ def task_run_due_scripts(agent_name, agent_workspace):
             "success": success, "task_id": tid, "returncode": rc,
             "recurring": recurring, "title": title,
         }
+        if runs_as is not None and not not_run:
+            result_entry["ran_as"] = runs_as.account
+        if not success:
+            result_entry["agent_told"] = told
+            if coa_told:
+                result_entry["told"] = agent_paths.COA
         if spawn_agent and success and not recurring:
             result_entry["spawn_agent"] = spawn_agent
             result_entry["spawn_queued"] = True
@@ -10845,6 +11283,8 @@ def task_run_due_scripts(agent_name, agent_workspace):
 @click.option("--assignee", help="Agent assigned")
 @click.option("--due-date", help='Next wake/due date in local time: "YYYY-MM-DD HH:MM", or "now"')
 @click.option("--requested-by", help="UID of who originated the request")
+@click.option("--project", "project", type=int, default=None,
+              help="Move the task to this project (agictl project list shows the ids)")
 @click.option("--utility-model", default=None)
 @click.option("--utility-task/--no-utility-task", default=None)
 @click.option("--utility-input-files", default=None)
@@ -10856,7 +11296,7 @@ def task_run_due_scripts(agent_name, agent_workspace):
 @click.option("--script-path", default=None)
 @click.option("--script-parameters", default=None)
 @click.option("--script-interval", type=int, default=None)
-def task_update(task_id, task_status, desc, priority, assignee, due_date, requested_by,
+def task_update(task_id, task_status, desc, priority, assignee, due_date, requested_by, project,
                 utility_model, utility_task, utility_input_files, utility_output_override,
                 utility_start_alert, utility_stop_alert, utility_spawn_agent,
                 script_task, script_path, script_parameters, script_interval):
@@ -10868,6 +11308,26 @@ def task_update(task_id, task_status, desc, priority, assignee, due_date, reques
     if assignee is not None: updates["assigned_to"] = assignee
     if due_date is not None: updates["due_date"] = _typed_time_or_exit(due_date, "--due-date")
     if requested_by is not None: updates["requested_by"] = requested_by
+    if project is not None:
+        # A task is moved only to a project that exists and is not archived
+        # (state_project_skills.md §1.4 rule 8).
+        try:
+            _conn = db_connect.connect_compat(tasks_db, timeout=5)
+            try:
+                _row = _conn.execute("SELECT name, COALESCE(status, '') FROM projects WHERE id=?",
+                                     (project,)).fetchone()
+            finally:
+                _conn.close()
+        except sqlite3.Error as e:
+            json_response(False, error=str(e))
+            sys.exit(1)
+        if _row is None:
+            json_response(False, error=f"No project has the id {project}. agictl project list shows the ids.")
+            sys.exit(1)
+        if _row[1] == "archived":
+            json_response(False, error=f"Project '{_row[0]}' is archived. A task is moved to an active or a paused project.")
+            sys.exit(1)
+        updates["project_id"] = project
     if utility_task is not None: updates["task_kind"] = "utility" if utility_task else "standard"
     if utility_model is not None: updates["utility_model_id"] = utility_model
     if utility_input_files is not None: updates["utility_input_files"] = utility_input_files
@@ -10884,6 +11344,10 @@ def task_update(task_id, task_status, desc, priority, assignee, due_date, reques
         json_response(False, error="No updates provided")
         return
 
+    _script_task_guard(
+        task_id, new_assignee=assignee, new_kind=updates.get("task_kind"),
+        script_fields=any(v is not None for v in (script_path, script_parameters, script_interval)))
+
     # Enforce: planned tasks must have a due_date
     target_status = updates.get("status")
     if target_status == "planned" and "due_date" not in updates:
@@ -10895,9 +11359,13 @@ def task_update(task_id, task_status, desc, priority, assignee, due_date, reques
 
     if tasks_reader.update_task(task_id, updates):
         reply = {"task_id": task_id, "updated_fields": list(updates.keys())}
+        if "project_id" in updates:
+            reply["project_id"] = updates["project_id"]
         if "due_date" in updates:
             reply["due_date"] = local_time.show(updates["due_date"])   # the local time that was understood
         json_response(True, **reply)
+        if updates.get("status") == "done":
+            _project_skill_reminder(task_id)
     else:
         json_response(False, error=f"Failed to update task {task_id}")
 
@@ -10905,8 +11373,10 @@ def task_update(task_id, task_status, desc, priority, assignee, due_date, reques
 @click.argument("task_id", type=int)
 def task_done(task_id):
     """Shortcut: mark task as done."""
+    _script_task_guard(task_id)
     if tasks_reader.update_task_status(task_id, "done"):
         json_response(True, task_id=task_id, status="done")
+        _project_skill_reminder(task_id)
     else:
         json_response(False, error=f"Failed to mark task {task_id} as done")
 
@@ -10914,6 +11384,7 @@ def task_done(task_id):
 @click.argument("task_id", type=int)
 def task_cancel(task_id):
     """Shortcut: mark task as cancelled."""
+    _script_task_guard(task_id)
     if tasks_reader.update_task_status(task_id, "cancelled"):
         json_response(True, task_id=task_id, status="cancelled")
     else:
@@ -10924,33 +11395,85 @@ def task_cancel(task_id):
 @click.argument("minutes", type=int, default=5)
 def task_snooze(task_id, minutes):
     """Set wake_after and due_date to now + N min. Minimum 5 minutes, max 10080 (7 days)."""
+    from datetime import timedelta
+    _script_task_guard(task_id)
+    asked = minutes
     if minutes < 5:
         minutes = 5
     if minutes > 10080:
         minutes = 10080
     if tasks_reader.snooze_task(task_id, minutes):
-        json_response(True, task_id=task_id, snoozed_minutes=minutes)
+        reply = dict(task_id=task_id, snoozed_minutes=minutes,
+                     wakes_at=local_time.show(local_time.to_store(
+                         local_time.utc_now() + timedelta(minutes=minutes))))
+        if asked != minutes:
+            reply["asked_minutes"] = asked
+            reply["note"] = (f"Snoozed for {minutes} minutes, not {asked}: a snooze is 5 to 10080 minutes (7 days). "
+                             f"For a later time set a date: agictl task update {task_id} "
+                             '--due-date "YYYY-MM-DD HH:MM".')
+        json_response(True, **reply)
     else:
         json_response(False, error=f"Failed to snooze task {task_id}")
 
 @task.command("reminder")
 @click.argument("text")
 @click.option("--category", default="general", type=click.Choice(["general", "preference", "instruction", "constraint"]))
-def task_reminder(text, category):
-    """Shortcut: create a task of type reminder."""
+@click.option("--due-date", default=None,
+              help='When it comes due, in local time: "YYYY-MM-DD HH:MM", or "now". Required')
+@click.option("--requested-by", default=None, help="UID of who asked to be reminded")
+def task_reminder(text, category, due_date, requested_by):
+    """Shortcut: create a task of type reminder. It wakes its agent when it comes due."""
+    if not due_date:
+        json_response(False, error='A reminder needs a time: --due-date "YYYY-MM-DD HH:MM" (local time). '
+                                   "A note with no time is not a reminder: keep it in memory.")
+        sys.exit(1)
+    due_date = _typed_time_or_exit(due_date, "--due-date")
     try:
         conn = db_connect.connect_compat(tasks_db, timeout=5)
         c = conn.cursor()
+        # A reminder belongs to no project: it goes into the reserved General
+        # project (no project on an install where that one is missing).
         c.execute(
-            "INSERT INTO tasks (title, description, priority, tags, assigned_to) VALUES (?, ?, 'normal', ?, ?)",
-            (f"[{category.upper()}] {text}", text, f"reminder,{category}", get_agent_name())
+            "INSERT INTO tasks (title, description, priority, tags, assigned_to, requested_by, due_date, "
+            "project_id) VALUES (?, ?, 'normal', ?, ?, ?, ?, (SELECT id FROM projects WHERE name = ?))",
+            (f"[{category.upper()}] {text}", text, f"reminder,{category}", get_agent_name(),
+             requested_by, due_date, project_docs.GENERAL)
         )
         task_id = c.lastrowid
+        project_id = c.execute("SELECT project_id FROM tasks WHERE id=?", (task_id,)).fetchone()[0]
         conn.commit()
         conn.close()
-        json_response(True, task_id=task_id, type="reminder", category=category, text=text)
+        json_response(True, task_id=task_id, type="reminder", category=category, text=text,
+                      due_date=local_time.show(due_date), project_id=project_id)
     except Exception as e:
         json_response(False, error=str(e))
+
+@task.command("seed-housekeeping", hidden=True)
+def task_seed_housekeeping():
+    """Make the monthly housekeeping task for COA and each approved subagent that has none. Setup runs this."""
+    if os.environ.get("AGICTL_AGENT_USER", ""):
+        json_response(False, error="Setup runs this command.")
+        sys.exit(1)
+    try:
+        names = [agent_paths.COA]
+        conn = db_connect.connect_compat(agents_db, timeout=5)
+        try:
+            # Not a subagent with no account yet, and not one that is being removed.
+            names += [row[0] for row in conn.execute(
+                "SELECT name FROM agents WHERE name NOT IN (?, ?) "
+                "AND COALESCE(status, '') NOT IN ('pending_approval', 'removal_requested') ORDER BY name",
+                (agent_paths.COA, agent_paths.SYSTEM_ROW))]
+        finally:
+            conn.close()
+        seeded = _seed_housekeeping(names)
+    except Exception as e:
+        json_response(False, error=str(e))
+        sys.exit(1)
+    json_response(True,
+                  made=[n for n in names if seeded[n][1]],
+                  kept=[n for n in names if not seeded[n][1]],
+                  tasks={n: seeded[n][0] for n in names})
+
 
 # ── Task Data (for Lifeline consumption) ──
 
@@ -11287,27 +11810,13 @@ def message_send(contact_uid, text, mode, media_paths, markdown_paths, markdown_
         json_response(False, error="VersaVoice identity not configured")
         sys.exit(1)
 
-    # ── Identity Validation: agent can only send as itself ──
+    # ── External comms: a subagent writes only to the Primary User unless it is on ──
     caller = get_agent_name()
-    try:
-        id_conn = db_connect.connect_compat(agents_db, timeout=5)
-        id_conn.row_factory = sqlite3.Row
-        agent_row = id_conn.execute(
-            "SELECT protected, can_message_connections FROM agents WHERE name=?", (caller,)
-        ).fetchone()
-        id_conn.close()
-        if agent_row:
-            is_protected = agent_row["protected"] == 1
-            can_comms = agent_row["can_message_connections"] == 1
-            # Non-privileged agents can only message the sponsor (Primary User)
-            if not is_protected and not can_comms:
-                sponsor_uid = config.get("primary_user", {}).get("uid", "")
-                if contact_uid != sponsor_uid:
-                    json_response(False, error=f"Agent '{caller}' cannot message non-sponsor contacts. "
-                                  "External comms not enabled. Do not retry — report this to the COA for activation.")
-                    sys.exit(1)
-    except Exception:
-        pass  # Fail open — DB unavailable shouldn't block comms entirely
+    refused = _comms_refused(caller, f"Agent '{caller}' cannot message non-sponsor contacts.",
+                             contact_uid, config.get("primary_user", {}).get("uid", ""))
+    if refused:
+        json_response(False, error=refused)
+        sys.exit(1)
     
     # Build attachments payload if any flags provided
     attachments = None
@@ -12883,7 +13392,7 @@ try:
     )
 except ImportError:
     COA_WORKSPACE_BASE = os.path.join(system_accounts.coa_env(), "workspace")
-    RESERVED_SYSTEM_PROJECTS = {"AGi-Tools", "Versa-BusinessAdmin"}
+    RESERVED_SYSTEM_PROJECTS = {"AGi-Tools", "General", "Versa-BusinessAdmin"}
     BUSINESS_ADMIN_PROJECT_NAME = "Versa-BusinessAdmin"
 
     def is_reserved_system_project(name):
@@ -12906,46 +13415,153 @@ except ImportError:
         return None if cur == want else want
 
 
-def _scaffold_production_statefold(project_path):
-    """Create docs/production/state/ and _project.yml for local / git-init projects.
-
-    The template is read here, by the account agictl runs as, and its text is
-    handed to the COA account to write. The COA account cannot read the
-    system's code folder, so it cannot copy the file itself.
-    """
+def _run_as_account(os_user):
+    """The start of a command line run as an account; nothing when agictl is that account."""
     import getpass
-    state_dir = os.path.join(project_path, "docs", "production", "state")
-    dest = os.path.join(state_dir, "_project.yml")
-    core_infra = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    template = os.path.join(
-        core_infra, "skills", "production_statefold", "templates", "_project.yml"
-    )
-    prefix = [] if getpass.getuser() == system_accounts.coa_user() else system_accounts.as_coa()
-    subprocess.run(prefix + ["mkdir", "-p", state_dir], check=False)
-    if os.path.exists(dest):
-        return
-    text = (
-        "# Versa AGi production statefold config for this project.\n"
-        "# Paths are relative to the project root (workspace/{slug}/).\n"
-        "doc_home: docs/production/state/\n"
-        "archive_home: docs/production/state/__archive/\n"
-        "shape_file:          # optional; a shape_<solution>.md map, leave empty if none\n"
-    )
-    try:
-        with open(template, encoding="utf-8") as handle:
-            text = handle.read() or text
-    except OSError:
-        pass  # no template in this install: the text above is the same stub
+    return [] if getpass.getuser() == os_user else ["sudo", "-n", "-u", os_user]
+
+
+def _project_file_read(os_user, root, rel, limit):
+    """(exit code, text) of a file of a project, read by the account that owns the folder.
+
+    The codes are project_docs.READ_OK, MISSING and OUTSIDE. A limit of 0 only
+    says whether the file is there.
+    """
+    if not os_user or not root:
+        return project_docs.MISSING, ""
     done = subprocess.run(
-        prefix + ["tee", dest],
-        input=text,
-        text=True,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.PIPE,
-        check=False,
+        _run_as_account(os_user) + ["python3", "-I", "-c", project_docs.READER, root, rel, str(limit)],
+        capture_output=True, timeout=20, check=False,
     )
-    if done.returncode != 0:
-        click.echo(f"Warning: could not write {dest}: {(done.stderr or '').strip()}", err=True)
+    return done.returncode, done.stdout.decode("utf-8", errors="replace")
+
+
+def _project_file_write(os_user, root, rel, text):
+    """Create a file of a project as the account that owns the folder. Returns
+    project_docs.WRITTEN, KEPT (a file is there; it was not changed), MISSING or OUTSIDE."""
+    if not os_user or not root:
+        return project_docs.MISSING
+    done = subprocess.run(
+        _run_as_account(os_user) + ["python3", "-I", "-c", project_docs.WRITER, root, rel],
+        input=text.encode("utf-8"), capture_output=True, timeout=20, check=False,
+    )
+    return done.returncode
+
+
+def _project_template(name):
+    """The text of a shipped template, or "" when this install has none."""
+    core_infra = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    try:
+        with open(os.path.join(core_infra, "skills", "production_statefold", "templates", name),
+                  encoding="utf-8") as handle:
+            return handle.read()
+    except OSError:
+        return ""
+
+
+def _scaffold_production_statefold(project_path, project_name=None, os_user=None):
+    """Write a project's missing documents: _project.yml, the index, the project skill.
+
+    The templates are read here, by the account agictl runs as, and their text
+    is handed to the account that owns the folder (COA unless given). That
+    account cannot read the system's code folder, so it cannot copy the files
+    itself. A file that is there is never changed.
+
+    Returns {"written": [...], "kept": [...], "failed": [...]}, paths inside the project.
+    """
+    os_user = os_user or system_accounts.coa_user()
+    project_dir = project_dir_from_workspace_path(project_path)
+    project_name = project_name or project_dir
+    result = {"written": [], "kept": [], "failed": []}
+
+    def write(rel, text):
+        code = _project_file_write(os_user, project_path, rel, text) if text else project_docs.MISSING
+        key = {project_docs.WRITTEN: "written", project_docs.KEPT: "kept"}.get(code, "failed")
+        result[key].append(rel)
+        if key == "failed":
+            click.echo(f"Warning: could not write {os.path.join(project_path, rel)}", err=True)
+        return code
+
+    config_text = project_docs.fill(
+        _project_template(project_docs.TEMPLATE_CONFIG) or project_docs.CONFIG_STUB, project_name, project_dir)
+    if write(project_docs.CONFIG_FILE, config_text) == project_docs.KEPT:
+        _, config_text = _project_file_read(
+            os_user, project_path, project_docs.CONFIG_FILE, project_docs.CONFIG_BYTES)
+    paths = project_docs.doc_paths(project_docs.parse_config(config_text), project_dir)
+    for rel, template in ((paths["index"], project_docs.TEMPLATE_INDEX),
+                          (paths["skill"], project_docs.TEMPLATE_SKILL)):
+        write(rel, project_docs.fill(_project_template(template), project_name, project_dir))
+    return result
+
+
+def _project_caller():
+    """(agent name, True when the caller is the system or the Primary User)."""
+    if not os.environ.get("AGICTL_AGENT_USER", ""):
+        return "", True
+    return _caller_agent_name(), False
+
+
+def _project_agent_members(conn, project_id):
+    """A project's agent members, oldest first."""
+    rows = conn.execute(
+        "SELECT member_id, roles, workspace_path FROM project_members "
+        "WHERE project_id=? AND member_type='agent' ORDER BY assigned_at ASC, rowid ASC",
+        (project_id,),
+    ).fetchall()
+    return [dict(row) for row in rows]
+
+
+def _project_folder_account(lead, folder):
+    """The account that owns a project folder: COA for a folder in COA's
+    workspace, else the lead's own. "" when the lead has no account."""
+    base = COA_WORKSPACE_BASE.rstrip(os.sep) + os.sep
+    if lead == agent_paths.COA or (folder or "").startswith(base):
+        return system_accounts.coa_user()
+    try:
+        aconn = db_connect.connect_compat(agents_db, timeout=5)
+        row = aconn.execute("SELECT os_user FROM agents WHERE name=?", (lead,)).fetchone()
+        aconn.close()
+    except sqlite3.Error:
+        row = None
+    return str(row[0]) if row and row[0] else ""
+
+
+def _project_documents(conn, proj):
+    """Where a project's documents are: the lead, the lead's folder, the account
+    that owns it, and the paths inside it (read from the lead's _project.yml)."""
+    members = _project_agent_members(conn, proj["id"])
+    lead, folder = project_docs.lead_of(proj["workspace_path"], members)
+    os_user = _project_folder_account(lead, folder)
+    code, text = _project_file_read(os_user, folder, project_docs.CONFIG_FILE, project_docs.CONFIG_BYTES)
+    paths = project_docs.doc_paths(
+        project_docs.parse_config(text) if code == project_docs.READ_OK else None,
+        project_dir_from_workspace_path(folder),
+    )
+    return {"members": members, "lead": lead, "folder": folder, "os_user": os_user,
+            "paths": paths, "skill_file": os.path.join(folder, paths["skill"])}
+
+
+def _project_skill_reminder(task_id):
+    """After a task on a project closes: the checklist, on stderr. The reply
+    on stdout is not touched, and a fault here never undoes the close."""
+    task = tasks_reader.get_task(task_id) or {}
+    project_id = task.get("project_id")
+    if project_id is None:
+        return
+    file = f"`agictl project skill {project_id} --path` names the file"
+    try:
+        conn = db_connect.connect_compat(tasks_db, timeout=5)
+        conn.row_factory = sqlite3.Row
+        try:
+            proj = conn.execute("SELECT * FROM projects WHERE id=?", (project_id,)).fetchone()
+            if not proj or not project_docs.has_documents(proj["name"]):
+                return
+            file = _project_documents(conn, proj)["skill_file"]
+        finally:
+            conn.close()
+    except Exception:
+        pass  # the checklist is still shown, naming the command in place of the file
+    click.echo(project_docs.checklist(file), err=True)
 
 
 @project.command("list")
@@ -13037,7 +13653,8 @@ def project_add(name_arg, name_opt, dir_name, desc, remote, git_init, agent_name
             if not os.path.exists(readme):
                 readme_content = f"# {name}\n\n{desc or 'Project workspace.'}\n"
                 subprocess.run([*system_accounts.as_coa(), "bash", "-c", f"cat > '{readme}'"], input=readme_content, text=True, check=False)
-            _scaffold_production_statefold(project_path)
+            if project_docs.has_documents(name):
+                _scaffold_production_statefold(project_path, name)
             subprocess.run(
                 [*system_accounts.as_coa(), "git", "-C", project_path, "add", "."],
                 capture_output=True, text=True, timeout=30
@@ -13058,7 +13675,8 @@ def project_add(name_arg, name_opt, dir_name, desc, remote, git_init, agent_name
             if not os.path.exists(readme):
                 readme_content = f"# {name}\n\n{desc or 'Project workspace.'}\n"
                 subprocess.run([*system_accounts.as_coa(), "bash", "-c", f"cat > '{readme}'"], input=readme_content, text=True, check=False)
-            _scaffold_production_statefold(project_path)
+            if project_docs.has_documents(name):
+                _scaffold_production_statefold(project_path, name)
         
         # Enforce shared workspace group permissions for all agents assigned to this project
         fix_cmd = (
@@ -13106,6 +13724,12 @@ def project_pause(project_id):
         conn.row_factory = sqlite3.Row
         proj = _get_project(conn, project_id)
         name = proj["name"]
+        # General holds every task that belongs to no project, and AGi-Tools is
+        # every agent's shared tools: neither has a state in which work stops.
+        if name in (project_docs.GENERAL, "AGi-Tools"):
+            conn.close()
+            json_response(False, error=f"'{name}' is a system project that every agent uses and cannot be paused")
+            sys.exit(1)
         conn.execute("UPDATE projects SET status='paused', updated_at=datetime('now') WHERE id=?", (project_id,))
         # Inject memory note for all agents with memory on this project
         agent_name = get_agent_name()
@@ -13207,6 +13831,8 @@ def project_archive(project_id, do_zip):
 @click.option("--desc", default=None, help="Project description")
 @click.option("--platform", default=None, type=click.Choice(["github", "gitlab"]), help="Git platform")
 @click.option("--access-token", "access_token", default=None, help="Git platform access token")
+@click.option("--access-token-stdin", "access_token_stdin", is_flag=True,
+              help="Read the access token from standard input, so it is not on the command line")
 @click.option("--type", "proj_type", default=None, type=click.Choice(["git", "local"]), help="Project type")
 @click.option(
     "--dir",
@@ -13214,12 +13840,18 @@ def project_archive(project_id, do_zip):
     default=None,
     help="Repair leftover workspace slug (Versa-BusinessAdmin only)",
 )
-def project_update(project_id, new_name, remote_url, branch, desc, platform, access_token, proj_type, new_dir):
+def project_update(project_id, new_name, remote_url, branch, desc, platform, access_token, access_token_stdin,
+                   proj_type, new_dir):
     """Update mutable fields on an existing project (by ID from project list).
 
     Display --name may change. --dir is reserved leftover repair only
     (Versa-BusinessAdmin → shipped directory).
     """
+    if access_token_stdin:
+        if access_token is not None:
+            json_response(False, error="Give --access-token or --access-token-stdin, not both.")
+            sys.exit(1)
+        access_token = sys.stdin.readline().strip()
     try:
         conn = db_connect.connect_compat(tasks_db, timeout=5)
         conn.row_factory = sqlite3.Row
@@ -13432,11 +14064,12 @@ def project_assign(project_id, agent_name, connection_uid, roles, branch):
                                                    capture_output=True, text=True, timeout=5)
                                 existing = r.stdout if r.returncode == 0 else ""
                         if cred_line.strip() not in existing:
-                            # Append as agent user (Ownership Principle)
+                            # Append as agent user (Ownership Principle). The line holds
+                            # the token: it goes through a pipe, never on the command line.
                             subprocess.run(
-                                ["sudo", "-u", agent_os_user, "bash", "-c",
-                                 f"echo '{cred_line}' >> '{cred_file}' && chmod 600 '{cred_file}'"],
-                                check=False, timeout=5
+                                ["sudo", "-u", agent_os_user, "bash", "-c", _APPEND_PRIVATE_LINE,
+                                 "agictl-credential", cred_file],
+                                input=cred_line + "\n", text=True, check=False, timeout=5
                             )
                     except Exception:
                         pass  # Non-fatal — clone may still work via SSH
@@ -13717,6 +14350,187 @@ def project_members(project_id):
                 "assigned": m["assigned_at"]
             })
         print(json.dumps(local_time.localize({"ok": True, "project_id": project_id, "project": name, "members": result}), indent=2, default=str))
+    except Exception as e:
+        json_response(False, error=str(e))
+        sys.exit(1)
+
+
+@project.command("skill")
+@click.argument("project_id", type=int)
+@click.option("--path", "show_path", is_flag=True, help="Print where the file is, not its text")
+@click.option("--harness", "for_harness", is_flag=True, hidden=True, help="JSON for the harness")
+def project_skill(project_id, show_path, for_harness):
+    """Print a project's project skill: how to work on that project.
+
+    It is the lead's copy, at most 8,000 characters. For the project's
+    members, COA and the Primary User.
+    """
+    try:
+        conn = db_connect.connect_compat(tasks_db, timeout=5)
+        conn.row_factory = sqlite3.Row
+        proj = _get_project(conn, project_id)
+        name = proj["name"]
+        caller, is_system = _project_caller()
+        members = _project_agent_members(conn, project_id)
+        if not project_docs.may_read(caller, is_system, members):
+            conn.close()
+            json_response(False, error=project_docs.refusal_not_member(caller, name))
+            sys.exit(1)
+        if not project_docs.has_documents(name):
+            conn.close()
+            json_response(False, error=project_docs.refusal_general())
+            sys.exit(1)
+        docs = _project_documents(conn, proj)
+        conn.close()
+        file = docs["skill_file"]
+        code, text = _project_file_read(
+            docs["os_user"], docs["folder"], docs["paths"]["skill"],
+            0 if show_path else project_docs.READ_BYTES,
+        )
+        if show_path:
+            json_response(True, project_id=project_id, project=name, lead=docs["lead"], file=file,
+                          exists=code == project_docs.READ_OK)
+            return
+        if code == project_docs.OUTSIDE:
+            json_response(False, error=project_docs.refusal_outside(name, file))
+            sys.exit(1)
+        if code != project_docs.READ_OK:
+            json_response(False, error=project_docs.refusal_missing(name, project_id, file), missing=True)
+            sys.exit(1)
+        given, was_cut = project_docs.cut(text, file)
+        if for_harness:
+            json_response(True, project_id=project_id, project=name, lead=docs["lead"], file=file,
+                          text=given, cut=was_cut, chars=len(given))
+        else:
+            click.echo(given, nl=not given.endswith("\n"))
+    except Exception as e:
+        json_response(False, error=str(e))
+        sys.exit(1)
+
+
+@project.command("scaffold")
+@click.argument("project_id", type=int)
+def project_scaffold(project_id):
+    """Write a project's missing documents: _project.yml, the index, the project skill.
+
+    For a project that has none yet: a cloned remote, or a project older than
+    these files. Writes into the lead's copy, never changes a file that is
+    there, and commits nothing. For the lead, COA and the Primary User.
+    """
+    try:
+        conn = db_connect.connect_compat(tasks_db, timeout=5)
+        conn.row_factory = sqlite3.Row
+        proj = _get_project(conn, project_id)
+        name = proj["name"]
+        if not project_docs.has_documents(name):
+            conn.close()
+            json_response(False, error=f"'{name}' holds tasks that belong to no project. It has no documents: "
+                                       "work that needs one belongs to a project of its own.")
+            sys.exit(1)
+        docs = _project_documents(conn, proj)
+        conn.close()
+        caller, is_system = _project_caller()
+        if not (is_system or caller in (agent_paths.COA, docs["lead"])):
+            json_response(False, error=f"Only the lead of project '{name}' ({docs['lead']}), COA or the "
+                                       f"Primary User writes its documents (caller: {caller})")
+            sys.exit(1)
+        result = _scaffold_production_statefold(docs["folder"], name, docs["os_user"])
+        json_response(not result["failed"], project_id=project_id, project=name, lead=docs["lead"],
+                      folder=docs["folder"], note=project_docs.SCAFFOLD_NOTE, **result)
+        if result["failed"]:
+            sys.exit(1)
+    except Exception as e:
+        json_response(False, error=str(e))
+        sys.exit(1)
+
+
+@project.command("skill-list", hidden=True)
+@click.argument("agent_name")
+def project_skill_list(agent_name):
+    """Print the "Project skills" part of an agent's IDE seed: the project
+    skill of each project the agent has open tasks on. Nothing when there is none."""
+    caller, is_system = _project_caller()
+    if not (is_system or caller in (agent_paths.COA, agent_name)):
+        error_console.print(f"Permission denied (caller: {caller})")
+        sys.exit(1)
+    try:
+        conn = db_connect.connect_compat(tasks_db, timeout=5)
+        conn.row_factory = sqlite3.Row
+        projects = conn.execute(
+            "SELECT DISTINCT p.* FROM projects p JOIN tasks t ON t.project_id = p.id "
+            "WHERE t.assigned_to = ? AND t.status NOT IN ('done', 'cancelled', 'frozen') "
+            "AND p.status = 'active' ORDER BY p.name LIMIT ?",
+            (agent_name, project_docs.IDE_LIST_MAX + 2),
+        ).fetchall()
+        rows = []
+        for proj in projects:
+            if not project_docs.has_documents(proj["name"]):
+                continue
+            docs = _project_documents(conn, proj)
+            if not project_docs.may_read(agent_name, False, docs["members"]):
+                continue
+            code, _ = _project_file_read(docs["os_user"], docs["folder"], docs["paths"]["skill"], 0)
+            rows.append({"project_id": proj["id"], "project": proj["name"], "file": docs["skill_file"],
+                         "exists": code == project_docs.READ_OK})
+        conn.close()
+    except Exception as e:
+        error_console.print(f"project skills unavailable: {e}")
+        sys.exit(1)
+    block = project_docs.ide_list(rows)
+    if block:
+        print(block, end="")
+
+
+@project.command("seed-general", hidden=True)
+@click.pass_context
+def project_seed_general(ctx):
+    """Make sure the reserved project General is there and active. Setup runs this."""
+    import contextlib
+    import io
+
+    if os.environ.get("AGICTL_AGENT_USER", ""):
+        json_response(False, error="Setup runs this command.")
+        sys.exit(1)
+
+    def general_row():
+        conn = db_connect.connect_compat(tasks_db, timeout=5)
+        conn.row_factory = sqlite3.Row
+        try:
+            return conn.execute(
+                "SELECT id, status FROM projects WHERE name=?", (project_docs.GENERAL,)).fetchone()
+        finally:
+            conn.close()
+
+    try:
+        found = general_row()
+        created = False
+        if not found:
+            # The folder is named General. Where a folder of that name is
+            # already there, the next free folder name is taken.
+            for dir_name in (project_docs.GENERAL, None):
+                try:
+                    with contextlib.redirect_stdout(io.StringIO()):
+                        ctx.invoke(project_add, name_arg=project_docs.GENERAL, name_opt=None,
+                                   dir_name=dir_name, desc=project_docs.GENERAL_DESCRIPTION,
+                                   remote=None, git_init=False, agent_name=None)
+                except SystemExit:
+                    pass
+                found = general_row()
+                if found:
+                    created = True
+                    break
+        if not found:
+            json_response(False, error=f"The {project_docs.GENERAL} project could not be made")
+            sys.exit(1)
+        reactivated = found["status"] != "active"
+        if reactivated:
+            conn = db_connect.connect_compat(tasks_db, timeout=5)
+            conn.execute("UPDATE projects SET status='active', updated_at=datetime('now') WHERE id=?",
+                         (found["id"],))
+            conn.commit()
+            conn.close()
+        json_response(True, project_id=found["id"], project=project_docs.GENERAL,
+                      created=created, reactivated=reactivated)
     except Exception as e:
         json_response(False, error=str(e))
         sys.exit(1)
@@ -14057,9 +14871,9 @@ def awareness_add(entry_type, subject_type, subject_id, content, action_conclusi
     """Add a conclusion or action to the awareness store."""
     if not agent_name:
         agent_name = _caller_agent_name()
-    # Validate: actions should have a conclusion_id
-    if entry_type == 'action' and action_conclusion_id is None:
-        console.print("[yellow]⚠ Warning: Action added without --action-conclusion-id. Consider linking to a parent conclusion.[/yellow]", stderr=True)
+    # An action may stand alone: --action-conclusion-id links it to the conclusion
+    # it follows from, when there is one. (A warning here used to crash the
+    # command, so an action could not be added without a conclusion.)
     # Validate: conclusions should NOT have a conclusion_id
     if entry_type == 'conclusion' and action_conclusion_id is not None:
         json_response(False, error="--action-conclusion-id is only valid for actions, not conclusions")
@@ -14579,19 +15393,10 @@ def connection_request(uid, reason):
     """
     # Guard: check can_message_connections gate
     caller = get_agent_name()
-    try:
-        guard_conn = db_connect.connect_compat(agents_db, timeout=5)
-        guard_conn.row_factory = sqlite3.Row
-        row = guard_conn.execute(
-            "SELECT protected, can_message_connections FROM agents WHERE name=?", (caller,)
-        ).fetchone()
-        guard_conn.close()
-        if row and row["protected"] == 0 and row["can_message_connections"] == 0:
-            json_response(False, error=f"Agent '{caller}' cannot send connection invitations. "
-                          "External comms not enabled. Do not retry — report this to the COA for activation.")
-            sys.exit(1)
-    except Exception:
-        pass
+    refused = _comms_refused(caller, f"Agent '{caller}' cannot send connection invitations.")
+    if refused:
+        json_response(False, error=refused)
+        sys.exit(1)
     config = get_config()
     token = config.get("versavoice", {}).get("api_token")
     sub_account_id = config.get("versavoice", {}).get("sub_account_id")
@@ -15183,6 +15988,11 @@ def memory_system_rename(old_key, new_key, target_agent):
 # 9. EXECUTE — Code execution
 # ═══════════════════════════════════════════════════════
 
+# Appends standard input to the file named in $1 and keeps the file for its
+# owner alone. Fixed text: what is appended is never part of a command line.
+_APPEND_PRIVATE_LINE = 'umask 077; cat >> "$1" && chmod 600 "$1"'
+
+
 def _exec_env_root() -> str | None:
     """Environment root (parent of AGICTL_AGENT_DIR) for execute cwd, if known."""
     agent_dir = os.environ.get("AGICTL_AGENT_DIR", "").strip()
@@ -15219,8 +16029,23 @@ def _exec_forward_env_pairs() -> list[str]:
     return pairs
 
 
-def _get_exec_cmd(interpreter: str, script_path: str) -> list:
-    """Build execution command, dropping back to the agent user if available.
+def _exec_handover(agent: str | None = None) -> list:
+    """The install's address and the calling agent's own sign-in to Versa -
+    Business Admin, for its script (VBA_URL, VBA_EMAIL, VBA_PASSWORD). They go
+    to the script through a pipe and are never part of a command line.
+
+    With `agent`: that agent's, for the script of a Script Task assigned to it."""
+    try:
+        address = _read_ini_value(business_admin_sign_in.SECTION, business_admin_sign_in.KEY, "")
+        if agent:
+            return business_admin_sign_in.pairs_for(agent, address)
+        return business_admin_sign_in.handover(os.environ, os.geteuid(), agents_db, address)
+    except Exception:  # noqa: BLE001 (a script still runs when nothing can be handed)
+        return []
+
+
+def _run_as_caller(interpreter: str, suffix: str, script: str, handed=(), timeout=None):
+    """Run `script` as the agent that called, and return what it printed.
 
     agictl runs as watchdog (via sudo elevation), but code execution must
     happen as the original agent user to inherit their supplementary groups
@@ -15231,19 +16056,31 @@ def _get_exec_cmd(interpreter: str, script_path: str) -> list:
     use 'sudo -i' (login shell). Instead we use 'sudo -u' and explicitly
     invoke the interpreter, which works regardless of the user's shell.
 
-    Identity + DB env is re-injected via `env` so nested `agictl` inside
-    execute bash resolves as the invoking agent, not COA.
+    The script, the identity values a nested `agictl` needs and the values
+    in `handed` go to the agent's account through a pipe (caller_script.py).
+    The command line holds none of them, and the script is in a file only
+    that account can read.
     """
     agent_user = os.environ.get("AGICTL_AGENT_USER")
     caller = os.environ.get("USER", "")
-    forwarded = _exec_forward_env_pairs()
-    if agent_user and agent_user not in ("root", "watchdog", caller):
-        # Drop back to agent user — sudo -u initializes supplementary groups.
-        # Use `env` (not sudo SETENV) so identity vars survive reliably.
-        return ["sudo", "-u", agent_user, "env", *forwarded, interpreter, script_path]
-    if forwarded:
-        return ["env", *forwarded, interpreter, script_path]
-    return [interpreter, script_path]
+    # Drop back to the agent user: sudo -u initializes supplementary groups.
+    account = agent_user if agent_user and agent_user not in ("root", "watchdog", caller) else None
+    pairs = [tuple(pair.split("=", 1)) for pair in _exec_forward_env_pairs()] + list(handed)
+    return caller_script.run(interpreter, suffix, script, pairs=pairs, account=account,
+                             timeout=timeout, cwd=_exec_env_root())
+
+
+def _run_as_agent(agent):
+    """What the Script Task runner starts a script with: as the Linux account
+    of the agent the task is assigned to (script_agent.Agent), never as the
+    account agictl runs as. The same way as `_run_as_caller`, for a named agent."""
+    from agictl import script_agent
+    pairs = script_agent.identity(agent) + _exec_handover(agent.name)
+
+    def run(text: str, timeout, cwd):
+        return caller_script.run("bash", ".sh", text, pairs=pairs, account=agent.account,
+                                 timeout=timeout, cwd=cwd)
+    return run
 
 
 @cli.group()
@@ -15278,17 +16115,9 @@ def _execute_bash_script(script: str) -> None:
     """Run a bash script as the calling agent user."""
     if _refuse_privilege_escalation(script):
         return
-    import tempfile
-    with tempfile.NamedTemporaryFile(mode="w", suffix=".sh", delete=False) as f:
-        f.write(script)
-        temp_name = f.name
-    os.chmod(temp_name, 0o644)
     try:
-        cmd = _get_exec_cmd("bash", temp_name)
-        result = subprocess.run(
-            cmd, capture_output=True, text=True,
-            timeout=_execute_timeout_seconds(), cwd=_exec_env_root(),
-        )
+        result = _run_as_caller("bash", ".sh", script, _exec_handover(),
+                                timeout=_execute_timeout_seconds())
         output = result.stdout
         if result.stderr:
             output += "\nSTDERR:\n" + result.stderr
@@ -15297,9 +16126,6 @@ def _execute_bash_script(script: str) -> None:
         json_response(False, error=f"Execution timed out after {_execute_timeout_seconds()} seconds")
     except Exception as e:
         json_response(False, error=str(e))
-    finally:
-        if os.path.exists(temp_name):
-            os.remove(temp_name)
 
 
 @cli.command("bash")
@@ -15321,18 +16147,9 @@ def execute_python(script):
     """Execute a python script as the calling agent user."""
     if _refuse_privilege_escalation(script):
         return
-    import tempfile
-    with tempfile.NamedTemporaryFile(mode="w", suffix=".py", delete=False) as f:
-        f.write(script)
-        temp_name = f.name
-    # Make readable by agent user (tempfile defaults to 600 owned by watchdog)
-    os.chmod(temp_name, 0o644)
     try:
-        cmd = _get_exec_cmd("python3", temp_name)
-        result = subprocess.run(
-            cmd, capture_output=True, text=True,
-            timeout=_execute_timeout_seconds(), cwd=_exec_env_root(),
-        )
+        result = _run_as_caller("python3", ".py", script, _exec_handover(),
+                                timeout=_execute_timeout_seconds())
         output = result.stdout
         if result.stderr:
             output += "\nSTDERR:\n" + result.stderr
@@ -15341,9 +16158,6 @@ def execute_python(script):
         json_response(False, error=f"Execution timed out after {_execute_timeout_seconds()} seconds")
     except Exception as e:
         json_response(False, error=str(e))
-    finally:
-        if os.path.exists(temp_name):
-            os.remove(temp_name)
 
 
 # ═══════════════════════════════════════════════════════
@@ -15537,15 +16351,26 @@ def search_status(query):
 
 @search.command("set-key")
 @click.argument("service", type=click.Choice(sorted(SEARCH_KEY_ALIASES)))
-@click.argument("value")
-def search_set_key(service, value):
+@click.argument("value", required=False, default=None)
+@click.option("--stdin", "from_stdin", is_flag=True,
+              help="Read the key from standard input, so it is not on the command line")
+def search_set_key(service, value, from_stdin):
     """COA: set (or remove with `off`) a search API key the Primary User gave you.
 
     Saves the key and refreshes SearXNG. The key is never printed back.
+    Give it with --stdin: a command line is written to the system log.
     """
     caller = get_agent_name()
     if os.geteuid() != 0 and caller not in ("coa", "watchdog"):
         json_response(False, error="Only COA can set search API keys. Ask COA or the Primary User.")
+        sys.exit(1)
+    if from_stdin and value is not None:
+        json_response(False, error="Give the key as an argument or with --stdin, not both.")
+        sys.exit(1)
+    if from_stdin:
+        value = sys.stdin.readline()
+    if value is None or not value.strip():
+        json_response(False, error="No key was given. Give the key, or `off` to remove it.")
         sys.exit(1)
     key_type = SEARCH_KEY_ALIASES[service]
     if not search_key_ok("" if value.strip().lower() == "off" else value.strip()):
@@ -15718,21 +16543,15 @@ def _validate_browser_url(url: str):
 
 
 def _run_playwright_script(script: str, timeout_ms: int):
-    """Write and execute a Playwright Python script as the agent user.
+    """Execute a Playwright Python script as the agent user.
 
-    Uses the same _get_exec_cmd() isolation pattern as 'execute python'.
+    Handed over as 'execute python' hands its script (_run_as_caller): the
+    script holds what an agent types into a page, so it is on no command line
+    and in no file another account can read.
     """
-    import tempfile
-    with tempfile.NamedTemporaryFile(mode="w", suffix=".py", delete=False) as f:
-        f.write(script)
-        temp_name = f.name
-    os.chmod(temp_name, 0o644)
     try:
-        cmd = _get_exec_cmd("python3", temp_name)
         timeout_sec = max(timeout_ms // 1000 + 10, 30)  # subprocess timeout = page timeout + 10s buffer
-        result = subprocess.run(
-            cmd, capture_output=True, text=True, timeout=timeout_sec, cwd=_exec_env_root(),
-        )
+        result = _run_as_caller("python3", ".py", script, timeout=timeout_sec)
         output = result.stdout
         if result.stderr:
             output += "\nSTDERR:\n" + result.stderr
@@ -15741,9 +16560,6 @@ def _run_playwright_script(script: str, timeout_ms: int):
         return False, "Browser operation timed out"
     except Exception as e:
         return False, str(e)
-    finally:
-        if os.path.exists(temp_name):
-            os.remove(temp_name)
 
 
 # ═══════════════════════════════════════════════════════
@@ -16532,18 +17348,18 @@ def browser_screenshot(url, save_path, full_page, user_agent, session):
 @browser.command("extract")
 @click.argument("url")
 @click.option("--selector", default="body", help="CSS selector (default: body)")
-@click.option("--attribute", default=None, help="Element attribute to extract (default: text content)")
+@click.option("--attribute", default=None,
+              help="Return this attribute of every matching element that has it (default: the text)")
 @click.option("--user-agent", "user_agent", default=None, help=_USER_AGENT_HELP)
 @click.option("--session", "session", default=None, help=_SESSION_HELP)
 def browser_extract(url, selector, attribute, user_agent, session):
-    """Extract structured content from a page."""
+    """Return, as a list, the text of every element the selector matches, or one
+    attribute of each with --attribute."""
     config = _browser_setup(user_agent, session)
     _validate_browser_url(url)
 
-    if attribute:
-        extract_expr = f"page.locator({repr(selector)}).get_attribute({repr(attribute)}, timeout=TIMEOUT_MS)"
-    else:
-        extract_expr = f"page.locator({repr(selector)}).all_text_contents()"
+    from agictl import browser_script
+    extract_expr = browser_script.extract_expression(selector, attribute)
 
     body = (
         "with sync_playwright() as p:\n"
@@ -16844,7 +17660,7 @@ def _prune_missing_nonshipped_skill_rows(conn, skills_dir):
 
 @skill.command("new")
 @click.argument("name")
-@click.option("--description", "-d", default=None, help="Skill description")
+@click.option("--description", "-d", default=None, help="When to load the skill: the line agents see in their list of skills (required)")
 @click.option("--scope", "-s", type=click.Choice(["all", "coa_only"]), default="all", help="Skill scope: 'all' (default) or 'coa_only'")
 @click.option("--created-by", "created_by", default="coa", help="Origin agent (who asked). File still lives on COA.")
 def skill_new(name, description, scope, created_by):
@@ -16857,6 +17673,11 @@ def skill_new(name, description, scope, created_by):
     _require_pu_or_coa()
     name = name.lower().replace(" ", "_").replace("-", "_")
     created_by = _normalize_created_by(created_by)
+    description = " ".join((description or "").split())
+    if not description:
+        json_response(False, error='Give --description "<when to load this skill>". It is the line agents '
+                                   "see in their list of skills; without it no agent is ever offered the skill.")
+        sys.exit(1)
 
     # Resolve COA skills directory
     conn = db_connect.connect_compat(agents_db, timeout=5)
@@ -16885,39 +17706,30 @@ def skill_new(name, description, scope, created_by):
         json_response(False, error=f"Skill file already exists: {skill_file}")
         sys.exit(1)
 
-    # Create skill template
-    template = f"""# {name.replace('_', ' ').title()}
+    # Create skill template. Its first line is the description: the line agents
+    # see in their list of skills, as a shipped skill's first line is.
+    template = f"""# {description}
 
-> **Status:** Draft — complete this template, then mark ready with: `agictl skill status {name} ready`
+> Draft. Fill each part, delete this note, then: `agictl skill status {name} ready`
+> Keep it to one screen, about 5,000 characters. Longer reference goes in a part: a file in `.agent/skills/{name}/`, loaded with `agictl_load_skill` and the name `{name}/<file>`.
 
-## Purpose
+## Load this when
 
-{description or 'Describe the purpose and goal of this skill.'}
+- The situation that calls for this skill, as an agent meets it.
+- Not for: the work this skill does not cover. Name the skill that covers it.
 
-## Target Audience
+## Steps
 
-- [ ] COA only
-- [ ] All agents (COA + sub-agents)
+1. The first thing to do. One instruction per line.
+2. The next. Show a command in shell form (`agictl task list`), and run it once to check it.
 
-## Behavioral Directives
+## Rules
 
-1. **Step 1** — Describe the first action the agent should take.
-2. **Step 2** — Describe the next action.
-3. **Step 3** — Continue as needed.
+- What must never happen, and what to do when a step fails.
 
-## Related Commands
+## Neighbours
 
-List any `agictl` commands this skill uses:
-- `agictl ...`
-
-## Asset Directory
-
-Co-located scripts and templates are stored in `.agent/skills/{name}/`.
-Reference them using relative paths from the agent's workspace.
-
-## Notes
-
-- Add any edge cases, warnings, or design decisions here.
+- `<skill>`: where this skill stops and that one takes over.
 """
 
     os.makedirs(skills_dir, exist_ok=True)
@@ -16928,10 +17740,9 @@ Reference them using relative paths from the agent's workspace.
     os.makedirs(asset_dir, exist_ok=True)
     asset_readme = os.path.join(asset_dir, "README.md")
     with open(asset_readme, "w") as f:
-        f.write(f"# {name.replace('_', ' ').title()} — Assets\n\n"
-                f"This directory contains scripts, templates, and reference data\n"
-                f"for the `{name}` skill.\n\n"
-                f"Files here are deployed to sub-agents alongside the skill `.md` file.\n")
+        f.write(f"# Parts of the `{name}` skill\n\n"
+                f"Scripts, templates and longer reference for the `{name}` skill.\n\n"
+                f"These files go to subagents together with the skill.\n")
 
     # Set permissions. agictl elevates to watchdog, so these files are created
     # watchdog-owned — chown to the agent only works when running as root
@@ -16952,7 +17763,7 @@ Reference them using relative paths from the agent's workspace.
         conn.execute(
             "INSERT OR IGNORE INTO skills (name, type, origin, has_assets, description, status, scope) "
             "VALUES (?, 'agent_created', ?, 1, ?, 'draft', ?)",
-            (name, created_by, description or "", scope)
+            (name, created_by, description, scope)
         )
         conn.commit()
     finally:
@@ -16972,15 +17783,26 @@ Reference them using relative paths from the agent's workspace.
 @skill.command("status")
 @click.argument("name")
 @click.argument("new_status", type=click.Choice(["ready", "updated"]))
-def skill_status(name, new_status):
+@click.option("--description", "-d", default=None,
+              help="Also change when to load the skill: the line agents see in their list of skills")
+def skill_status(name, new_status, description):
     """Update a skill's status (draft→ready, synced→updated). COA/PU only.
 
     When set to 'ready', Lifeline will distribute the skill to all
     active sub-agents on its next tick and set status to 'synced'.
     When set to 'updated', Lifeline will re-sync the skill.
+
+    With --description the line agents see in their list of skills is changed
+    in the same step. Agents see it from their next cycle.
     """
     _require_pu_or_coa()
     name = name.lower()
+    if description is not None:
+        description = " ".join(description.split())
+        if not description:
+            json_response(False, error='--description is empty. Give the line agents choose the skill by: '
+                                       '"<when to load this skill>".')
+            sys.exit(1)
 
     conn = db_connect.connect_compat(agents_db, timeout=5)
     conn.row_factory = sqlite3.Row
@@ -17008,10 +17830,15 @@ def skill_status(name, new_status):
         "UPDATE skills SET status=?, updated_at=datetime('now') WHERE name=?",
         (new_status, name)
     )
+    if description is not None:
+        conn.execute("UPDATE skills SET description=? WHERE name=?", (description, name))
     conn.commit()
     conn.close()
 
-    json_response(True, skill=name, previous_status=current, new_status=new_status)
+    result = {"skill": name, "previous_status": current, "new_status": new_status}
+    if description is not None:
+        result["description"] = description
+    json_response(True, **result)
 
 
 @skill.command("list")
@@ -17338,8 +18165,11 @@ def pkg_list():
     try:
         conn = db_connect.connect_compat(db_path, timeout=5)
         conn.row_factory = sqlite3.Row
+        has_decision = any(col[1] == "decision_reason"
+                           for col in conn.execute("PRAGMA table_info(system_packages)"))
         rows = conn.execute(
-            "SELECT name, status, reason, requested_by, requested_at, resolved_at, notified_at "
+            "SELECT name, status, reason, requested_by, requested_at, resolved_at, notified_at, "
+            f"{'decision_reason' if has_decision else 'NULL'} AS decision_reason "
             "FROM system_packages ORDER BY requested_at DESC"
         ).fetchall()
         conn.close()
@@ -17359,6 +18189,7 @@ def pkg_list():
     table.add_column("Requested By", style="dim")
     table.add_column("Requested At", style="dim")
     table.add_column("Resolved At", style="dim")
+    table.add_column("Decision")
 
     status_styles = {"approved": "green", "requested": "yellow", "denied": "red"}
     for row in rows:
@@ -17371,6 +18202,7 @@ def pkg_list():
             row["requested_by"] or "",
             local_time.show(row["requested_at"]),
             local_time.show(row["resolved_at"]),
+            row["decision_reason"] or "",
         )
 
     console = Console()
@@ -17460,17 +18292,19 @@ def pkg_approve(name):
             (name,)
         )
         conn.commit()
+        told = _package_decided(conn, name, "approved")
         conn.close()
     except Exception as e:
         json_response(False, error=f"Database error: {e}")
         return
 
-    json_response(True, package=name, status="approved", action="approved")
+    json_response(True, package=name, status="approved", action="approved", requester_notified=told)
 
 
 @pkg.command("deny")
 @click.argument("name")
-def pkg_deny(name):
+@click.option("--reason", "-r", default="", help="Why not. The agent that asked is told")
+def pkg_deny(name, reason):
     """Deny a requested package (PU-only)."""
     _require_pu_or_root()
     name = _validate_pkg_name(name)
@@ -17483,18 +18317,23 @@ def pkg_deny(name):
             json_response(False, error=f"Package '{name}' not found in registry.")
             conn.close()
             return
+        if row[0] == "denied":
+            json_response(False, error=f"Package '{name}' is already denied.")
+            conn.close()
+            return
 
         conn.execute(
             "UPDATE system_packages SET status='denied', resolved_at=datetime('now') WHERE name=?",
             (name,)
         )
         conn.commit()
+        told = _package_decided(conn, name, "denied", reason)
         conn.close()
     except Exception as e:
         json_response(False, error=f"Database error: {e}")
         return
 
-    json_response(True, package=name, status="denied", action="denied")
+    json_response(True, package=name, status="denied", action="denied", requester_notified=told)
 
 
 @pkg.command("remove")
@@ -17634,6 +18473,7 @@ try:
         require_pu_or_coa=_require_pu_or_coa,
         load_catalog=_load_catalog,
         tasks_db=tasks_db,
+        messages_db=messages_db,
     )
     utility_cli.register_modality_map_commands(
         model,

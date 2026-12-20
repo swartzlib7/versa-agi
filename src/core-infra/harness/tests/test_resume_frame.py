@@ -187,8 +187,8 @@ class TestHarnessWiring(unittest.TestCase):
         self.assertIn("_roll_extra_frames(_rows)", done)
 
     def test_the_hook_and_the_resume_write_frames_with_the_same_code(self):
-        self.assertEqual(self.text.count('"agictl", "cycle", "frames", "add"'), 1)
-        self.assertEqual(self.text.count('"agictl", "cycle", "frames", "roll"'), 1)
+        self.assertEqual(self.text.count('["cycle", "frames", "add"'), 1)
+        self.assertEqual(self.text.count('["cycle", "frames", "roll"'), 1)
         self.assertIn("return _store_frame(span, frame_start, frame_end)", self.text)
 
 

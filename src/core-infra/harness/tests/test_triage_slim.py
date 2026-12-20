@@ -268,7 +268,7 @@ class TestMalformedTriageJson(unittest.TestCase):
             "signal_results": "ok",
             "task_actions": "none",
             "correlations": "none",
-            "skills_to_inject": "work_initiation",
+            "skills_to_inject": "task_scheduling",
             "skills_recommended": "x",
         })
         self.assertEqual(result.confidence, 0.5)
@@ -276,7 +276,7 @@ class TestMalformedTriageJson(unittest.TestCase):
         self.assertEqual(result.signal_results, {})
         self.assertEqual(result.task_actions, [])
         self.assertEqual(result.correlations, [])
-        self.assertEqual(result.skills_to_inject, ["work_initiation.md"])
+        self.assertEqual(result.skills_to_inject, ["task_scheduling.md"])
         build_triage_context(result)
 
 

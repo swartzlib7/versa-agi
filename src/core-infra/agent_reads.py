@@ -10,6 +10,8 @@ import os
 import sqlite3
 
 import db_connect
+import project_docs
+from agitop.data.tasks_reader import TasksReader
 
 _MESSAGE_COLS = (
     "message_id, from_user_id, to_user_id, display_name, text, original_text, "
@@ -101,9 +103,40 @@ def registry_for_agent(db_path: str, agent_name: str) -> dict:
                 "ORDER BY id",
                 (name,),
             ).fetchall()
+        now = _tasks_now_by_project(conn, name)
+        listed = []
+        for row in projects:
+            project = dict(row)
+            project["task_now"] = now.get(project["id"])
+            project["documents"] = project_docs.has_documents(project["name"])
+            listed.append(project)
         return {
-            "projects": [dict(row) for row in projects],
+            "projects": listed,
             "tasks": [dict(row) for row in tasks],
         }
     finally:
         conn.close()
+
+
+def _tasks_now_by_project(conn, agent_name: str) -> dict:
+    """Per project, the task that puts this agent's cycle on it: one that is in
+    progress or due now. The rule is the one Lifeline wakes on. `rank` 0 is the
+    most pressing: in progress before due, then priority, then the older due date.
+    """
+    rows = conn.execute(
+        f"SELECT id, project_id, status FROM tasks WHERE {TasksReader._PENDING_WHERE} "
+        "AND project_id IS NOT NULL "
+        "ORDER BY CASE status WHEN 'in_progress' THEN 0 ELSE 1 END, "
+        "CASE priority WHEN 'urgent' THEN 1 WHEN 'high' THEN 2 WHEN 'normal' THEN 3 ELSE 4 END, "
+        "due_date ASC, id ASC",
+        (agent_name,),
+    ).fetchall()
+    first: dict = {}
+    for row in rows:
+        if row["project_id"] not in first:
+            first[row["project_id"]] = {
+                "id": row["id"],
+                "status": "in_progress" if row["status"] == "in_progress" else "due",
+                "rank": len(first),
+            }
+    return first

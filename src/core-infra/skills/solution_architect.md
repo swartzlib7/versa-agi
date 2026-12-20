@@ -1,107 +1,61 @@
-# Solution Architect
+# Set up a runtime, database or service on this machine
 
-> **Trigger:** Primary User (PU) needs a development environment or software stack configured on the host system.
+> **Load this when:** work needs a language runtime, a database, a web server or another supporting program set up on this machine, or something you started has to keep running.
+> **Not here:** one system package is `system_packages.md`, which also holds the order of means. Writing the product's own code is `software_engineering.md`.
 
-> **Harness tools:** Examples use shell form (`agictl group …`). In a work cycle, call the matching tool (`agictl_task`, `agictl_cycle`, …) and pass only the part **after** `agictl` as the `command` argument. Never prefix `agictl` in the argument. Full map: **cli_reference_agent.md** (*Harness tool invocation*).
+## 1. Look before you install
 
-## Purpose
+Your prompt already says what this machine is (HOST RUNTIME ORIENTATION: `host_class`, `os`, architecture) and what follows from it. Trust it. Then check:
 
-Guide the PU through safe, non-containerized environment configuration on the **actual host** (see `host_class` below). Generate self-contained bash installation scripts that the PU (or COA in autonomous mode) can execute with `sudo` to set up development stacks, runtime environments, and supporting services.
+- **What is here:** `command -v <program>`, its version, and whether another version is in use by other work.
+- **Room:** free disk (`df -h`) and memory (`free -h`).
+- **Ports:** what already listens (`ss -ltn`).
+- **What fits:** read the maker's own install page for this operating system and these versions (`web_research.md`). Check that the versions of the parts work together.
+- **Whose account** the thing runs under. The default is yours.
 
-This skill is **not** for product application code — use **software_engineering** for that.
+## 2. The order of means
 
-## Differentiation from Requirements Elicitation (5W1H)
+Take the first that does the job (`system_packages.md` has the full rule):
 
-| Aspect | Requirements Elicitation | Solution Architect |
-|---|---|---|
-| **Focus** | **What to build** — scope, motivation, actors | **How to set up the environment** — stack, packages, configs |
-| **Trigger** | New work request with missing dimensions | PU needs a development environment prepared |
-| **Output** | Validated requirements → WBS | Self-contained bash install script |
-| **5W1H role** | Uses 5W1H to clarify ambiguity | Assumes requirements are clear, focuses on compatibility paths |
+1. **Your own account, no root.** Most of a development stack: a version manager in your home (Node, Python, Rust and the like), a Python virtual environment, a package inside the project, a database run from a folder of yours on a port above 1024.
+2. **A package request,** for one program from the system's package list: `agictl pkg request <name> --reason "<what for>"`, and after the approval `agictl pkg install <name>`.
+3. **COA with sudo,** only when COA's prompt says AUTONOMOUS MODE, and only for what the first two cannot do: a system service, a package source, a port below 1024, a system setting. A subagent never has sudo: it asks COA with `agictl message internal coa "<what must be set up, and why>"` and gives the path of the script.
+4. **The Primary User** decides and approves. They are never handed a script or a command, and never asked to review one. Tell them in plain words what will be installed, why, and what it changes on their machine.
 
-## Workflow
+When root is needed and Autonomous Mode is off, COA asks the Primary User to switch it on, says what for, and tells them when it is done.
 
-### 1. Confirm Host Assumptions
-Read **HOST RUNTIME ORIENTATION** / CYCLE PARAMETERS in your spawn prompt first:
+## 3. A script, when it is more than a few commands
 
-| Field | Use |
-|-------|-----|
-| **host_class** | `native_linux` \| `wsl2` \| `wsl1` \| `other` — **trust this**; only re-detect if symptoms contradict it |
-| **os / arch** | Pretty name + architecture for package choice |
-| **windows_interop** | `true` only on WSL with `/mnt/c` available |
+- **Where:** in the project, for example `workspace/<project>/setup/`. Never in the skills folder: an update replaces it.
+- **Start from the template:** `agictl_load_skill` with the name `solution_architect/templates/install_script_template.sh`.
+- **No questions.** It runs through your tool, where nobody can answer.
+- **It checks the machine it was written for** and stops on another.
+- **Safe to run twice.** Each step checks whether it is already done.
+- **Named versions,** not "latest".
+- **A check after each step** that the part works, and at the end the steps that take it all out again.
+- **Root only where a step needs it.** A script for your own account does not ask for it.
+- Run it yourself through `agictl_execute`. One command has about 2 minutes (10 as COA in Autonomous Mode): run a long install in the background with its output in a file, and read the file.
 
-Branch guidance by `host_class`:
+## 4. Keeping something running
 
-| host_class | Environment guidance |
-|------------|----------------------|
-| **native_linux** | apt, systemd services, Vagrant/VirtualBox, or containers for isolation are OK when appropriate |
-| **wsl2** | Prefer developing *inside* WSL; avoid nested Vagrant/VirtualBox as the default; prefer Linux filesystem home/workspace — avoid heavy I/O on `/mnt/c`. A page or service for other devices listens on `0.0.0.0` and the Primary User opens its port in the Versa AGi Installer and Runner (Settings, "Reachable on the Network"); never plan on mirrored networking, `.wslconfig` changes or `wsl --shutdown`. Check `windows_interop` before a design needs `/mnt/c` or a Windows program: it can be switched off for the machine |
-| **wsl1** | Conservative: do not assume full systemd/Docker; same filesystem preference as wsl2 |
-| **other** | State assumptions explicitly; ask PU before systemd- or hypervisor-heavy designs |
+A program you start in a cycle ends with it, or at the next restart of the machine, unless something starts it again.
 
-Also verify before generating any script:
-- **OS family** matches the prompt (often Ubuntu 24.04 LTS — do not assume if `os` says otherwise)
-- **Architecture**: x86_64 or aarch64
-- **Existing packages**: Check for conflicts with installed software
-- **Available resources**: Disk space, memory, ports in use
-- State assumptions in the script header: `assuming <os> (<host_class>)`
+- **Without root:** a script task that checks whether it runs and starts it when it does not (`script_tasks.md`). Start it detached (`nohup … &`) with its output in a log file of yours in the project.
+- **As a system service:** root, so the third means above.
+- A page or service other devices must reach listens on `0.0.0.0`. Say which port.
 
-### 2. Gather PU Requirements
-Collect specific details about the desired stack:
-- **Runtime**: Language, version (e.g., Node.js 22, Python 3.12, Go 1.22)
-- **Database**: Type, version (e.g., PostgreSQL 16, Redis 7, MongoDB 7)
-- **Services**: Web servers, message queues, caches
-- **Ports**: Required port allocations
-- **User/Group**: Which OS user the stack should run under
+## 5. Write down what you built
 
-### 3. Research Compatibility Paths
-Use `agictl search web` to find pages and `agictl search read "<url>"` to read them (when available; see the `web_research` skill) to:
-- Verify version compatibility between stack components
-- Find official installation methods (apt repos, PPAs, official scripts)
-- Check known issues with Ubuntu 24.04 and selected versions
+How this project's environment is set up is knowledge of the project:
 
-### 4. Generate Installation Script
-Produce a **self-contained bash script** following these standards:
-- Start with `#!/bin/bash` and `set -euo pipefail`
-- Include a header comment block documenting: purpose, date, stack versions, PU name
-- Check prerequisites before installing
-- Use **established methods** in this priority order:
-  1. Official apt repositories / PPAs
-  2. Official vendor install scripts (e.g., `nvm`, `rustup`)
-  3. `snap` for sandboxed applications
-  4. `pip` in virtual environments (never system-wide)
-  5. Manual download + verification (checksum validation)
-- Create `systemd` service files where applicable
-- Set appropriate file permissions and ownership
-- Include health checks after each major install step
-- Include a **rollback/uninstall section** at the bottom (commented out)
-- Store the script in the skill's asset directory: `.agent/skills/solution_architect/generated/`
+- The project skill gets the commands to build, run and test, the versions, the ports, and where the script is.
+- The state document of the work gets what was installed and how it was checked.
+- Tell COA what now runs on the machine and on which port. COA tells the Primary User.
 
-### 5. Present for Review
-Before execution:
-- Show the complete script to the PU via message
-- Explain each section and any assumptions made
-- Wait for PU approval before execution
+## 6. Never
 
-### 6. Execution
-- **Standard mode**: PU runs the script manually with `sudo`
-- **Autonomous mode** (`coa_autonomous=true`): COA executes directly via `sudo bash <script>`
-- Store generated scripts for future reference and reuse
-
-## Script Template
-
-Reference the template at `.agent/skills/solution_architect/templates/install_script_template.sh` for the standard script structure.
-
-## Anti-Patterns
-
-- **NEVER** add users to the `docker` group — this grants root-equivalent access
-- **NEVER** install packages system-wide with `pip` — always use virtual environments
-- **NEVER** use `curl | bash` without first downloading and inspecting the script
-- **NEVER** disable SELinux/AppArmor without explicit PU approval
-- **NEVER** open firewall ports without documenting which service uses them
-
-## Notes
-
-- Generated scripts should be idempotent — safe to run multiple times
-- Version pinning is preferred over "latest" to ensure reproducibility
-- When multiple valid installation methods exist, document the trade-offs
+- Add a user to the `docker` group: that is root by another name.
+- Install with `pip` into the system. Always a virtual environment.
+- Pipe a download into a shell. Download the file, read it, then run it.
+- Switch off AppArmor, SELinux or a firewall rule without the Primary User's word.
+- Open a port without writing down which service uses it.

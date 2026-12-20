@@ -169,34 +169,34 @@ def _format_routing_appendix(routing: dict, agent_name: str = "coa") -> str:
 # Skills Catalog — Dynamic loading from DB-generated file
 # ═══════════════════════════════════════════════════════
 
-# Fallback hardcoded catalog used when no catalog file exists
-_FALLBACK_SKILLS_CATALOG = """- "communication.md" — Message crafting and response protocols
-- "git_operations.md" — Git operations (clone, commit, push, branch management)
-- "github_cli.md" — GitHub CLI (gh): issues, pull requests, build results, releases and repository search on GitHub; connecting to a GitHub account
-- "project_management.md" — Project setup, assignment, workspace management
-- "task_scheduling.md" — Task management (create, update, snooze, prioritize)
-- "task_routing.md" — A contact asks for something outside the work you were assigned with them, or something suspicious: decline, tell COA, the Primary User decides
-- "requirements_elicitation.md" — 5W1H analysis for new work (what to build)
-- "work_initiation.md" — New project setup or starting new work streams
-- "memory_management.md" — Managing agent memory
-- "connection_lifecycle.md" — Managing VersaVoice connections
-- "connection_request_approval.md" — Processing incoming connection requests
-- "message_relay.md" — Relaying messages between users/agents
-- "agent_management.md" — Managing sub-agents
-- "agent_onboarding.md" — Onboarding new agents
-- "shared_tooling.md" — Using the shared AGi-Tools workspace
-- "script_tasks.md" — Scheduling deterministic .sh scripts from AGi-Tools (no LLM)
-- "security_protocol.md" — Security-sensitive operations
-- "reminder_management.md" — Creating and managing reminders
-- "self_introduction.md" — Introducing the agent to new contacts
-- "remote_sentinel.md" — Sentinel first contact (formal duty/readiness; COA only)
-- "founder_story.md" — Sharing the VersaVoice origin story
-- "solution_architect.md" — System/environment setup guidance for PU
-- "system_packages.md" — Requesting and installing system packages (apt)
-- "cloud_storage.md" — Cloud storage — connect a person's Google Drive, OneDrive, Dropbox or other cloud files to this machine
-- "versa_agi_operations_guide.md" — PU-facing Versa AGi product/ops guidance (COA only; how the system works, agitop, troubleshooting, how long a chat or a cycle can last and changing it)
-- "live_call.md" — Live Call — when and how to call the Primary User (COA only)
-- "knowledge_search.md" — Knowledge collections — make documents searchable (PDF, Word, text), manage embeddings, share them with agents (COA only)"""
+def _fallback_skills_catalog() -> List[str]:
+    """Catalog lines read from the agent's own skills folder.
+
+    Used when Lifeline has not written the catalog file yet. Each skill is named
+    with its first line, as the catalog file names it, so this list cannot fall
+    behind the skills that exist.
+    """
+    from harness.skill_loader import skills_folder
+    folder = skills_folder()
+    lines = []
+    try:
+        names = sorted(n for n in os.listdir(folder) if n.endswith(".md")) if folder else []
+    except OSError:
+        names = []
+    for name in names:
+        if name.lower() == "readme.md":
+            continue
+        described = name[:-3]
+        try:
+            with open(os.path.join(folder, name), encoding="utf-8") as f:
+                first_line = f.readline().strip()
+            if first_line.startswith("# ") and first_line[2:].strip():
+                described = first_line[2:].strip()
+        except OSError:
+            pass
+        lines.append(f'- "{name}" — {described}')
+    return lines
+
 
 _SKILLS_CATALOG_PATH = "/var/lib/versa-agi/skills_catalog.md"
 
@@ -205,15 +205,17 @@ _NOT_USED_BY_TRIAGE = (
     "workspace files, WBS/collaboration docs, operational memory dumps"
 )
 
-# Skills the harness already pastes into the system prompt (hybrid/full). lazy
-# still pastes these today — catalog builder must match harness, not System Design.
+# The skills the harness pastes into every system prompt, in every skill mode.
+# agent_harness.py reads these two sets (already_loaded_skill_names): one list,
+# so the catalog never hides a skill that is not in the prompt.
 _ALWAYS_IN_PROMPT = frozenset({
     "cli_reference_agent.md",
-    "cli_reference.md",
-    "skill_authoring.md",
     "memory_management.md",
     "communication_basic.md",
-    "communication.md",
+})
+# Pasted for COA only.
+_ALWAYS_IN_PROMPT_COA = frozenset({
+    "cli_reference_coa.md",
 })
 _FEATURE_GATED_SKILLS = {
     "business_admin": (
@@ -251,35 +253,20 @@ def adverse_signals(signals: Optional[dict]) -> List[str]:
 
 
 def _feature_enabled(slug: str) -> bool:
-    """Read [features] <slug> from setup.ini. Missing key = on (shipped default)."""
-    ini = os.environ.get("AGICTL_SETUP_INI", "/etc/versa-agi/setup.ini")
-    if not os.path.isfile(ini):
-        return True
-    try:
-        in_section = False
-        with open(ini, encoding="utf-8") as f:
-            for raw in f:
-                line = raw.strip()
-                if line.startswith("[") and line.endswith("]"):
-                    in_section = line[1:-1].strip().lower() == "features"
-                    continue
-                if in_section and "=" in line and not line.startswith("#"):
-                    key, _, val = line.partition("=")
-                    if key.strip().lower() == slug.lower():
-                        return val.strip().lower() in ("1", "true", "on", "yes")
-    except Exception:
-        return True
-    return True
+    """[features] <slug>: on only when the setting says so.
+
+    A missing key, or settings this process cannot read, is off. That is how
+    the feature line of the prompt reads the same switch, so an agent is not
+    offered the skills of a feature its prompt calls off.
+    """
+    return (_setting("features", slug) or "").strip().lower() in ("1", "true", "on", "yes")
 
 
 def already_loaded_skill_names(agent_name: str = "coa") -> set:
     """Filenames already in this spawn's system prompt (do not re-offer)."""
     names = set(_ALWAYS_IN_PROMPT)
-    if (os.environ.get("VERSA_FIRST_CONTACT") or "").strip().lower() == "sentinel":
-        names.add("remote_sentinel.md")
-    if agent_name != "coa":
-        names.discard("skill_authoring.md")
-        names.discard("cli_reference.md")
+    if agent_name == "coa":
+        names |= _ALWAYS_IN_PROMPT_COA
     return names
 
 
@@ -299,6 +286,101 @@ def versa_desktop_installed() -> bool:
     return any(os.path.isdir(path) for path in VERSA_DESKTOP_DIRS)
 
 
+def _setting(section: str, key: str) -> Optional[str]:
+    """One value of the settings this process may read, or None when it is not set."""
+    ini = os.environ.get("AGICTL_SETUP_INI") or "/etc/versa-agi/setup.ini"
+    try:
+        in_section = False
+        with open(ini, encoding="utf-8") as f:
+            for raw in f:
+                line = raw.strip()
+                if line.startswith("[") and line.endswith("]"):
+                    in_section = line[1:-1].strip().lower() == section.lower()
+                    continue
+                if in_section and "=" in line and not line.startswith(("#", ";")):
+                    name, _, val = line.partition("=")
+                    if name.strip().lower() == key.lower():
+                        return val.strip()
+    except (OSError, ValueError):
+        return None
+    return None
+
+
+# The knowledge tool is registered only while [knowledge] enabled is true (missing = on).
+# Its skill follows the tool.
+_KNOWLEDGE_SKILLS = ("knowledge_search.md",)
+
+
+def knowledge_enabled() -> bool:
+    value = _setting("knowledge", "enabled")
+    return value is None or value.lower() == "true"
+
+
+# Pictures and film from a model on this machine: the skill is offered only where a media
+# bundle is installed, or where generation runs on the owner's GPU host (topology=client:
+# the bundles are recorded there, not here).
+LOCAL_MEDIA_STORE = "/opt/versa-agi/media-models"
+_LOCAL_MEDIA_SKILLS = ("local_media.md",)
+
+
+def local_media_installed() -> bool:
+    """True when a local media bundle can be used from this machine."""
+    forced = (os.environ.get("VERSA_LOCAL_MEDIA_INSTALLED") or "").strip().lower()
+    if forced in ("0", "false", "no"):
+        return False
+    if forced in ("1", "true", "yes"):
+        return True
+    if (_setting("local_ai", "topology") or "").lower() == "client":
+        return True
+    models_ini = os.environ.get("VERSA_MODELS_INI") or "/etc/versa-agi/models.ini"
+    if os.path.isfile(models_ini):
+        try:
+            in_section = False
+            with open(models_ini, encoding="utf-8") as f:
+                for raw in f:
+                    line = raw.strip()
+                    if line.startswith("[") and line.endswith("]"):
+                        in_section = line[1:-1].strip().lower() == "media_bundles"
+                        continue
+                    if in_section and "=" in line and not line.startswith(("#", ";")):
+                        return True
+        except (OSError, ValueError):
+            return True  # the record cannot be read: offer the skill, do not hide it
+    try:
+        return any(os.path.isfile(os.path.join(LOCAL_MEDIA_STORE, name, "bundle.json"))
+                   for name in os.listdir(LOCAL_MEDIA_STORE))
+    except OSError:
+        return False
+
+
+# A mailbox's settings are a credential record in Organization or in Versa - Business Admin.
+# The email skill is offered where one of the two is switched on (missing = off, as the
+# FEATURE AVAILABILITY block of the prompt reads the same two switches).
+_EMAIL_SKILLS = ("email_access.md",)
+_EMAIL_STORE_SWITCHES = ("organization_ui", "business_admin")
+
+
+def email_access_available() -> bool:
+    """True when this machine has a place that holds a mailbox's settings."""
+    return any((_setting("features", key) or "").lower() in ("1", "true", "yes", "on")
+               for key in _EMAIL_STORE_SWITCHES)
+
+
+# Business records in agictl: the tool is registered only while [features]
+# organization_ui is on (missing = off, as the FEATURE AVAILABILITY block of the
+# prompt reads it). Its skill follows the tool.
+_ORGANIZATION_SKILLS = ("organization.md",)
+
+
+def organization_enabled() -> bool:
+    return (_setting("features", "organization_ui") or "").lower() in ("1", "true", "yes", "on")
+
+
+# Contact Watch reads a mailbox's settings from an Organization credential
+# only. Its skill is offered where those exist.
+_CONTACT_WATCH_SKILLS = ("contact_watch.md",)
+
+
 def _gated_skill_filenames() -> set:
     blocked = set()
     for slug, files in _FEATURE_GATED_SKILLS.items():
@@ -306,6 +388,15 @@ def _gated_skill_filenames() -> set:
             blocked.update(files)
     if not versa_desktop_installed():
         blocked.update(_VERSA_DESKTOP_SKILLS)
+    if not knowledge_enabled():
+        blocked.update(_KNOWLEDGE_SKILLS)
+    if not local_media_installed():
+        blocked.update(_LOCAL_MEDIA_SKILLS)
+    if not email_access_available():
+        blocked.update(_EMAIL_SKILLS)
+    if not organization_enabled():
+        blocked.update(_ORGANIZATION_SKILLS)
+        blocked.update(_CONTACT_WATCH_SKILLS)
     return blocked
 
 
@@ -319,34 +410,22 @@ def loadable_skills_catalog(agent_name: str = "coa") -> str:
         except Exception:
             pass
     if not catalog_lines:
-        catalog_lines = _FALLBACK_SKILLS_CATALOG.strip().splitlines()
+        catalog_lines = _fallback_skills_catalog()
 
     exclude_names = already_loaded_skill_names(agent_name) | _gated_skill_filenames()
-    coa_only = set()
-    try:
-        agents_db = os.environ.get("AGICTL_AGENTS_DB", "/var/lib/versa-agi/agents.db")
-        if os.path.isfile(agents_db):
-            conn = db_connect.connect_compat(f"file:{agents_db}?mode=ro", uri=True, timeout=3)
-            if agent_name and agent_name != "coa":
-                coa_only = {row[0] for row in conn.execute(
-                    "SELECT name FROM skills WHERE scope='coa_only'"
-                ).fetchall()}
-            overrides = {
-                row[0] for row in conn.execute(
-                    "SELECT name FROM skills WHERE type='override' AND status != 'draft'"
-                ).fetchall()
-            }
-            conn.close()
-            for ov in overrides:
-                base = ov.replace("_override", "")
-                exclude_names.add(f"{base}.md")
-    except Exception:
-        overrides = set()
+    # The catalog file is one list for the machine. What this agent is offered goes
+    # by its own skills folder: an override where it is active, a skill COA wrote
+    # where the agent has the file (harness/skill_offer.py).
+    from harness import skill_offer
+    from harness.skill_loader import skills_folder
+    not_for_this_agent = skill_offer.not_offered(
+        skill_offer.registry(os.environ.get("AGICTL_AGENTS_DB", "/var/lib/versa-agi/agents.db")),
+        skills_folder(), agent_name)
 
     filtered = []
     for line in catalog_lines:
         skip = False
-        for skill_name in list(exclude_names) + [f"{n}.md" for n in coa_only]:
+        for skill_name in list(exclude_names) + [f"{n}.md" for n in not_for_this_agent]:
             key = skill_name if skill_name.endswith(".md") else f"{skill_name}.md"
             if f'"{key}"' in line or f'"{key[:-3]}"' in line:
                 skip = True
@@ -763,18 +842,9 @@ def inject_skills(result: TriageResult, skills_dir: str) -> str:
 def _get_skill_reasons(result: TriageResult) -> dict:
     """Map skill filenames to short injection reasons (not protocol essays)."""
     reasons = {}
-    cls = result.classification
-    signals = result.signal_results or {}
 
-    if "communication.md" in result.skills_to_inject:
-        reasons["communication.md"] = f"Classification={cls}; follow messaging rules in this skill."
     if "task_scheduling.md" in result.skills_to_inject:
         reasons["task_scheduling.md"] = "Task create/update/progress may be needed; check duplicates first."
-    if "work_initiation.md" in result.skills_to_inject:
-        if signals.get("project_correlation"):
-            reasons["work_initiation.md"] = "New work may map to an existing project — target correctly."
-        else:
-            reasons["work_initiation.md"] = "New work with unclear project — register or treat as disposable."
     if "git_operations.md" in result.skills_to_inject:
         reasons["git_operations.md"] = "Code/file changes likely; follow git protocols in this skill."
     if "project_management.md" in result.skills_to_inject:
@@ -782,15 +852,11 @@ def _get_skill_reasons(result: TriageResult) -> dict:
     if "requirements_elicitation.md" in result.skills_to_inject:
         reasons["requirements_elicitation.md"] = "Ambiguous scope — elicit 5W1H before committing."
     if "security_protocol.md" in result.skills_to_inject:
-        reasons["security_protocol.md"] = "Security-sensitive operations may be involved."
+        reasons["security_protocol.md"] = "A question about system internals, or a secret from the owner, may be involved."
     if "connection_lifecycle.md" in result.skills_to_inject:
         reasons["connection_lifecycle.md"] = "Connection management actions may be needed."
     if "self_introduction.md" in result.skills_to_inject:
-        reasons["self_introduction.md"] = "New contact may need introduction."
-    if "remote_sentinel.md" in result.skills_to_inject:
-        reasons["remote_sentinel.md"] = "Sentinel first-contact routine (duty and readiness)."
-    if "memory_management.md" in result.skills_to_inject:
-        reasons["memory_management.md"] = "Persistent memory store/retrieve may be needed."
+        reasons["self_introduction.md"] = "First welcome to the Primary User may be due."
     if "message_relay.md" in result.skills_to_inject:
         reasons["message_relay.md"] = "Relay between users/agents may be needed."
     if "solution_architect.md" in result.skills_to_inject:
@@ -799,7 +865,7 @@ def _get_skill_reasons(result: TriageResult) -> dict:
         reasons["system_packages.md"] = "System package request/install may be needed."
     if "versa_agi_operations_guide.md" in result.skills_to_inject:
         reasons["versa_agi_operations_guide.md"] = (
-            "PU ops/how-Versa-AGi-works guidance; follow this skill, not System Design dumps."
+            "PU ops/how-Versa-AGi-works guidance; follow this skill, not dumps of design documents."
         )
 
     for skill in result.skills_to_inject:

@@ -415,7 +415,7 @@ else
     fi
   done
 
-  # /var/lib/versa-agi/ — databases (per System Design §IX.2)
+  # /var/lib/versa-agi/ — databases (per state_paths_permissions.md §1.4.2)
   if [ -d "/var/lib/versa-agi" ]; then
     # Data root: watchdog's, open to pass through (every agent's folder is under it),
     # as setup.sh and audit_permissions.sh have it. Root-level DBs: watchdog:COA account.

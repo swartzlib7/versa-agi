@@ -1,6 +1,6 @@
 # Versa AGi — IDE session door
 
-Rules version: `34db7667`. `agictl agent ide status coa` names the installed version in its `message`, and every `tick` answer carries it as `rules_version`. If either shows a version other than this one, the copy you are following is old: read `/home/coa/coa-env/AGENTS.md` again and follow it.
+Rules version: `5eaf5c23`. `agictl agent ide status coa` names the installed version in its `message`, and every `tick` answer carries it as `rules_version`. If either shows a version other than this one, the copy you are following is old: read `/home/coa/coa-env/AGENTS.md` again and follow it.
 
 This file is the handshake and the standing rules. The live spawn is **`.agent/versa-agi_ide.md`** (generated while IDE mode is on). The Primary User does not have to attach that file. Read it yourself, **once, at the start of a chat**. After that, one command tells you what is waiting: `agictl agent ide tick coa`.
 
@@ -86,8 +86,9 @@ Do **not** read or act on the spawn file until those answers are in (or they dec
 
 - Type **full** `agictl` commands in the IDE terminal: `agictl task list`. There is no harness tool layer and no `agictl_task` / `agictl_execute` tools.
 - For a shell command, run it in the terminal. Do not wrap it as `agictl execute bash "..."`.
-- Load the full CLI manual on demand: `cat .agent/skills/cli_reference.md`
+- The command card: `cat .agent/skills/cli_reference_agent.md`. Which skill holds a command group: `cat .agent/skills/cli_reference.md`. Every option of a command: `agictl <group> <command> --help`.
 - Load other skills the same way: `cat .agent/skills/<name>.md`
+- Before you work on a project, read its project skill, the file that says how that project is worked: `agictl project skill <project_id>`. The spawn file lists the projects you have open tasks on.
 - Talk to the Primary User **in this chat**. Do not send VersaVoice or internal messages just to reach them.
 - VersaVoice is still valid for contacts who are not in this chat.
 - Do **not** run `agictl cycle start`, `agictl cycle end`, or `agictl agent status set`. Those belong to a harness cycle. They cannot turn IDE mode off.

@@ -108,7 +108,7 @@ class TestValidSharesAndPrune(unittest.TestCase):
                 ("still_here", "agent_created", "coa", "synced", "all"),
                 ("product_ui_patterns", "agent_created", "coa", "synced", "all"),
                 ("business_admin_override", "override", "coa", "draft", "all"),
-                ("communication", "system", "shipped", "ready", "all"),
+                ("git_operations", "system", "shipped", "ready", "all"),
             ],
         )
         pruned = agictl_cli._prune_missing_nonshipped_skill_rows(conn, self.skills_dir)
@@ -116,7 +116,7 @@ class TestValidSharesAndPrune(unittest.TestCase):
         left = {r[0] for r in conn.execute("SELECT name FROM skills").fetchall()}
         conn.close()
         self.assertEqual(pruned, 2)
-        self.assertEqual(left, {"still_here", "communication"})
+        self.assertEqual(left, {"still_here", "git_operations"})
 
 
 class TestSkillCli(unittest.TestCase):
@@ -192,6 +192,49 @@ class TestSkillCli(unittest.TestCase):
                 "SELECT id FROM skills WHERE name='product_ui_patterns'"
             ).fetchone()
         self.assertIsNone(row)
+
+    def _description(self, name):
+        with sqlite3.connect(self.db_path) as conn:
+            return conn.execute("SELECT description, status FROM skills WHERE name=?", (name,)).fetchone()
+
+    def test_the_description_can_be_changed_with_the_status(self):
+        # It is the line agents choose a skill by, and it was stored once, by `skill new`.
+        self._invoke(["skill", "new", "invoice_copies", "--description", "Invoice handling"], agent_user="coa")
+        result = self._invoke(["skill", "status", "invoice_copies", "ready", "--description",
+                               "A contact asks for a copy\n  of an invoice"], agent_user="coa")
+        self.assertEqual(result.exit_code, 0, result.output)
+        payload = json.loads(result.output)
+        self.assertEqual(payload["description"], "A contact asks for a copy of an invoice")
+        self.assertEqual(self._description("invoice_copies"), ("A contact asks for a copy of an invoice", "ready"))
+
+        with sqlite3.connect(self.db_path) as conn:
+            conn.execute("UPDATE skills SET status='synced' WHERE name='invoice_copies'")
+        result = self._invoke(["skill", "status", "invoice_copies", "updated", "-d", "Send a copy of an invoice"],
+                              agent_user="coa")
+        self.assertEqual(result.exit_code, 0, result.output)
+        self.assertEqual(self._description("invoice_copies"), ("Send a copy of an invoice", "updated"))
+
+    def test_a_status_change_alone_keeps_the_description(self):
+        self._invoke(["skill", "new", "invoice_copies", "--description", "A contact asks for a copy"], agent_user="coa")
+        result = self._invoke(["skill", "status", "invoice_copies", "ready"], agent_user="coa")
+        self.assertEqual(result.exit_code, 0, result.output)
+        self.assertNotIn("description", json.loads(result.output))
+        self.assertEqual(self._description("invoice_copies"), ("A contact asks for a copy", "ready"))
+
+    def test_an_empty_or_refused_change_stores_nothing(self):
+        self._invoke(["skill", "new", "invoice_copies", "--description", "A contact asks for a copy"], agent_user="coa")
+        result = self._invoke(["skill", "status", "invoice_copies", "ready", "--description", "  "], agent_user="coa")
+        self.assertNotEqual(result.exit_code, 0)
+        self.assertEqual(self._description("invoice_copies"), ("A contact asks for a copy", "draft"))
+        # A transition that is not allowed changes neither field.
+        result = self._invoke(["skill", "status", "invoice_copies", "updated", "--description", "Other"],
+                              agent_user="coa")
+        self.assertNotEqual(result.exit_code, 0)
+        self.assertEqual(self._description("invoice_copies"), ("A contact asks for a copy", "draft"))
+        result = self._invoke(["skill", "status", "invoice_copies", "ready", "--description", "Other"],
+                              agent_user="web-dev")
+        self.assertNotEqual(result.exit_code, 0)
+        self.assertEqual(self._description("invoice_copies"), ("A contact asks for a copy", "draft"))
 
     def test_skill_register_prunes_orphans(self):
         open(os.path.join(self.skills_dir, "keep.md"), "w").write("# Keep\n")

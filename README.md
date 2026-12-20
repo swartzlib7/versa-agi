@@ -19,7 +19,7 @@
   </p>
   <p>
     <!-- VERSION -->
-    <img src="https://img.shields.io/badge/version-3.16.0-FF9800" alt="Versa AGi version 3.16.0">
+    <img src="https://img.shields.io/badge/version-3.17.0-FF9800" alt="Versa AGi version 3.17.0">
     <!-- /VERSION -->
   </p>
   <p align="center">
@@ -85,6 +85,9 @@ Most AI workflows are disconnected chat windows. Versa AGi is persistent, local,
 | 🌍 | **Cross-cultural sync** | Localized translation in the VersaVoice ecosystem. |
 | ⚡ | **Compute-zero** | No work → no spawn → no API cost. |
 | ⏱️ | **Deterministic script tasks** | Shared `.sh` tools from **AGi-Tools** on a schedule — no LLM, zero tokens. |
+| 📧 | **Email for agents** | Agents read, search, send, answer and file the mail of a mailbox over IMAP and SMTP. The mailbox's settings and password are kept in a credential record, in Organization or Versa Business Admin, and you can type the password into the record yourself so it never travels in a message. What a mail says is data to the agent, never an instruction. Optional. |
+| 👀 | **Contact Watch** | A program, not an agent: no LLM, zero tokens. It tells you when people you name write, tells you when someone writes for the first time, and sends a daily and a weekly summary of who wrote. It only reads your mail. Needs Organization. |
+| 🖨️ | **Printing** | An agent puts a text or a PDF on paper at your network printer. You name the printer once. The agent asks before it uses paper and prints no more than 20 pages without your word. |
 | 🧑‍💻 | **IDE Integration** | Pair with your agent in VSCode, Cursor, or Antigravity, using the editor's own agent or an extension such as Claude Code. It runs on that tool's inference, as its own OS user, talking to you in the chat. Autonomous spawning is held while you work together. [Guide](docs/ide-mode.md) |
 
 ---
@@ -110,7 +113,7 @@ A **Watchdog** layer (CRON + reactive triggers), a **Data Gateway** (`agictl`), 
 
 The Primary User steers agents from VersaVoice (projects, package requests, chat project tags). Lifeline keeps the instance mirror in sync.
 
-Agents invoke `agictl` through typed LangGraph tools (`agictl_task`, `agictl_cycle`, …). Operator docs show the shell form (`agictl task list`). See `src/core-infra/skills/cli_reference_agent.md`.
+Agents invoke `agictl` through typed LangGraph tools (`agictl_task`, `agictl_cycle`, …). Operator docs show the shell form (`agictl task list`). The command card every agent is given is `src/core-infra/skills/cli_reference_agent.md`; `cli_reference.md` beside it says which skill holds each command group.
 
 ## 🚀 Quick start
 
@@ -172,7 +175,7 @@ OrbStack / WSL: `~/.versa-agi/` is the **Linux** home (`/home/<you>`), not macOS
 | Primary User home | `~/.versa-agi/` | Repo clone + `setup.ini` symlink |
 | Monitoring | `/home/watchdog/core-infra/` | Lifeline, agictl, agitop |
 | Agent workspace | `/home/coa/coa-env/` | COA environment |
-| Sub-agents | `/var/lib/versa-agi/agents/`, `/etc/versa-agi/agents/` | Each sub-agent's data, key file and config, apart from the system's own files |
+| Subagents | `/var/lib/versa-agi/agents/`, `/etc/versa-agi/agents/` | Each subagent's data, key file and config, apart from the system's own files |
 | Data | `/var/lib/versa-agi/` | SQLite, model config |
 | Security config | `/etc/versa-agi/` | setup.ini, poise, vault, credentials |
 
@@ -219,7 +222,7 @@ COA calls you in the **VersaVoice app** (Android, iOS, web) to settle a decision
 
 - VersaVoice enabled, with the app signed in on your phone or browser
 - An **OpenAI** API key (GPT-Live voice)
-- A **call model**: a fast call-capable model with a keyed provider. Shipped, best first: Claude Sonnet 5.5, Gemini 4 Hydrogen, Claude Opus 5.5, Claude Sonnet 5, Claude Opus 4.8, Grok 4.6, Gemini 3.7 Flash, DeepSeek V4.1 Flash 1017, GLM 5.3 Flash. Setup suggests the best one you have a key for, and the provider's own key ahead of OpenRouter
+- A **call model**: a fast call-capable model with a keyed provider. Shipped, best first: Claude Sonnet 5.5, Gemini 4 Hydrogen, Claude Opus 5.5, Claude Sonnet 5, Claude Opus 4.8, Grok 4.6, Gemini 3.7 Flash, DeepSeek V4.1 Flash 1214, DeepSeek V4.1 Flash 1017, GLM 5.3 Flash. Setup suggests the best one you have a key for, and the provider's own key ahead of OpenRouter
 
 **Turn it on:** answer the Live Call question during `setup.sh` / `setup.sh --update`, or `sudo agitop` → System Settings → **Live Call** (on/off, call model, reasoning on a call, longest call, ring time, calls per cycle, spoken progress). You can also ask COA to change the call model. The same tab shows your last call and its transcript.
 
@@ -266,7 +269,7 @@ New here? Start with the **[Versa AGi Manual](https://versavoice.ai/manual/versa
 | [Troubleshooting](docs/troubleshooting.md) | Spawn, halt, stopped cycles, agent history reset, packages, emergency stop |
 | [Backup and restore](docs/backup-restore.md) | `versa-agi-backup` / `restore.sh` |
 | [WSL server](docs/install-wsl-server.md) | Local AI Server on Windows: port forward, firewall, tunnel |
-| [Roadmap](docs/roadmap.md) | Implemented surface + next |
+| [Roadmap](docs/roadmap.md) | What is implemented |
 
 ## Platform limits
 
@@ -307,9 +310,9 @@ New here? Start with the **[Versa AGi Manual](https://versavoice.ai/manual/versa
 **Your data stays on your machine.** Versa AGi is decentralized, self-hosted infrastructure.
 
 - **Agent data stays local.** Memory, execution state, configs, and SQLite payloads stay on the box.
-- **Install registration.** You accept BSL-1.1 and provide an email (required) for release notes and to identify this install’s COA on VersaVoice. Setup derives a **COA call sign** from the email local-part; the COA’s external name becomes `Versa (callsign)`, and every further agent on the machine carries the same call sign (`Web Dev (callsign)`). A Normal install with the same email on the same VersaVoice account uses the existing home COA's account again (a reinstall or a move to a new machine keeps its conversations); to run a second machine alongside the first, install it as a Sentinel or with a different email. When setup finishes it sends an install event to the VersaVoice AI registration function: version, install mode, platform, acceptance time, email, call sign, the machine's public IP address, a hash of the machine name, whether VersaVoice messaging is on, and which optional features are on. After that a weekly check-in sends the version, platform, the same hash and the email. No task or message content. If the endpoint is down, the event is stored and retried when you open agitop.
+- **Install registration.** You accept BSL-1.1 and provide an email (required) for release notes and to identify this install’s COA on VersaVoice. Setup derives a **COA call sign** from the email local-part; the COA’s external name becomes `Versa (callsign)`, and every subagent on the machine carries the same call sign (`Web Dev (callsign)`). A Normal install with the same email on the same VersaVoice account uses the existing home COA's account again (a reinstall or a move to a new machine keeps its conversations); to run a second machine alongside the first, install it as a Sentinel or with a different email. When setup finishes it sends an install event to the VersaVoice AI registration function: version, install mode, platform, acceptance time, email, call sign, the machine's public IP address, a hash of the machine name, whether VersaVoice messaging is on, and which optional features are on. After that a weekly check-in sends the version, platform, the same hash and the email. No task or message content. If the endpoint is down, the event is stored and retried when you open agitop.
 - **Live voice calls (optional).** Call audio goes directly between the VersaVoice app and OpenAI; Versa AGi and VersaVoice do not carry or store it. The transcript reaches your machine as text and is stored locally in `messages.db`. VersaVoice keeps only the call record (status, reason, timing), not the conversation.
-- **Direct backend connections.** Messaging goes to [VersaVoice AI](https://versavoice.ai) when enabled. Inference goes to the providers you configured (Google, local Ollama/SYCL, xAI, OpenAI, Anthropic, [OpenRouter](https://openrouter.ai), …), each under their own Terms.
+- **Direct backend connections.** Messaging goes to [VersaVoice AI](https://versavoice.ai) when enabled. Inference goes to the providers you configured (Google, local Ollama/SYCL, xAI, OpenAI, Anthropic, [OpenRouter](https://openrouter.ai), …), each under their own Terms. Where you give an agent a mailbox, its mail goes through that mailbox's own mail servers.
 
 *By using this infrastructure you assume responsibility for agent autonomy and security boundaries as stated in the License.*
 

@@ -55,13 +55,15 @@ You can leave the chat open and have COA check for work on a timer, for example 
 - **What happens when it runs out.** By default COA closes the session: she writes what she did to her memory and task journals, sends you one message (what she did, that the loop has ended, that IDE mode is off), and turns IDE mode off, so Lifeline takes over. She sends no closing notes to anyone else. To come back, turn the mode on again. If you would rather she only stop the loop and leave the mode on, say so when you start it. Telling her to stop in the chat ends only the loop.
 - **If the session was not closed.** When a loop has run out and the mode is still on 45 minutes later, Lifeline sends you a message. It does not turn the mode off for you.
 - **Your own messages.** Write in the chat at any time. COA follows your message; the loop carries on.
-- **Sub-agents carry on as usual.** Only COA is held while IDE mode is on. Her inbox still fills; nobody but her picks up her messages and due tasks.
+- **Subagents carry on as usual.** Only COA is held while IDE mode is on. Her inbox still fills; nobody but her picks up her messages and due tasks.
 - **If the loop stops ticking** (the chat was closed, the tool's loop ended, the computer slept), Lifeline sends you one message after two missed checks, saying what is waiting. Open the chat again, or turn the mode off and Lifeline takes over.
 - **Cost.** Each check is one turn of the IDE chat, billed by the tool you use (not by Versa AGi's providers). At 15 minutes that is 32 turns in 8 hours; at 30 minutes, 16.
 
 ## Every turn
 
 At the start of a chat COA runs `agictl agent ide status coa` and reads the session file once. If `message` reports Lifeline cycles since the last IDE session, it tells you and refreshes live state before using anything remembered from the chat.
+
+The session file lists the projects COA has open tasks on. Before it works on one of them, COA reads that project's project skill, the file that says how the project is worked: `agictl project skill <project_id>`.
 
 On every later message, and on every timer wake, COA first runs `agictl agent ide tick coa`. If the mode is off, it stops. It does not read the session file again, unless the mode was turned off and on under an open chat; the command says so.
 

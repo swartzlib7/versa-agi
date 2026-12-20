@@ -1,49 +1,62 @@
-# Skill: Organization — Business records & accounting domain
+# Keep business records with `agictl organization`: organizations, products, estimates, invoices, transactions
 
-> **Trigger**: Use when working with organizations, customers/vendors (as orgs), products, invoices, estimates, transactions, exchange/sync status, or financial summaries in the Organization domain.
-> **Scope**: COA (sync ownership) and Accountant / agents assigned Organization work. Only when FEATURE AVAILABILITY does **not** say Organization is OFF.
+Not where FEATURE AVAILABILITY in your prompt says Organization is OFF. There the tool does not exist: do not look for another way in, and do not try to switch it on. The Primary User chooses that when they install or update Versa AGi.
 
-> **Harness tools:** Examples use shell form (`agictl organization …`). In a work cycle, call **`agictl_organization`** (registered when Organization is ON) and pass only the part **after** `agictl` as the `command` argument. Never prefix `agictl` in the argument. Full map: **cli_reference_agent.md** (*Harness tool invocation*).
+In a cycle the tool is `agictl_organization`.
 
-## Mental model
+## Rules
 
-| Concept | Meaning |
-|---------|---------|
-| **Organization** | A party (your company, customer, or vendor) — relationships emerge from invoices/estimates/transactions |
-| **Money** | Always **integer cents** (e.g. `$45.00` → `4500`) |
-| **Exchange** | Integration sync queue/status — inspect errors; COA runs sync |
-| **Accountant ops** | Invoice/expense/product authoring + reporting |
-| **COA sync** | Integration / exchange execution — not the Accountant's job |
+- **Money is whole cents.** 45.00 is `4500`. Never a decimal number.
+- **An organization is any party:** the Primary User's own company, a customer, a supplier. What it is to the business shows in the invoices, estimates and transactions that name it.
+- **Look before you add.** `list` first. A second record for the same party or product is a fault someone has to merge later.
+- **Who does what.** The agent with the Accountant role keeps invoices, estimates, expenses, products and the summaries. COA runs any connector to an outside accounting system. A subagent that finds a failed `exchange` row tells COA.
+- **Demo data.** `demo clear` is refused when real records exist. Never clear or seed a store that is in use.
+- **A credential record holds a secret.** Taking one from the Primary User: "Taking a secret from the owner" in `security_protocol`. `credential list` and `credential get <id>` show a record with each secret as `[hidden]`. `get <id> --secret` prints the secret: it is for a program that signs in, never for you to read or repeat. Store one with your organization tool (`credential add` or `update` with `--configuration '<json>'`): the tool hands the settings over on standard input, so they are not on a command line.
 
-## Common commands
+## When Versa - Business Admin is also installed
+
+One system holds the records: the one the Primary User named.
+
+- Until they say Business Admin has taken over, the records are here.
+- After a move they asked for, Business Admin holds them: `business_admin_operate`.
+- Never keep the same record in both. Not sure which system it is: ask them once.
+
+## Commands
+
+Every entity has the same actions:
+
+```bash
+agictl organization <entity> list
+agictl organization <entity> get <id>
+agictl organization <entity> add --help
+agictl organization <entity> update <id> --help
+agictl organization <entity> delete <id>
+```
+
+| Entities | |
+|---|---|
+| Parties | `org`, `org-address`, `org-email`, `org-staff`, `org-staff-address`, `address`, `email` |
+| Sales | `product`, `estimate`, `estimate-item`, `invoice`, `invoice-item` |
+| Money moved | `transaction` |
+| Other | `credential`, `picklist`, `exchange` |
+
+- `list` takes `--org-id <id>`, `--status <status>`, `--external-id <id>` and `--limit <n>`.
+- `add` and `update` take one option per field. `--help` lists them; it works through the tool too.
+- `upsert` exists on `org`, `product`, `estimate`, `invoice`, `transaction` and `exchange`. It needs `--external-id`: a record with that id is updated, otherwise one is added. It is for records that come from another system. `delete` removes a record for good.
+- `exchange` rows are the queue of a connector: which record goes to or came from which outside system, its `status` and its `error_message`. The product ships no connector.
+- `agictl organization demo status`, `demo seed`, `demo clear`: sample data for a new, empty store.
+
+An invoice, start to end:
 
 ```bash
 agictl organization org list
 agictl organization org add --name "Acme LLC" --notes "customer"
-agictl organization org get <id>
-
-agictl organization product list
-agictl organization invoice list
-agictl organization invoice add --customer-org-id <id> --status draft
+agictl organization invoice add --customer-org-id <id> --status draft --issue-date 2027-01-15 --due-date 2027-02-14
 agictl organization invoice-item add --invoice-id <id> --product-id <id> --quantity 1 --unit-price-cents 4500
-
-agictl organization transaction list
-agictl organization estimate list
-agictl organization exchange list
-agictl organization exchange get <id>
+agictl organization invoice get <id>
 ```
 
-Entity actions are consistent: `add` / `get` / `list` / `update` / `delete` on every entity, and `upsert` on the entities that carry an external id (the ones synced from another system). Discover flags with `agictl organization <entity> add --help`.
+## Dates and times
 
-Times in `get` / `list`:
-- `created_at` and `updated_at` are in local time with the zone name (`2026-11-13 11:30 EST`).
-- Invoice, estimate and transaction dates (`issue_date`, `due_date`, `paid_date`, `expiry_date`, `transaction_date`) are calendar dates. They come back exactly as stored.
-- A script that reads `created_at` or `updated_at` adds `--stored` to get the stored UTC value.
-
-## Rules of engagement
-
-1. **Feature gate** — If spawn context says Organization is OFF, do not use this command group.
-2. **Cents only** — Never pass dollar floats for money fields.
-3. **Sync boundary** — Accountant: fix data quality and ops; escalate sync/credential/exchange failures to COA.
-4. **Demo data** — `organization demo seed|clear|status` is for empty/demo datasets only; never clear a store that holds real records.
-5. **Deeper CLI** — Full surface: **cli_reference.md** (`organization` group) on demand.
+- `created_at` and `updated_at` come back in local time with the zone name (`2027-01-15 11:30 EST`). A script that reads them adds `--stored` to `get` or `list` for the stored UTC value.
+- `issue_date`, `due_date`, `paid_date`, `expiry_date` and `transaction_date` are calendar dates. They come back as stored.

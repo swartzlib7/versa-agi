@@ -153,7 +153,7 @@ class TestNothingOfAnyoneElses(unittest.TestCase):
         from click.testing import CliRunner
         db = os.path.join(self.tmp, "agents.db")
         conn = sqlite3.connect(db)
-        conn.execute("CREATE TABLE agents (name TEXT, inactive INTEGER, protected INTEGER)")
+        conn.execute("CREATE TABLE agents (name TEXT, inactive INTEGER, protected INTEGER, status TEXT)")
         conn.commit()
         conn.close()
         leftover = self._write(self.etc, "agents", "clerk.env")

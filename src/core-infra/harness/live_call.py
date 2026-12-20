@@ -30,6 +30,8 @@ from dataclasses import dataclass, field
 import local_time
 from typing import Any, Callable
 
+from harness import agictl_call
+
 LIVE_API_BASE = os.environ.get("VERSA_LIVE_API_BASE", "https://api.openai.com/v1")
 LIVE_WS_BASE = os.environ.get("VERSA_LIVE_WS_BASE", "wss://api.openai.com/v1")
 
@@ -858,17 +860,10 @@ def run_bridge(args: list[str], stdin: str | None = None, timeout: int = BRIDGE_
     env = dict(os.environ)
     env[BRIDGE_ENV] = BRIDGE_ENV_VALUE
     try:
-        proc = subprocess.run(
-            ["agictl", "message", "call-bridge", *args],
-            input=stdin,
-            capture_output=True,
-            text=True,
-            timeout=timeout,
-            env=env,
-        )
+        proc = agictl_call.run(["message", "call-bridge", *args], input=stdin, timeout=timeout, env=env)
     except subprocess.TimeoutExpired:
         return {"success": False, "error": "call bridge timed out", "code": "bridge_timeout"}
-    except OSError as exc:
+    except (OSError, ValueError) as exc:
         return {"success": False, "error": str(exc), "code": "bridge_missing"}
     for line in reversed((proc.stdout or "").splitlines()):
         line = line.strip()

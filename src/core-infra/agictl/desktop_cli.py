@@ -8,7 +8,7 @@ expand, fullscreen, restore for an open interface, minimize for an open app, and
 `desktop see pu [--screen N]` takes a picture of screens.
 HeteroSphere asks the Primary User to allow looking, operating, and pictures separately
 (pictures on each screen), unless a standing grant is active. Contract:
-design/spec/state/state_computer_use.md §1, §2.4 and state_versa_desktop.md §1.8.
+heterosphere/docs/state/state_computer_use.md §1, §2.4 and state_versa_desktop.md §1.8.
 """
 
 from __future__ import annotations

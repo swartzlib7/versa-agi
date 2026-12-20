@@ -96,6 +96,8 @@ EXPECTED_INPUT_BINDINGS = {
     "z-ai/glm-5.3-flash": "openrouter",
     # DR-CM-18
     "deepseek/deepseek-v4.1-flash-1017": "openrouter",
+    # DR-CM-19
+    "deepseek/deepseek-v4.1-flash-1214": "openrouter",
     # DR-LOC-01
     "qwen3.6:35b": "llamacpp",
     "qwen3.8:27b": "llamacpp",
@@ -200,6 +202,7 @@ class RegistryTestCase(unittest.TestCase):
                 "gemini-4-neon", "gemini-4-argon", "google/gemini-4-neon", "google/gemini-4-argon",
                 "gpt-6.2-astra", "openai/gpt-6.2-astra",
                 "deepseek/deepseek-v4.1-flash-1017",
+                "deepseek/deepseek-v4.1-flash-1214",
             ):
                 if key in cls.catalog or not cfg.has_option("catalog_library", key):
                     continue
@@ -488,7 +491,8 @@ class TestCoverageAndAdvice(RegistryTestCase):
         self.assertEqual(len(hints), 2)
         self.assertTrue(any("output image" in hint for hint in hints))
         self.assertTrue(any("output video" in hint for hint in hints))
-        self.assertTrue(all("Build Guide" in hint for hint in hints))
+        self.assertTrue(all("Versa AGi update" in hint for hint in hints))
+        self.assertTrue(all(".md" not in hint and "skill" not in hint for hint in hints))
         self.assertTrue(all("agictl model driver map" not in hint for hint in hints))
 
     def test_catalog_enrichment_distinguishes_filled_and_hollow_capabilities(self):

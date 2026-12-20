@@ -15,7 +15,7 @@ agictl task list --all
 agictl awareness table --status active --limit 10
 ```
 
-If the count is above zero, read them with `agictl message get` — `cat .agent/skills/cli_reference.md` for its arguments.
+If the count is above zero, read them with `agictl message get`. Its arguments: `agictl message get --help`.
 
 ### Reading the two task lists
 
@@ -33,5 +33,5 @@ Do not start a future-dated task on your own initiative. Surface it and let the
 Primary User choose.
 
 Do not invent flags. `agictl task list` takes `--all` and nothing else; there is
-no `--status`. If a command is rejected, run `agictl <group> <verb> --help` or
-`cat .agent/skills/cli_reference.md` rather than guessing another flag.
+no `--status`. If a command is rejected, run `agictl <group> <verb> --help`
+rather than guessing another flag.

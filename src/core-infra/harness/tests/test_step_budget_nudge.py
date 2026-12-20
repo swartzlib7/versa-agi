@@ -51,11 +51,13 @@ class TestBudgetMessageTone(unittest.TestCase):
 class TestBudgetFinalize(unittest.TestCase):
     def test_harness_close_confirms_no_handoff(self):
         done = subprocess.CompletedProcess([], 0, "🛑 Cycle ended: x", "")
-        with patch("harness.agent_harness.subprocess.run", return_value=done) as run:
+        # Every agictl start of the harness goes through agictl_call.run, which
+        # is given the arguments and puts none of them on a command line.
+        with patch("harness.agent_harness.agictl_call.run", return_value=done) as run:
             _finalize_cycle_step_budget("coa", 300, 300)
-        cmd = run.call_args[0][0]
-        self.assertEqual(cmd[:3], ["agictl", "cycle", "end"])
-        self.assertIn("--no-handoff", cmd)
+        arguments = run.call_args[0][0]
+        self.assertEqual(arguments[:2], ["cycle", "end"])
+        self.assertIn("--no-handoff", arguments)
 
 
 if __name__ == "__main__":

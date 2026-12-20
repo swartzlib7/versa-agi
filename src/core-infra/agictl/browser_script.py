@@ -280,6 +280,17 @@ def run_body(url: str, steps: list, *, screenshot_dir: str = "") -> str:
     return "\n".join(lines) + "\n"
 
 
+def extract_expression(selector: str, attribute: str | None = None) -> str:
+    """What ``browser extract`` reads from the page: a list, one entry per element
+    the selector matches. Text without ``attribute``; with it, that attribute's
+    value from every matching element that has it."""
+    found = f"page.locator({selector!r})"
+    if attribute:
+        return (f"{found}.evaluate_all("
+                f"{'(found, name) => found.map(e => e.getAttribute(name)).filter(v => v !== null)'!r}, {attribute!r})")
+    return f"{found}.all_text_contents()"
+
+
 # Listing and clearing sessions needs no browser: plain scripts, run as the agent.
 SESSIONS_LIST_SCRIPT = '''
 import json, os, pwd, time

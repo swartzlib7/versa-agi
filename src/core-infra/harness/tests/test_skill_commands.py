@@ -36,7 +36,6 @@ ROOT = agictl_cli.cli
 
 # Text that mentions a command in a sentence and is not an example to run.
 PROSE = {
-    ("skills/communication.md", "task add to create 3 tasks."): "an example of a message not to send",
     ("config/update_notes/3.8.1.md", "organization … get / list"): "a sentence naming two actions",
     ("harness/agent_harness.py", "model default"): "a log line (\"model default\" reasoning level)",
 }

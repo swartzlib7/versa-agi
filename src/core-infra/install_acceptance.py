@@ -1,7 +1,7 @@
 """
 Install acceptance registration — submit, tripwire, and status for agitop.
 
-See design/Versa AGi - Production Plan.md §6.8, Iteration 24.
+See design/spec/state/state_install_acceptance.md.
 """
 
 from __future__ import annotations

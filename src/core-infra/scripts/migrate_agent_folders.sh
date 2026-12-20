@@ -168,7 +168,7 @@ anything_to_move() {
   return 1
 }
 
-# The three folders, as setup.sh makes them (System Design §IX.2). Only on a
+# The three folders, as setup.sh makes them (state_paths_permissions.md §1.3). Only on a
 # machine that has the two roots: a new machine gets them from setup.
 ensure_agents_folders() {
   local dir owner mode

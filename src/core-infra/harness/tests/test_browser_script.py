@@ -219,6 +219,24 @@ class TestSessionsAndSteps(unittest.TestCase):
         self.assertIn("run_steps(page, json.loads(", src)
         self.assertIn("finish(browser, page)", src)
 
+    def test_extract_reads_every_match_with_or_without_an_attribute(self):
+        # One attribute of several elements used to fail: the page call took one element only.
+        text = b.extract_expression('a[rel="next"]')
+        links = b.extract_expression("nav a", "data-it's")
+        self.assertTrue(text.endswith(".all_text_contents()"))
+        self.assertIn(".evaluate_all(", links)
+        self.assertNotIn("get_attribute(", links)
+        for expression in (text, links):
+            body = ("with sync_playwright() as p:\n"
+                    "    browser, page = open_page(p, 'https://example.com')\n"
+                    f"    emit(\"EXTRACT\", {expression})\n"
+                    "    finish(browser, page)\n")
+            compile(b.build_script(body), "<extract>", "exec")
+        with open(os.path.join(CORE_INFRA, "agictl", "cli.py"), encoding="utf-8") as handle:
+            command = handle.read()
+        self.assertIn("browser_script.extract_expression(selector, attribute)", command)
+        self.assertNotIn(".get_attribute(", command)
+
     def test_a_command_without_a_session_keeps_nothing(self):
         src = b.build_script(GOTO_BODY)
         self.assertIn("SESSION = ''", src)
@@ -351,6 +369,19 @@ class TestLiveSession(unittest.TestCase):
         self.assertEqual(os.stat(os.path.join(folder, "state.json")).st_mode & 0o777, 0o600)
         with open(os.path.join(folder, "user_agent"), encoding="utf-8") as handle:
             self.assertNotIn("Headless", handle.read())
+
+    def test_extract_returns_a_list_for_text_and_for_an_attribute(self):
+        def extract(selector, attribute=None):
+            body = ("with sync_playwright() as p:\n"
+                    f"    browser, page = open_page(p, {self.base + '/login'!r})\n"
+                    f"    emit('EXTRACT', {b.extract_expression(selector, attribute)})\n"
+                    "    finish(browser, page)\n")
+            return self.run_script(body)["extract"]
+        self.assertEqual(extract("input", "name"), ["user", "pass"])
+        self.assertEqual(extract("input", "type"), ["password"])       # only the elements that have it
+        self.assertEqual(extract("button", "type"), ["submit"])        # one match is a list too
+        self.assertEqual(extract("h1", "id"), [])                      # no match: an empty list, no wait
+        self.assertEqual(extract("button"), ["Go"])
 
     def test_a_step_that_fails_is_named_and_the_session_is_left_as_it_was(self):
         steps, _ = b.parse_steps('[{"do":"fill","selector":"#user","value":"x"},{"do":"click","selector":"#missing"}]')

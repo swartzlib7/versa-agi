@@ -49,20 +49,32 @@ class TestExecIdentityForward(unittest.TestCase):
         self.assertIn("AGICTL_AGENT_USER=agi-web-dev", joined)
         self.assertIn("AGICTL_TASKS_DB=/tmp/tasks.db", joined)
 
-    def test_get_exec_cmd_sudo_forwards_identity(self):
+    def test_a_script_is_started_as_the_agent_with_its_identity(self):
+        """The identity reaches the script through the pipe; the command line is fixed text."""
+        import subprocess
+        import caller_script
         env = {
             "AGICTL_AGENT_USER": "agi-web-dev",
             "USER": "watchdog",
             "VERSA_AGENT_NAME": "web-dev",
             "AGICTL_CONFIG": "/etc/versa-agi/agents/web-dev_config.json",
         }
-        with patch.dict(os.environ, env, clear=False):
-            cmd = agictl_cli._get_exec_cmd("bash", "/tmp/script.sh")
+        seen = {}
+
+        def stand_in(command, input=None, **_options):  # noqa: A002
+            seen.update(command=command, piped=input)
+            return subprocess.CompletedProcess(command, 0, b"", b"")
+        with patch.dict(os.environ, env, clear=False), \
+                patch.object(caller_script.subprocess, "run", stand_in):
+            agictl_cli._run_as_caller("bash", ".sh", "echo hello")
+        cmd = seen["command"]
         self.assertEqual(cmd[0:3], ["sudo", "-u", "agi-web-dev"])
-        self.assertEqual(cmd[3], "env")
-        self.assertIn("VERSA_AGENT_NAME=web-dev", cmd)
-        self.assertIn("AGICTL_CONFIG=/etc/versa-agi/agents/web-dev_config.json", cmd)
-        self.assertEqual(cmd[-2:], ["bash", "/tmp/script.sh"])
+        self.assertEqual(cmd[3:5], ["bash", "-c"])
+        self.assertEqual(cmd[-2:], ["bash", ".sh"])
+        self.assertNotIn("web-dev_config.json", " ".join(cmd))
+        self.assertIn(b"VERSA_AGENT_NAME=web-dev\0", seen["piped"])
+        self.assertIn(b"AGICTL_CONFIG=/etc/versa-agi/agents/web-dev_config.json\0", seen["piped"])
+        self.assertTrue(seen["piped"].endswith(b"\0\0echo hello"))
 
 
 class TestWrapperRecognizesAgiUsers(unittest.TestCase):

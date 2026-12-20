@@ -488,6 +488,14 @@ live_link=true
 #     true turns it on again; nothing else is needed.
 reply_drafts=false
 
+[business_admin]
+# Versa - Business Admin: the address of the install the agents work with, for
+# example http://localhost:3200. Empty until COA has installed it. Each agent's
+# script gets it as VBA_URL, beside the agent's own sign-in (VBA_EMAIL,
+# VBA_PASSWORD), which is kept in that agent's key file and never here.
+# Set with: agictl system config set-ini business_admin url <address>
+url=
+
 [live_call]
 # Live voice call (COA → Primary User). Edit via agitop → System Settings →
 # Live Call, or setup. PU-owned; reconcile carries values forward.

@@ -16,6 +16,8 @@ Requires root.
 """
 
 import os
+import pwd
+import re
 import sys
 import sqlite3
 import subprocess
@@ -27,6 +29,32 @@ if _CORE_INFRA not in sys.path:
     sys.path.insert(0, _CORE_INFRA)
 import db_connect  # noqa: E402
 import system_accounts  # noqa: E402
+
+
+def retired_shipped_skills(core_infra):
+    """Names in config/retired_skills.txt: shipped skills that left the product.
+
+    One name per line, without ".md"; "#" starts a comment. setup.sh reads the
+    same file.
+    """
+    names = []
+    path = os.path.join(core_infra, "config", "retired_skills.txt")
+    try:
+        with open(path, encoding="utf-8") as f:
+            for line in f:
+                name = line.split("#", 1)[0].strip()
+                if name and re.fullmatch(r"[A-Za-z0-9_]+", name) and name not in names:
+                    names.append(name)
+    except OSError:
+        pass
+    return names
+
+
+def _owner_name(path):
+    try:
+        return pwd.getpwuid(os.stat(path).st_uid).pw_name
+    except (OSError, KeyError):
+        return ""
 
 
 def sync():
@@ -136,16 +164,17 @@ def sync():
 
                 # Retired shipped names: COA merge is never --delete, so drop
                 # leftovers that are no longer in the shipped source.
-                for retired_stem in (
-                    "feature_statefold",
-                    "local_media_krea2_turbo",
-                    "task_completion_acknowledgment",
-                ):
+                # Only a copy that setup placed (owned by the watchdog user)
+                # goes: a skill COA wrote under the same name stays.
+                for retired_stem in retired_shipped_skills(core_infra):
                     retired_md = f"{retired_stem}.md"
-                    if retired_md not in shipped_md_names:
-                        retired_path = os.path.join(coa_skills_dest, retired_md)
-                        if os.path.isfile(retired_path):
-                            os.remove(retired_path)
+                    if retired_md in shipped_md_names:
+                        continue
+                    retired_path = os.path.join(coa_skills_dest, retired_md)
+                    if os.path.isfile(retired_path):
+                        if _owner_name(retired_path) != watchdog_user:
+                            continue
+                        os.remove(retired_path)
                     if retired_stem not in shipped_dir_names:
                         retired_dir_path = os.path.join(coa_skills_dest, retired_stem)
                         if os.path.isdir(retired_dir_path):

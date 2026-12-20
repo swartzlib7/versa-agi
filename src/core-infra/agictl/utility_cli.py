@@ -164,6 +164,7 @@ def register(
     require_pu_or_coa,
     load_catalog,
     tasks_db: str,
+    messages_db: str = "",
 ):
     @cli.group()
     def utility():
@@ -428,7 +429,12 @@ def register(
                 if t.get("utility_stop_alert"):
                     _vv_utility_alert(f"Utility task #{tid} failed — {um_id}: {e.code}: {e.message}")
                     alerts["stop"] = True
-                results.append({"success": False, "task_id": tid, "code": e.code, "error": e.message})
+                # No agent wakes for a Utility Task: the agent whose task it is is told of the failure.
+                from agictl import decision_notices, run_notices
+                told = decision_notices.deliver(messages_db, agent_name, run_notices.utility_failed(
+                    tid, t.get("title", ""), um_id, e.code))
+                results.append({"success": False, "task_id": tid, "code": e.code, "error": e.message,
+                                "agent_told": told})
         json_response(True, agent=agent_name, count=len(results), runs=results)
 
     @utility.command("freeze-tasks", hidden=True)

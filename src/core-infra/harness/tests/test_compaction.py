@@ -187,7 +187,7 @@ class TestHookWiring(unittest.TestCase):
 
     def test_no_read_is_limited_to_active_frames(self):
         import re
-        calls = re.findall(r'\["agictl", "cycle", "frames", "list"[^\]]*\]', self.text, flags=re.S)
+        calls = re.findall(r'\["cycle", "frames", "list"[^\]]*\]', self.text, flags=re.S)
         self.assertEqual(len(calls), 2)
         for call in calls:
             self.assertNotIn("--status", call)

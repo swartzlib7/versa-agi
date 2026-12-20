@@ -2,14 +2,15 @@
 """
 sync_poise.py
 
-Single deterministic deployer for sub-agent and watchdog poise files.
+Single deterministic deployer for subagent poise files.
 Executed by setup.sh on BOTH fresh install and --update — identical behavior.
 
 1. Roles registry — weave `config/roles/agent_poise.md` (shared skeleton)
    with each `config/roles/<role_id>/poise.md` (fragment) into
    `/etc/versa-agi/poise/roles/<role_id>/poise.md` (+ `role.ini` copy),
    then prune registry entries with no repo counterpart.
-2. Watchdog poise — `config/watchdog_poise.md` → the watchdog's poise beside the system's poise files.
+2. Watchdog poise — there is none: the watchdog account runs no model. The copy an
+   earlier version installed, and its source in the deployed product folder, are deleted.
 3. Active agents — refresh each agent's poise (agent_paths.poise_file) from the woven
    registry (role label → role_id via role.ini; unknown labels map to `custom`).
 
@@ -150,16 +151,27 @@ def deploy_roles_registry(core_infra: str, watchdog_user: str, coa_user: str) ->
     return label_map
 
 
-def deploy_watchdog_poise(core_infra: str, watchdog_user: str) -> None:
-    """config/watchdog_poise.md → the watchdog's poise, beside the system's poise files."""
-    src = os.path.join(core_infra, "config", "watchdog_poise.md")
-    if not os.path.isfile(src):
-        _fail(f"watchdog poise source missing: {src}")
-    dest = os.path.join(POISE_DIR, f"{watchdog_user}.md")  # agent-paths: system file (the watchdog's)
-    shutil.copy2(src, dest)
-    subprocess.run(["chown", f"{watchdog_user}:{watchdog_user}", dest], check=False)
-    subprocess.run(["chmod", "640", dest], check=False)
-    print(f"Watchdog poise deployed → {dest}")
+# Poise files of the system that share the folder: never deleted by the step below.
+_SYSTEM_POISE_NAMES = ("coa", "task_protocol", "anchor_full", "ide_session", "AGENTS")
+
+
+def retire_watchdog_poise(core_infra: str, watchdog_user: str, coa_user: str) -> list:
+    """Delete the watchdog poise an earlier version installed, and its source.
+
+    The watchdog account runs no model, so the product ships no poise for it.
+    An updated machine keeps both files (setup copies without deleting), so
+    they are removed here on every run. Returns the paths it deleted.
+    """
+    stale = [os.path.join(core_infra, "config", "watchdog_poise.md")]
+    if watchdog_user and watchdog_user != coa_user and watchdog_user not in _SYSTEM_POISE_NAMES:
+        stale.append(os.path.join(POISE_DIR, f"{watchdog_user}.md"))  # agent-paths: system file (the watchdog's)
+    deleted = []
+    for path in stale:
+        if os.path.isfile(path) or os.path.islink(path):
+            os.remove(path)
+            deleted.append(path)
+            print(f"Watchdog poise removed (the watchdog runs no model): {path}")
+    return deleted
 
 
 def refresh_agent_poises(label_map: dict, watchdog_user: str, coa_user: str) -> None:
@@ -214,7 +226,7 @@ def main() -> None:
         _fail("requires root privileges")
     core_infra, watchdog_user, coa_user = _resolve_env()
     label_map = deploy_roles_registry(core_infra, watchdog_user, coa_user)
-    deploy_watchdog_poise(core_infra, watchdog_user)
+    retire_watchdog_poise(core_infra, watchdog_user, coa_user)
     refresh_agent_poises(label_map, watchdog_user, coa_user)
 
 

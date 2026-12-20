@@ -108,10 +108,16 @@ class TestConnectionRequestCommand(_Db):
         with open(conf, "w") as f:
             json.dump({"versavoice": {"api_token": "tok", "sub_account_id": "sub_1"}}, f)
         self.env = {"AGICTL_CONFIG": conf}
+        # COA is in the registry: the External Comms check refuses when it
+        # cannot read the registry (SEC-TD-13).
+        agents_db = os.path.join(self.tmp.name, "agents.db")
+        with sqlite3.connect(agents_db) as conn:
+            conn.execute("CREATE TABLE agents (name TEXT, protected INTEGER, can_message_connections INTEGER)")
+            conn.execute("INSERT INTO agents VALUES ('coa', 1, 1)")
         self._patches = [
             patch.object(agictl_cli, "tasks_db", self.db),
             patch.object(agictl_cli, "tasks_reader", self.reader),
-            patch.object(agictl_cli, "agents_db", os.path.join(self.tmp.name, "agents.db")),
+            patch.object(agictl_cli, "agents_db", agents_db),
         ]
         for p in self._patches:
             p.start()

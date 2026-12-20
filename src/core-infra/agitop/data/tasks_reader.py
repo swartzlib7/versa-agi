@@ -20,7 +20,7 @@ try:
     )
 except ImportError:
     # TD-SCRIPT-001: Reserved-name protection for shared system projects.
-    RESERVED_SYSTEM_PROJECTS = {"AGi-Tools", "Versa-BusinessAdmin"}
+    RESERVED_SYSTEM_PROJECTS = {"AGi-Tools", "General", "Versa-BusinessAdmin"}
 
     def is_reserved_system_project(name: str) -> bool:
         return name in RESERVED_SYSTEM_PROJECTS
@@ -33,13 +33,15 @@ CONNECTION_HOLD_MINUTES = 1440
 
 def connection_check_description(uid: str, name: str, reason: str = "") -> str:
     return (
-        "Re-read connection_lifecycle.md §4 before acting. "
+        "Load the skill connection_lifecycle (section 3) before acting. "
         f"Connection invitation sent to {name} (uid {uid}). "
         f"Reason: {reason.strip() or 'not given'}. "
-        "Check `agictl connection list agent` for them. "
-        "Accepted: introduce yourself (self_introduction.md); if the reason is a live call, "
+        "No command reports whether they accepted, and a second `agictl connection request` sends "
+        "a second invitation: do not run it. Send them your introduction (`agictl message send`). "
+        "It went out: they accepted; if the reason is a live call, "
         f"place it now with agictl_call_pu (recipient_id={uid}) and the brief from the reason; "
         "then `agictl task done <this_task_id>`. "
+        "Refused as not connected (nothing was sent): not accepted yet. "
         "Not accepted, wake_cycle_count 0: tell whoever asked, then "
         f"`agictl task snooze <this_task_id> {CONNECTION_RECHECK_MINUTES}`. "
         "Not accepted, wake_cycle_count 1 or more: ask whoever asked when to check again, then "

@@ -1,186 +1,127 @@
----
-description: Awareness-First memory procedure (MANDATORY — always injected)
----
+# Memory Management: what to write down before a cycle ends. Awareness first, then memory. Always in your prompt
 
-# Memory Management Skill
+You start each cycle with what earlier cycles wrote down, and nothing else. Do these five steps before every `cycle end`.
 
-> **MANDATORY**: This skill MUST be executed before ending every cycle. It is always injected regardless of triage classification.
-   └─ EACH TIME YOU START A WORK CYCLE, YOUR MEMORY IS FROM THE PREVIOUS COMPLETED CYCLE (ACCUMULATIVE).
-   └─ Keep your memory up to date as a unit that reflects the concrete past, present situation and potential future.
+**A cycle in which nothing happened writes nothing.** If you only checked on a wait, nothing changed and no message came, add no conclusion and end the cycle.
 
-## Purpose
+## 1. Reflect
 
-Awareness drives action. Before writing factual memory, you must first **reflect on what you observed**, **conclude what it means**, and **decide what to do about it**. This ensures every cycle produces strategic insight, not just data.
+Look at what happened this cycle. Write nothing yet.
 
-Memory is your only persistence between cycles — **if you don't write it, you won't remember it.**
+| Look at | For |
+|---|---|
+| The system | How tools behaved, what changed, new limits |
+| The person | How they wrote or spoke (the emotion tags on a voice message come first), what they prefer, what they told you to do |
+| The intention | What they were trying to achieve, beyond the words |
+| The reason | Why it matters |
 
-## Procedure (5 Steps)
+## 2. Conclude
 
-### Step 1: Reflect — What did I observe?
+A conclusion is something you now understand about a `connection`, a `project`, a `game`, the `system` or your`self`.
 
-Review everything that happened this cycle across four dimensions:
-
-| Dimension | What to observe |
-|-----------|----------------|
-| **System** | Tool behaviors, infrastructure changes, performance patterns, new constraints |
-| **User** | Communication style, emotional tone (use VersaVoice emotion tags as primary signal), preferences revealed, instructions given |
-| **Intention** | What was the PU or task actually trying to achieve? (not just what was said) |
-| **Reason** | Why does this matter? What's the strategic significance? |
-
-Do NOT write anything yet — just observe and form understanding.
-
-### Step 2: Conclude — What do I now understand?
-
-From your reflections, formulate **conclusions** — statements of understanding about the world. Each conclusion targets a subject (connection, project, game, system, or self).
+Look at your own board first. Change an entry in place of adding a second one:
 
 ```bash
-# Example: conclusion about a connection
-agictl awareness add conclusion \
-  --subject connection --subject-id "<contact_uid>" \
-  --content "Prefers concise updates over detailed reports. Responds faster to voice messages." \
-  --context "Observed across 3 recent message exchanges — short replies to long texts, immediate reply to voice"
-
-# Example: conclusion about a project
-agictl awareness add conclusion \
-  --subject project --subject-id "<project_id>" \
-  --content "The design phase is blocked by missing stakeholder input, not technical constraints." \
-  --context "Task #42 blocked for 3 cycles without technical blockers"
-
-# Example: conclusion about a game
-agictl awareness add conclusion \
-  --subject game --subject-id "<game_id>" \
-  --content "PU is most engaged when discussing career strategy; energy drops on administrative tasks." \
-  --context "Pattern across last 5 interactions"
-
-# Example: self-awareness
-agictl awareness add conclusion \
-  --subject self \
-  --content "I tend to over-explain in messages when a short confirmation would suffice." \
-  --context "PU feedback: 'just say done'"
+agictl awareness table --status active
+agictl awareness revise <entry_id> --content "Updated understanding"    # it changed
+agictl awareness supersede <entry_id>                                   # it stopped being true
 ```
 
-> **Revise, don't duplicate.** Before writing a new conclusion, you MUST check **your** board (table defaults to you; do not batch-supersede a fleet dump):
-> ```bash
-> agictl awareness table --status active
-> ```
-> Fleet view (COA orchestration only): `agictl awareness table --status active --all`
-> If a similar entry exists, do NOT duplicate it. If it needs updating, revise it:
-> ```bash
-> agictl awareness revise <entry_id> --content "Updated understanding..."
-> ```
-> If a conclusion simply stopped being true (no replacement), retire it:
-> ```bash
-> agictl awareness supersede <entry_id>
-> ```
-> Never use `complete` on a conclusion — `completed` is an action status only (the CLI rejects it).
->
-> **Pin standing rules.** Your spawn shows only your newest five conclusions, so an older rule can slide out of view. Pin a conclusion that must stay visible every cycle — a constraint or commitment ("no nudges to Robin until she writes first"), never a status note:
-> ```bash
-> agictl awareness pin <entry_id>      # max 10; shown as PINNED CONCLUSIONS at every spawn
-> agictl awareness unpin <entry_id>
-> ```
-> `revise` keeps the pin on the new entry. `supersede` ends it. Re-check pins when the wake block shows a long gap or an outage.
-> 
-> **Idle Cycle Rule**: If this cycle was completely idle (e.g., you just checked wait statuses, nothing changed, and no new messages were received), DO NOT log a new conclusion. It is correct and expected to exit an idle cycle without adding redundant awareness entries.
-
-### Step 3: Act — What should I do about it?
-
-From your conclusions, formulate **actions** — concrete next steps linked to a parent conclusion.
+Then add what is new:
 
 ```bash
-# Action linked to the "concise updates" conclusion
-agictl awareness add action \
+agictl awareness add conclusion \
   --subject connection --subject-id "<contact_uid>" \
-  --content "Switch to bullet-point format for status updates. Use voice for anything nuanced." \
-  --action-conclusion-id <conclusion_id>
-
-# Action linked to the "blocked by stakeholder" conclusion
-agictl awareness add action \
-  --subject project --subject-id "<project_id>" \
-  --content "Create a task to ping stakeholder for design input. Set wake_after for 2 days." \
-  --action-conclusion-id <conclusion_id>
+  --content "Prefers short updates. Answers voice messages faster than text." \
+  --context "Three exchanges this week: short replies to long texts, an immediate reply to voice"
 ```
 
-> **Complete actions when done** (actions only — conclusions are revised or superseded):
-> ```bash
-> agictl awareness complete <action_id>
-> ```
-> An action that became moot (parent conclusion no longer holds) is retired with `awareness supersede <action_id>` instead.
+- `--subject-id` is the uid or the id. Leave it out for `system` and `self`.
+- A conclusion is never completed: `complete` is for actions only.
+- The COA sees every agent's board with `agictl awareness table --status active --all`. Never supersede from that view in bulk.
 
-### Step 4: Profile — Write factual memory
+**Pin a standing rule.** Your prompt shows your newest five conclusions. A limit or a promise that must stay in view every cycle ("no reminders to Robin until she writes first") is pinned. A status note never is.
 
-Now write back the factual data that changed this cycle using existing memory commands.
+```bash
+agictl awareness pin <entry_id>      # at most 10; shown as PINNED CONCLUSIONS
+agictl awareness unpin <entry_id>
+```
 
-**Connection Memory** (for each contact you communicated with):
+`revise` keeps the pin. `supersede` ends it. Read your pins again after a long gap or an outage.
+
+## 3. Act
+
+An action is a next step. When it follows from a conclusion, link it with `--action-conclusion-id`; when it does not (a step you decided, an instruction you were given), leave the option out. Never write a conclusion only to carry an action.
+
+```bash
+agictl awareness add action \
+  --subject connection --subject-id "<contact_uid>" \
+  --content "Send status as a short list. Use voice for anything delicate." \
+  --action-conclusion-id <conclusion_id>
+agictl awareness complete <action_id>      # done
+agictl awareness supersede <action_id>     # no longer needed
+```
+
+## 4. Write memory
+
+Write only what changed. Each kind of fact has one home:
+
+| What | Home |
+|---|---|
+| How a person wants to be spoken to: voice or text, language, hours, style | That person's connection memory. It is shown with every conversation with them |
+| A standing instruction from the Primary User about how you work | System memory, key `user_instruction_<subject>`. It is shown first in OPERATIONAL MEMORY at every spawn |
+| A limit or a discovery about the system | System memory, key `constraint_<subject>` or `discovery_<subject>` |
+| Where you stand on a project | Project memory |
+| A promise to come back to someone, or something to do at a set time | A task with a due date (task protocol), never memory |
+
+**Connection memory**
 
 ```bash
 agictl memory connection set <contact_uid> \
-  --preferences '{"voice_vs_text": "voice", "language": "en", "comm_style": "casual"}' \
-  --personal-notes "Enjoys hiking, has two kids, recently started a new job" \
-  --comm-style "Direct communicator, appreciates brevity" \
+  --preferences '{"voice_vs_text": "voice", "language": "en"}' \
+  --comm-style "Direct, likes short answers" \
+  --personal-notes "Hikes at weekends, two children" \
   --rapport building \
-  --emotional-notes "Excited about the new project, tone was enthusiastic"
+  --emotional-notes "Pleased with the progress this week"
 ```
 
-**Rapport levels:** `new` → `building` → `established` → `strong`
+`--rapport` is `new`, `building`, `established` or `strong`.
 
-**Project Memory** (for each project you worked on):
+**Project memory** is where you stand right now, and nothing else.
 
 ```bash
 agictl memory project set <project_id> \
-  --phase "Phase 2 — audition preparation" \
-  --decisions "Chose to prioritize commercial auditions first because they have shorter turnaround" \
-  --blockers "Waiting for headshot photographer availability" \
-  --next-steps "Schedule headshots, prepare 2 commercial monologues"
+  --phase "Second draft of the report" \
+  --decisions "Figures by quarter, because the board reads them that way" \
+  --blockers "Waiting for the March numbers" \
+  --next-steps "Add March, send the draft for review"
 ```
 
-Each option of `memory project set` replaces that whole field. Write the full current text, not an addition, and keep a field under 600 characters: that is how much of it you are shown at spawn.
+- Each option replaces that whole field. Write the full current text and keep it under 600 characters: that is how much you are shown at spawn.
+- Not here: how to work on the project (build and check steps, conventions, pitfalls) is the project skill. What the work must do, its plan and its results are the state document. How far one task is goes in that task's journal.
 
-**System Memory** (new discoveries, constraints, or instructions):
+**System memory**
 
 ```bash
-agictl memory system set "reporting_schedule" "Daily updates at 6:30 PM to Alex"
-agictl memory system set "constraint_attachment_limit" "Max 10 attachments per message send"
-agictl memory system set "user_instruction_no_emoji" "Primary User prefers no emoji in messages"
+agictl memory system set "user_instruction_no_emoji" "The Primary User wants no emoji in messages"
 ```
 
-Key prefixes: `constraint_*`, `discovery_*`, `user_instruction_*`, `schedule_*`
+- Keys are shared by every agent on the machine. A key another agent holds is refused: put your name at the end (`report_time.<your_name>`).
+- Your entries are shown at every spawn as OPERATIONAL MEMORY, each with its date. Keys that start with `constraint`, `user_instruction`, `rule` or `instruction` come first. A value over 600 characters is left out, so keep values short.
+- Delete what no longer holds: `agictl memory system delete <key>`.
 
-**A key belongs to one agent.** System-memory keys are shared by every agent on the machine, so a key another agent already uses is refused. When that happens, put your own name at the end: `reporting_schedule.<your_name>`. The examples above are examples: do not copy their keys.
-
-Your own system memory appears at every spawn as **OPERATIONAL MEMORY**, with each entry's last-updated date. Keys starting `constraint`, `user_instruction`, `rule` or `instruction` (then `_` or `.`) are listed first, then the rest, newest first. Values over 600 characters and entries past the block size are left out with a pointer — keep values short, and mark resolved entries as such or delete them.
-
-> Only write what changed — don't rewrite unchanged memory.
-
-### Step 5: Verify
-
-Confirm your awareness and memory were persisted:
+## 5. Verify
 
 ```bash
-# Check your awareness entries from this cycle (own board)
 agictl awareness table --status active
-
-# Check factual memory
 agictl memory connection list
 agictl memory system list
 ```
 
-## COA fleet maintenance
+## Notes
 
-COA (and the PU) may maintain another agent's factual memory the same way as awareness `--agent`:
-
-```bash
-agictl memory connection list --agent <name>
-agictl memory project list --agent <name>
-agictl memory system list --agent <name>
-```
-
-Sub-agents cannot pass `--agent` for someone else. Without `--agent`, system list stays global.
-
-## Important Notes
-
-- **Awareness before Profile** — Steps 1-3 MUST complete before Step 4. The agent must synthesize understanding before updating factual records.
-- **Be concise** — memory is injected into your context on wake; verbose memory wastes tokens.
-- **Emotion tags take priority** — if VersaVoice emotion tags are present in messages, use them as the primary signal for relational memory.
-- **If you didn't communicate with anyone** — skip connection memory in Step 4 but still do Steps 1-3 for any other observations.
-- **Enforcement gate** — `cycle end` validates that awareness was recorded this session. A warning is logged if no awareness entries were created. **IDE session:** there is no cycle — do not run `cycle end`.
+- Steps 1 to 3 come before step 4: understand first, then record.
+- No conversation with anyone this cycle: skip connection memory.
+- `cycle end` warns when no awareness was recorded this cycle. In a cycle where nothing happened, that warning is expected.
+- **IDE session:** there is no cycle. Do not run `cycle end`.
+- The COA can read another agent's memory by adding `--agent <name>` to `memory connection list`, `memory project list` or `memory system list`. A subagent cannot.

@@ -204,6 +204,8 @@ _MODEL_DRIVER_ROWS: tuple[ModelDriver, ...] = (
     ),
     # DR-CM-18 — OpenRouter DeepSeek V4.1 Flash 1017 image input.
     _binding("deepseek/deepseek-v4.1-flash-1017"),
+    # DR-CM-19 — OpenRouter DeepSeek V4.1 Flash 1214 image input.
+    _binding("deepseek/deepseek-v4.1-flash-1214"),
     # DR-CM-13 — OpenRouter Gemini 3.7 Flash image + video_url.
     _binding("google/gemini-3.7-flash"),
     _binding(
@@ -506,7 +508,6 @@ def advise_driver_gaps(
         providers=providers,
     )
     hints: list[str] = []
-    guide = "Versa AGi - Model Driver Build Guide.md"
 
     def _check(direction: str, modalities: Iterable[str] | None) -> None:
         for raw in modalities or ():
@@ -517,8 +518,10 @@ def advise_driver_gaps(
                 continue
             hints.append(
                 f"No exact executable ModelDriver for {catalog_key} "
-                f"{direction} {modality} (◇). COA: evaluate the wire shape and "
-                f"prepare a source adapter/binding contribution per {guide}."
+                f"{direction} {modality} (◇). It cannot be used for that yet: "
+                f"support comes with a Versa AGi update. COA: collect the provider's "
+                f"endpoint, a sample request and a sample response, and give them "
+                f"to the Primary User."
             )
 
     _check("input", input_modalities)
