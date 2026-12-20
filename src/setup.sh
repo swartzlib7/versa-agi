@@ -70,7 +70,7 @@ fi
 
 # Product semver — do not name this VERSION. detect_os / install_acceptance
 # source /etc/os-release which sets Ubuntu's VERSION= (e.g. "24.04.4 LTS …").
-PRODUCT_VERSION="3.17.1"
+PRODUCT_VERSION="3.17.2"
 _VERSION_FILE="${SCRIPT_DIR_EARLY}/core-infra/VERSION"
 if [ -f "${_VERSION_FILE}" ]; then
   PRODUCT_VERSION="$(tr -d '[:space:]' < "${_VERSION_FILE}")"
@@ -106,7 +106,7 @@ fi
 UPDATE_MODE=false
 DRY_RUN=false
 SKIP_VERIFY=false
-GRACE_PERIOD=60
+GRACE_PERIOD=120
 REPO_BRANCH=""
 PROMOTE_NORMAL=false
 HOME_COA_KEY=false
@@ -129,7 +129,7 @@ while [ $# -gt 0 ]; do
       echo "  --home-coa-key     With --promote-normal, rebind as agiAgentKey=coa after collision check"
       echo "  --dry-run          Preview changes without applying"
       echo "  --skip-verify      Skip post-deploy health check"
-      echo "  --grace N          Agent drain grace period in seconds (default: 60)"
+      echo "  --grace N          Seconds agents get to hand off before an update (default: 120)"
       echo "  --branch NAME      Deploy from a specific git branch"
       exit 0
       ;;
@@ -879,34 +879,56 @@ if [ "${UPDATE_MODE}" = true ]; then
 
 
   # ─── U3: Drain Running Agents ────────────────────────
+  # Every agent in a cycle, COA and subagents, is asked to hand off first, the
+  # way the shutdown guard does (scripts/shutdown_guard.sh): the harness tells
+  # it at its next safe point, and it ends its cycle with a handoff. Only a
+  # cycle still running when --grace is over is stopped; its next cycle is told
+  # it was cut. Lifeline is paused (U2), so no cycle starts meanwhile.
+  # state_install_update.md IU-D8.
   section "Update — Drain Agents"
-  drain_agent() {
-    local user=$1
-    local waited=0
-    if pgrep -u "${user}" -f "harness.agent_harness" &>/dev/null; then
-      info "Agent running as ${user} — waiting for natural exit..."
-      while pgrep -u "${user}" -f "harness.agent_harness" &>/dev/null && [ ${waited} -lt ${GRACE_PERIOD} ]; do
-        sleep 5
-        waited=$((waited + 5))
-        info "  Waiting... (${waited}s / ${GRACE_PERIOD}s)"
-      done
-      if pgrep -u "${user}" -f "harness.agent_harness" &>/dev/null; then
-        warn "Grace period expired — killing agent processes for ${user}"
-        pkill -u "${user}" -f "harness.agent_harness" 2>/dev/null || true
-        sleep 2
-        pkill -9 -u "${user}" -f "harness.agent_harness" 2>/dev/null || true
-        ok "Agent processes killed for ${user}"
+  drain_agents() {
+    # The harness's own Python process, as the shutdown guard matches it.
+    local pattern='^[^ ]*python[0-9.]* -m harness\.agent_harness --agent '
+    local agents agent deadline left
+    agents="$(pgrep -af "${pattern}" 2>/dev/null \
+      | sed -nE "s/^[0-9]+ [^ ]*python[0-9.]* -m harness\.agent_harness --agent '?([A-Za-z0-9][A-Za-z0-9_-]*)'?( .*)?$/\1/p" \
+      | sort -u)" || true    # pgrep finds none: exit 1, not an error
+    if [ -z "${agents}" ]; then
+      ok "No agent is in a cycle"
+      return 0
+    fi
+    deadline=$(( $(date +%s) + GRACE_PERIOD ))
+    for agent in ${agents}; do
+      # The agictl in place is the version being replaced: one older than
+      # 3.17.2 does not know "update", so it is asked with "shutdown" (the same
+      # handoff, with the shutdown's wording).
+      if /usr/local/bin/agictl agent chat-close "${agent}" --reason update --deadline-epoch "${deadline}" &>/dev/null \
+         || /usr/local/bin/agictl agent chat-close "${agent}" --reason shutdown --deadline-epoch "${deadline}" &>/dev/null; then
+        info "Asked ${agent} to hand off and end its cycle"
       else
-        ok "Agent ${user} exited naturally"
+        warn "${agent} could not be asked to hand off"
       fi
+    done
+    while pgrep -f "${pattern}" &>/dev/null && [ "$(date +%s)" -lt "${deadline}" ]; do
+      sleep 5
+      left=$(( deadline - $(date +%s) ))
+      [ "${left}" -lt 0 ] && left=0
+      info "  Waiting... (${left}s left)"
+    done
+    if pgrep -f "${pattern}" &>/dev/null; then
+      warn "Grace period expired — stopping the cycles still running; each agent's next cycle is told it was cut"
+      pkill -TERM -f "${pattern}" 2>/dev/null || true
+      sleep 2
+      pkill -9 -f "${pattern}" 2>/dev/null || true
+      ok "Agent processes stopped"
     else
-      ok "No running agent for ${user}"
+      ok "Every agent ended its cycle"
     fi
   }
   if [ "${DRY_RUN}" = true ]; then
-    dry "Would drain running agents"
+    dry "Would ask every agent in a cycle to hand off, then wait up to ${GRACE_PERIOD} s"
   else
-    drain_agent "${COA_USER}"
+    drain_agents
   fi
   echo ""
 
@@ -2019,6 +2041,15 @@ if [ -f "${TASKS_INIT}" ]; then
   chown "${WATCHDOG_USER}:${COA_USER}" "${TASKS_DB}"
   chmod 640 "${TASKS_DB}"
   ok "tasks.db initialized at ${TASKS_DB} (${WATCHDOG_USER}:${COA_USER} 640)"
+  # Project folder paths left from an old layout point into the agent's
+  # folder again (state_project_members.md PM-D14).
+  if [ "${DRY_RUN}" != true ] && [ -f "${DEPLOYED_CORE_INFRA}/scripts/repair_member_paths.py" ]; then
+    while IFS= read -r _line; do
+      [ -n "${_line}" ] && info "${_line}"
+    done < <(python3 "${DEPLOYED_CORE_INFRA}/scripts/repair_member_paths.py" \
+               --tasks-db "${TASKS_DB}" --agents-db "${AGENTS_DB}" 2>&1 \
+             || echo "Project paths could not be checked")
+  fi
 else
   error "tasks.db init script not found at ${TASKS_INIT}"
 fi
@@ -5217,7 +5248,7 @@ if [ "${UPDATE_MODE}" = true ]; then
   else
     _versa_installer_yes "${VERSA_UPDATE_SYNC_SKILLS:-}" && _sync_choice=0 || _sync_choice=$?
     if [ "${_sync_choice}" -eq 2 ]; then
-      if confirm_accent "Do you want to sync updated skills to active agents?"; then
+      if confirm_accent "Do you want to sync updated skills to active agents?" y; then
         _sync_choice=0
       else
         _sync_choice=1

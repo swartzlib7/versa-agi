@@ -16,7 +16,9 @@ sys.path.insert(0, CORE_INFRA)
 from harness.deadline import CLOSE_NOW, WRAP_UP, DeadlineWarnings  # noqa: E402
 from harness.listening import (  # noqa: E402
     CLOSE_LEAD_SECONDS,
+    STOP_REASONS,
     ListeningWindow,
+    closing_message,
     agent_ids_from_env,
     conversations_block,
     is_person,
@@ -331,12 +333,18 @@ class TestShutdownNoticeWiring(unittest.TestCase):
             cls.text = fh.read()
 
     def test_told_once_at_the_safe_point_before_any_other_notice(self):
-        notice = self.text.index("if gate_open and not shutdown_told and _shutdown_requested():")
+        notice = self.text.index("_stop = _shutdown_requested() if gate_open and not shutdown_told else None")
         # After every other notice is chosen, so it replaces them; before the one place that sends.
         self.assertLess(self.text.index("warning, warn_tag = checkin_message(checkin_minutes)"), notice)
         self.assertLess(notice, self.text.index('tlog(f"{warn_tag} Injecting warning into agent conversation'))
-        self.assertIn('warn_tag, time_stage, on_sent = "[SHUTDOWN]", None, _mark_shutdown_told', self.text)
+        self.assertIn('warning = shutdown_message(_shutdown_seconds_left(), _stop)', self.text)
+        self.assertIn('warn_tag, time_stage, on_sent = f"[{_stop.upper()}]", None, _mark_shutdown_told', self.text)
         self.assertIn("gate_open = not pending_tool_calls and not _in_call_turn()", self.text)
+
+    def test_an_update_is_told_as_a_shutdown_is(self):
+        """state_install_update.md IU-D8: setup.sh's drain writes the reason "update"."""
+        self.assertEqual(STOP_REASONS, ("shutdown", "update"))
+        self.assertIn("return reason if reason in STOP_REASONS else None", self.text)
 
     def test_an_open_window_is_closed_so_cycle_end_is_accepted(self):
         mark = self.text[self.text.index("def _mark_shutdown_told()"):self.text.index("def _inject_midcycle_mail()")]
@@ -348,7 +356,7 @@ class TestShutdownNoticeWiring(unittest.TestCase):
         self.assertIn("if shutdown_told:\n            return False", inject)
 
     def test_a_shutdown_between_turns_is_not_told_twice(self):
-        self.assertIn('if close_reason == "shutdown":\n                        shutdown_told = True', self.text)
+        self.assertIn('if close_reason in STOP_REASONS:\n                        shutdown_told = True', self.text)
 
     def test_there_is_no_sigterm_handler(self):
         # `timeout` stops a cycle with SIGTERM and waits for the process to go (§1.4.1).
@@ -400,6 +408,20 @@ class TestChatCloseRequest(unittest.TestCase):
         self.assertIn("You have about 110 seconds.", text)
         self.assertIn("You have about 10 seconds.", shutdown_message(-4))
         self.assertNotIn("You have about", shutdown_message())
+
+    def test_an_update_is_named_as_an_update(self):
+        """IU-D8: the same steps as a shutdown; the agent and the person hear it is an update."""
+        self._write("coa-2 update 1792200120\n")
+        self.assertEqual(read_close_request(self.path, "coa-2"), "update")
+        self.assertEqual(read_close_deadline(self.path, "coa-2"), 1792200120.0)
+        text = shutdown_message(112.0, "update")
+        self.assertIn("Versa AGi is being updated now", text)
+        self.assertIn("saying Versa AGi is being updated and you will carry on in a few minutes", text)
+        self.assertNotIn("shutting down", text)
+        self.assertIn("agictl cycle end", text)
+        self.assertIn("You have about 110 seconds.", text)
+        self.assertIn("Versa AGi is being updated", closing_message("update", 15))
+        self.assertIn("This computer is shutting down", closing_message("shutdown", 15))
 
     def test_window_closes_on_request(self):
         clock = Clock()
@@ -470,6 +492,14 @@ class TestChatCloseCli(unittest.TestCase):
             self.assertEqual(fh.read().split(), ["coa-200", "shutdown", "1792200120"])
         self.assertEqual(read_close_request(path, "coa-200"), "shutdown")
         self.assertEqual(read_close_deadline(path, "coa-200"), 1792200120.0)
+
+    def test_update_with_a_deadline(self):
+        result = self._run(["coa", "--reason", "update", "--deadline-epoch", "1792200120"])
+        self.assertEqual(result.exit_code, 0, result.output)
+        path = os.path.join(self.tmp.name, "coa", "chat_close")
+        with open(path, encoding="utf-8") as fh:
+            self.assertEqual(fh.read().split(), ["coa-200", "update", "1792200120"])
+        self.assertEqual(read_close_request(path, "coa-200"), "update")
 
     def test_no_cycle_running(self):
         with sqlite3.connect(self.db) as conn:

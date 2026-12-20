@@ -10049,7 +10049,7 @@ def _open_cycle_id(agent_name: str) -> str:
 
 @agent.command("chat-close")
 @click.argument("name")
-@click.option("--reason", type=click.Choice(["requested", "backup", "shutdown", "sleep"]), default="requested",
+@click.option("--reason", type=click.Choice(["requested", "backup", "shutdown", "sleep", "update"]), default="requested",
               help="Why the chat closes (the agent is told)")
 @click.option("--deadline-epoch", "deadline_epoch", type=int, default=0,
               help="Epoch seconds by which the cycle must be closed (the shutdown guard)")
@@ -10065,6 +10065,10 @@ def agent_chat_close(name, reason, deadline_epoch):
 
     With --reason backup (sent by versa-agi-backup) only an open chat is
     closed; a cycle that is working is left to finish.
+
+    With --reason update (sent by setup.sh before an update, with a deadline)
+    the agent is told, as for a shutdown, that Versa AGi is being updated
+    (state_install_update.md IU-D8).
 
     With --reason sleep (sent by the sleep notice when the person asked the
     computer to sleep) the agent is told at its next safe point, in any cycle,

@@ -31,6 +31,11 @@ SIGNAL_CHECK_SECONDS = 0.25
 CLOSE_LEAD_SECONDS = 480
 ENV_STATE = "VERSA_LISTENING"
 ENV_MINUTES = "VERSA_LISTEN_MINUTES"
+# Close requests that stop the cycle at its next safe point, in any cycle: the
+# computer shutting down (the shutdown guard) and an update of Versa AGi
+# (setup.sh U3, state_install_update.md IU-D8).
+STOP_REASONS = ("shutdown", "update")
+CLOSE_REASONS = ("requested", "backup", "shutdown", "sleep", "update")
 
 
 def agent_ids_from_env(env=None) -> set[str]:
@@ -86,7 +91,7 @@ def conversations_block(pu_first_name: str, coa: bool = False, minutes: int = 0)
 
 
 def read_close_request(path: str | None, cycle_id: str | None) -> str | None:
-    """Reason from `agictl agent chat-close` for this cycle ("requested" / "backup" / "shutdown" / "sleep"), else None.
+    """Reason from `agictl agent chat-close` for this cycle (one of CLOSE_REASONS), else None.
 
     The file holds "<cycleId> <reason>"; a request for an earlier cycle is ignored.
     """
@@ -97,7 +102,7 @@ def read_close_request(path: str | None, cycle_id: str | None) -> str | None:
             parts = fh.read().split()
     except OSError:
         return None
-    if len(parts) >= 2 and parts[0] == cycle_id and parts[1] in ("requested", "backup", "shutdown", "sleep"):
+    if len(parts) >= 2 and parts[0] == cycle_id and parts[1] in CLOSE_REASONS:
         return parts[1]
     return None
 
@@ -105,7 +110,8 @@ def read_close_request(path: str | None, cycle_id: str | None) -> str | None:
 def read_close_deadline(path: str | None, cycle_id: str | None) -> float | None:
     """Epoch seconds by which this cycle must be closed, when the close request names one.
 
-    The shutdown guard writes "<cycleId> shutdown <epoch>" (state_host_services.md §1.4.1).
+    The shutdown guard writes "<cycleId> shutdown <epoch>" (state_host_services.md §1.4.1),
+    an update "<cycleId> update <epoch>" (state_install_update.md IU-D8).
     """
     if not path or not cycle_id:
         return None
@@ -122,15 +128,21 @@ def read_close_deadline(path: str | None, cycle_id: str | None) -> float | None:
     return None
 
 
-def shutdown_message(seconds_left: float | None = None) -> str:
-    """Told once, at a safe point, when the computer is shutting down mid-cycle (§1.4.1 rule 5)."""
+def shutdown_message(seconds_left: float | None = None, reason: str = "shutdown") -> str:
+    """Told once, at a safe point, when the computer is shutting down mid-cycle (§1.4.1 rule 5),
+    or when Versa AGi is being updated (reason "update", state_install_update.md IU-D8)."""
     left = ""
     if seconds_left is not None:
         left = f" You have about {max(10, int(round(seconds_left / 10.0)) * 10)} seconds."
+    if reason == "update":
+        head, tell = ("⏻ UPDATE — Versa AGi is being updated now.",
+                      "Versa AGi is being updated and you will carry on in a few minutes")
+    else:
+        head, tell = ("⏻ SHUTDOWN — This computer is shutting down now.",
+                      "the computer is shutting down and you will carry on when it is back")
     return (
-        "⏻ SHUTDOWN — This computer is shutting down now. Stop the work you are doing; do not "
-        "start anything new. If a person is waiting for your reply, send them one short message "
-        "saying the computer is shutting down and you will carry on when it is back. Then close "
+        f"{head} Stop the work you are doing; do not start anything new. If a person is waiting "
+        f"for your reply, send them one short message saying {tell}. Then close "
         "your cycle at once: run `agictl cycle end \"summary\" --handoff \"Open: … | Next: …\"`."
         + left +
         " Anything unfinished continues in your next spawn."
@@ -157,6 +169,8 @@ def closing_message(reason: str, minutes: int) -> str:
         why = "The Primary User closed this chat"
     elif reason == "shutdown":
         why = "This computer is shutting down"
+    elif reason == "update":
+        why = "Versa AGi is being updated"
     elif reason == "sleep":
         # A chat that was open and quiet: the same notice a working cycle gets.
         return sleep_message()
@@ -232,7 +246,7 @@ class ListeningWindow:
         return self.opened and not self.closing
 
     def close_reason(self) -> str | None:
-        """"requested" / "backup" / "shutdown" / "sleep" / "deadline" / "idle" when the window must close now, else None."""
+        """One of CLOSE_REASONS, "deadline" or "idle" when the window must close now, else None."""
         requested = read_close_request(self.close_file, self.cycle_id)
         if requested:
             return requested

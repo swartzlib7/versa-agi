@@ -6,6 +6,20 @@ All notable changes to this project are documented here. This changelog follows 
 
 From 3.5.24 on, each heading is the Versa AGi product version, the same number `agictl --version` and the installer show. Entries up to 0.15.0 used a separate milestone number.
 
+## [3.17.2] — 2026-12-20
+
+### Changed
+
+- **An update lets every agent hand off before it stops anything.** Before it puts the new version in place, the update asks each agent that is in a cycle, COA and subagents alike, to finish: the agent is told Versa AGi is being updated, sends a short note to anyone waiting for its reply, and ends its cycle with a handoff, as it does when the computer shuts down. Only a cycle still running after the grace time is stopped, and its next cycle is told it was cut. Before, the update waited for COA alone and then stopped her cycle with no handoff, and subagents were not waited for. The grace time is now 120 seconds (`--grace` changes it); the update moves on as soon as every agent has ended its cycle.
+- **"Do you want to sync updated skills to active agents?" now defaults to yes.** Press Enter to sync. The Versa AGi Installer and Runner already answered yes.
+
+### Fixed
+
+- **Agents tell you they got your message before they start the work.** 3.17.0 shortened the messaging rules every agent reads, and the step "reply first with what you understood and what you will do" lost its place: agents went to work and answered only with the result. It is back in every agent's prompt and in the advice each cycle gets for a new request.
+- **Agents do not thank each other in circles.** The rules for an acknowledgment between agents are back in every agent's prompt: one acknowledgment per request, and no reply to "Got it", "On it" or a finished-work report unless it asks something or brings new work.
+- **A plain "ok" or "thanks" gets no reply.** When you, or anyone, only acknowledge with no question and no new work, the agent marks it handled and sends nothing.
+- **A project whose folder path was from an old layout is found again.** A project or an agent's membership could keep the path of a folder from before the agent's folder moved, so `agictl project skill <id> --path` answered that the project had no project skill and `project scaffold` wrote to the old place. The update now points such a path at the same project folder in the agent's own folder, when it is there, and lists what it changed.
+
 ## [3.17.1] — 2026-12-20
 
 ### Fixed

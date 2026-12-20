@@ -62,7 +62,7 @@ The execution agent already has poise, Games, awareness, and the full conversati
 
 ## What to produce
 1. **Correlations** — each new message and each VV `agiProjects` / `agiTasks` tag vs the registry. Include project_id and/or task_id when matched. **certainty** 0–1 on every row.
-2. **Ack advice** — natural acknowledgement vs detected ack-loop (peer-agent terminal ack / standing-by with no new question). Human social/FYI/intros prefer a brief warm ack. Advisory wording only ("consider", "likely"). **certainty** 0–1.
+2. **Ack advice** — natural acknowledgement vs detected ack-loop (peer-agent terminal ack / standing-by with no new question). Human social check-ins and intros prefer a brief warm ack; a human's plain ok/thanks/got-it with no question and no new work gets silence. Advisory wording only ("consider", "likely"). **certainty** 0–1.
 3. **Recommended skills** — filenames from the loadable list the agent should load this cycle (not skills already in the system prompt). **certainty** 0–1 each.
 4. **Media** — `has_attachments` from inbound flags only. Do not tell the agent to view. **media_certainty** 0–1.
 5. **Classification** of the **new inbound** (or of the wake if inbound is empty):
@@ -932,8 +932,16 @@ def build_triage_context(result: TriageResult) -> str:
         lines.append(
             "Suggested posture: if this is a **peer-agent** terminal ack / standing-by, "
             "silence is usually fine (avoid ack-of-ack). If the sender is a **human** "
-            "(PU or connection) — including social check-ins or intros — prefer a brief "
-            "warm acknowledgment unless poise/skills clearly say otherwise."
+            "(PU or connection): a plain ok / thanks / got it with no question and no new "
+            "work gets no reply; a social check-in or an intro gets a brief warm reply."
+        )
+
+    if result.classification == "work_request":
+        lines.append("")
+        lines.append(
+            "Suggested posture: a **person** asked for work. Reply to them first, before you "
+            "start: one short message that you got it and what you will do. The results "
+            "come in a later message."
         )
 
     if result.classification == "clarification_needed":

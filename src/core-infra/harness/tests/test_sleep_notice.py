@@ -275,7 +275,7 @@ class TestSleepInTheCycle(unittest.TestCase):
     def test_the_harness_tells_it_once_at_a_safe_point(self):
         text = _read(os.path.join(CORE_INFRA, "harness", "agent_harness.py"))
         self.assertIn('elif gate_open and not sleep_told and _sleep_requested():', text)
-        self.assertLess(text.index("not shutdown_told and _shutdown_requested()"),
+        self.assertLess(text.index("_shutdown_requested() if gate_open and not shutdown_told"),
                         text.index("not sleep_told and _sleep_requested()"), "shutdown comes first")
         self.assertIn('if close_reason == "sleep":\n                        sleep_told = True', text)
 

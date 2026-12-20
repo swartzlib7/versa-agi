@@ -36,6 +36,7 @@ from harness import reply_draft as reply_draft_mod
 from harness.prompt_cache import cache_log_line, cache_totals, session_id as cache_session_id
 from harness.prompt_cache import system_prompt as cached_system_prompt
 from harness.listening import (
+    STOP_REASONS,
     ListeningWindow,
     MailSignal,
     agent_ids_from_env,
@@ -3080,13 +3081,16 @@ def main():
     if listening.enabled and listening.note_rows(midcycle_inbox.unread_rows()):
         tlog(f"LISTEN: window open — a person woke this cycle ({listening.minutes} min idle)")
 
-    # ── Shutdown (state_host_services.md §1.4.1 rule 5) ──
-    # The shutdown guard writes a close request for this cycle. The agent is
-    # told once, at the next safe point, in any cycle, listening or not.
+    # ── Shutdown (state_host_services.md §1.4.1 rule 5) and update ──
+    # The shutdown guard, or setup.sh's drain before an update
+    # (state_install_update.md IU-D8), writes a close request for this cycle.
+    # The agent is told once, at the next safe point, in any cycle, listening or not.
     shutdown_told = False
 
-    def _shutdown_requested() -> bool:
-        return read_close_request(listening.close_file, listening.cycle_id) == "shutdown"
+    def _shutdown_requested() -> str | None:
+        """"shutdown" or "update" when this cycle is asked to stop for one, else None."""
+        reason = read_close_request(listening.close_file, listening.cycle_id)
+        return reason if reason in STOP_REASONS else None
 
     def _shutdown_seconds_left() -> float | None:
         deadline = read_close_deadline(listening.close_file, listening.cycle_id)
@@ -3450,9 +3454,10 @@ def main():
                                     warning, warn_tag = checkin_message(checkin_minutes), "[CHECK-IN]"
 
                         # Shutdown comes before any other notice in this step.
-                        if gate_open and not shutdown_told and _shutdown_requested():
-                            warning = shutdown_message(_shutdown_seconds_left())
-                            warn_tag, time_stage, on_sent = "[SHUTDOWN]", None, _mark_shutdown_told
+                        _stop = _shutdown_requested() if gate_open and not shutdown_told else None
+                        if _stop:
+                            warning = shutdown_message(_shutdown_seconds_left(), _stop)
+                            warn_tag, time_stage, on_sent = f"[{_stop.upper()}]", None, _mark_shutdown_told
                         elif gate_open and not sleep_told and _sleep_requested():
                             warning = sleep_message()
                             warn_tag, time_stage, on_sent = "[SLEEP]", None, _mark_sleep_told
@@ -3583,7 +3588,7 @@ def main():
                             signal=mail_signal.raised if mail_signal.path else None)
                     if close_reason == "mail":
                         continue
-                    if close_reason == "shutdown":
+                    if close_reason in STOP_REASONS:
                         shutdown_told = True
                     if close_reason == "sleep":
                         sleep_told = True

@@ -126,13 +126,13 @@ To continue with fresh context after handoff:
 
 When inbound messages need a reply or acknowledgment:
 
-1. **Decide reply vs silence** — Inter-agent terminal acks / FYI / "standing by" with no question and no new work → **do not reply** (never ack an ack). Mark processed and end.
-2. **When a reply is needed** — `agictl message send` (or `message internal` when required) **before** `agictl message mark-processed`.
+1. **Decide reply vs silence** — Inter-agent terminal acks / FYI / "standing by" with no question and no new work → **do not reply** (never ack an ack). Mark processed and end. Between agents an exchange is two messages: the request, and one acknowledgment ("Got it, I will tell you when it is done"). A terminal ack is "Got it", "On it", "Will update you", or a status or completion report with no question: it gets no "Thanks", "Great" or "Keep me posted". Reply to an agent only for a question, a blocker that needs your decision, or new work for you. **A person's plain acknowledgment** ("ok", "thanks", "got it", a thumbs-up) with no question and no new work gets no reply either, the Primary User's included: mark it processed and send nothing.
+2. **When a reply is needed** — `agictl message send` (or `message internal` when required) **before** `agictl message mark-processed`. **A person asks for work: reply first, before you start** — one short message that you got it, what you understood and what you will do; the results come in a later message.
 3. **mark-processed last** — After a meaningful reply, or after a deliberate silence decision.
 4. **Cycle end is not a reply** — Journal / `cycle end` summaries do not reach the sender.
 5. **Attachments** — Inbound media lives under `.agent/attachments/{message_id}/`. Do not view or load it unless the PU or a Connection **explicitly asked**. If they asked, use `agictl_view_image` / `agictl_view_video` before describing the media. Do not invent paths or content.
 
-Task tracking after the reply follows the task protocol (message handled ≠ task done). Primary User messages always deserve full engagement.
+Task tracking after the reply follows the task protocol (message handled ≠ task done). A Primary User message with a question or new work always deserves full engagement.
 
 > **Without a VersaVoice account:** Use `agictl message internal coa "<text>"` for all communication. Do NOT attempt to register a VersaVoice identity.
 >
