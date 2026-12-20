@@ -57,6 +57,61 @@ def _owner_name(path):
         return ""
 
 
+def coa_wrote_skill(agents_db, name):
+    """Whether the registry holds a skill of this name that the product did not ship.
+
+    True: a row whose origin is not 'shipped' (a skill COA wrote). False: no such
+    row. None: the registry cannot be read (no file, no table), and the caller
+    falls back to the file's owner. setup.sh asks the same question.
+    """
+    if not os.path.isfile(agents_db):
+        return None
+    try:
+        conn = db_connect.connect_compat(agents_db, timeout=5)
+        try:
+            row = conn.execute(
+                "SELECT 1 FROM skills WHERE name=? AND origin!='shipped' LIMIT 1", (name,)
+            ).fetchone()
+        finally:
+            conn.close()
+    except Exception:
+        return None
+    return row is not None
+
+
+def remove_retired_coa_copies(coa_skills_dest, core_infra, shipped_md_names, shipped_dir_names,
+                              agents_db, watchdog_user):
+    """Take retired shipped skills out of COA's folder; return the names taken out.
+
+    COA's merge is never --delete, so a skill that left the product would stay.
+    The registry tells setup's copy from a skill COA wrote under the same name:
+    that one stays. The owner alone cannot tell them apart, because setup's
+    deploy of the COA environment re-owned the whole folder to COA before
+    3.17.1 (SLP-10); it decides only when the registry cannot be read.
+    A folder goes with its file, or when no file of that name is left.
+    """
+    removed = []
+    for retired_stem in retired_shipped_skills(core_infra):
+        retired_md = f"{retired_stem}.md"
+        if retired_md in shipped_md_names:
+            continue
+        retired_path = os.path.join(coa_skills_dest, retired_md)
+        retired_dir_path = os.path.join(coa_skills_dest, retired_stem)
+        if not os.path.isfile(retired_path) and not os.path.isdir(retired_dir_path):
+            continue
+        coa_wrote = coa_wrote_skill(agents_db, retired_stem)
+        if coa_wrote:
+            continue
+        if os.path.isfile(retired_path):
+            if coa_wrote is None and _owner_name(retired_path) != watchdog_user:
+                continue
+            os.remove(retired_path)
+        if retired_stem not in shipped_dir_names and os.path.isdir(retired_dir_path):
+            shutil.rmtree(retired_dir_path)
+        removed.append(retired_stem)
+    return removed
+
+
 def sync():
     if os.geteuid() != 0:
         print("sync_skills requires root privileges.")
@@ -163,22 +218,10 @@ def sync():
                         subprocess.run(["chmod", "-R", "755", item_path], check=False)
 
                 # Retired shipped names: COA merge is never --delete, so drop
-                # leftovers that are no longer in the shipped source.
-                # Only a copy that setup placed (owned by the watchdog user)
-                # goes: a skill COA wrote under the same name stays.
-                for retired_stem in retired_shipped_skills(core_infra):
-                    retired_md = f"{retired_stem}.md"
-                    if retired_md in shipped_md_names:
-                        continue
-                    retired_path = os.path.join(coa_skills_dest, retired_md)
-                    if os.path.isfile(retired_path):
-                        if _owner_name(retired_path) != watchdog_user:
-                            continue
-                        os.remove(retired_path)
-                    if retired_stem not in shipped_dir_names:
-                        retired_dir_path = os.path.join(coa_skills_dest, retired_stem)
-                        if os.path.isdir(retired_dir_path):
-                            shutil.rmtree(retired_dir_path)
+                # leftovers that are no longer in the shipped source; a skill
+                # COA wrote under the same name stays (the registry says so).
+                remove_retired_coa_copies(coa_skills_dest, core_infra, shipped_md_names,
+                                          shipped_dir_names, agents_db, watchdog_user)
 
                 results["skills_deployed_to"].append(coa_user)
             else:

@@ -70,7 +70,7 @@ fi
 
 # Product semver — do not name this VERSION. detect_os / install_acceptance
 # source /etc/os-release which sets Ubuntu's VERSION= (e.g. "24.04.4 LTS …").
-PRODUCT_VERSION="3.17.0"
+PRODUCT_VERSION="3.17.1"
 _VERSION_FILE="${SCRIPT_DIR_EARLY}/core-infra/VERSION"
 if [ -f "${_VERSION_FILE}" ]; then
   PRODUCT_VERSION="$(tr -d '[:space:]' < "${_VERSION_FILE}")"
@@ -1757,9 +1757,11 @@ deploy_repo() {
   # cannot repair (it runs as watchdog). Leave workspace/ untouched.
   if [ -d "${dest}/workspace" ]; then
     # Also skip the .agent/workspace symlink: chown follows it and would
-    # re-own the live workspace directory.
+    # re-own the live workspace directory. And skip .agent/skills: the skills
+    # step below sets its owners (a shipped skill is ${WATCHDOG_USER}'s, 440);
+    # re-owning it here handed every retired copy to COA (SLP-10).
     find "${dest}" \
-      \( -path "${dest}/workspace" -o -path "${dest}/.agent/workspace" \) -prune \
+      \( -path "${dest}/workspace" -o -path "${dest}/.agent/workspace" -o -path "${dest}/.agent/skills" \) -prune \
       -o -exec chown "${owner}:${owner}" {} +
   else
     chown -R "${owner}:${owner}" "${dest}"
@@ -2962,13 +2964,25 @@ if [ -d "${SKILLS_SOURCE}" ]; then
   done
   ok "skills/ — shipped skills deployed and locked (${WATCHDOG_USER}:agi_agents 440), directory writable for new skills"
   # Retired shipped skills: the copy above never deletes, so the old file would
-  # stay loadable in COA's folder. Only a copy that setup placed (owned by
-  # ${WATCHDOG_USER}) is removed: a skill COA wrote under the same name stays.
+  # stay loadable in COA's folder. The registry tells setup's copy from a skill
+  # COA wrote under the same name (a row whose origin is not 'shipped'): that
+  # one stays. The owner alone cannot tell them apart (SLP-10); it decides only
+  # when the registry cannot be read. scripts/sync_skills.py asks the same.
   # A folder goes with its file, or when no file of that name is left.
   while IFS= read -r _retired; do
     _retired_md="${SKILLS_DEST}/${_retired}.md"
+    [ -e "${_retired_md}" ] || [ -d "${SKILLS_DEST}/${_retired}" ] || continue
+    _coa_wrote="?"
+    if [ -f "${AGENTS_DB}" ]; then
+      _coa_wrote="$(sqlite3 "${AGENTS_DB}" \
+        "SELECT 1 FROM skills WHERE name='${_retired}' AND origin != 'shipped' LIMIT 1;" 2>/dev/null)" \
+        || _coa_wrote="?"
+    fi
+    [ "${_coa_wrote}" = "1" ] && continue
     if [ -f "${_retired_md}" ]; then
-      [ "$(stat -c '%U' "${_retired_md}" 2>/dev/null)" = "${WATCHDOG_USER}" ] || continue
+      if [ "${_coa_wrote}" = "?" ]; then
+        [ "$(stat -c '%U' "${_retired_md}" 2>/dev/null)" = "${WATCHDOG_USER}" ] || continue
+      fi
       rm -f "${_retired_md}"
     fi
     rm -rf "${SKILLS_DEST:?}/${_retired}"

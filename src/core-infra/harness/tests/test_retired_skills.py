@@ -2,7 +2,10 @@
 
 Deploy never deletes, so a removed skill file would stay loadable. The names are in
 `config/retired_skills.txt`, read by `setup.sh` (the deployed tree and COA's skills
-folder, on every run) and by `scripts/sync_skills.py`.
+folder, on every run) and by `scripts/sync_skills.py`. In COA's folder the registry
+decides: a skill COA wrote under a retired name stays. The owner decides only when
+the registry cannot be read, because setup's deploy of the COA environment used to
+re-own the whole folder to COA (SLP-10).
 
 Run:  python -m unittest harness.tests.test_retired_skills   (from core-infra)
 """
@@ -10,6 +13,7 @@ Run:  python -m unittest harness.tests.test_retired_skills   (from core-infra)
 import importlib.util
 import os
 import re
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -43,6 +47,20 @@ def _names():
         if name:
             names.append(name)
     return names
+
+
+def _registry(path, rows):
+    """An agents.db with the skills table and these (name, origin) rows."""
+    conn = sqlite3.connect(path)
+    conn.execute("CREATE TABLE skills (name TEXT NOT NULL UNIQUE, origin TEXT NOT NULL DEFAULT 'shipped')")
+    conn.executemany("INSERT INTO skills (name, origin) VALUES (?, ?)", rows)
+    conn.commit()
+    conn.close()
+
+
+def _bash_function(text, name):
+    start = text.index(f"{name}() {{")
+    return text[start:text.index("\n}\n", start) + 3]
 
 
 def _sync_skills():
@@ -93,9 +111,13 @@ class TestSetupRemovesThem(unittest.TestCase):
         self.coa_part = self.setup[start:self.setup.index("done < <(retired_shipped_skills)", start)
                                    + len("done < <(retired_shipped_skills)")]
 
-    def _run(self, watchdog_user):
+    def _run(self, watchdog_user, registry=()):
+        """registry: (name, origin) rows of an agents.db, or None for no agents.db."""
         with tempfile.TemporaryDirectory() as tmp:
             source, deployed, coa = (os.path.join(tmp, n) for n in ("src", "deployed", "coa"))
+            agents_db = os.path.join(tmp, "agents.db")
+            if registry is not None:
+                _registry(agents_db, registry)
             os.makedirs(os.path.join(source, "config"))
             os.makedirs(os.path.join(source, "skills"))
             os.makedirs(os.path.join(deployed, "skills", "email_admin"))
@@ -116,11 +138,12 @@ class TestSetupRemovesThem(unittest.TestCase):
                 with open(path, "w", encoding="utf-8") as out:
                     out.write("x")
             script = (f'set -euo pipefail\nSRC_CORE_INFRA="{source}"; DEPLOYED_CORE_INFRA="{deployed}"\n'
-                      f'SKILLS_DEST="{coa}"; WATCHDOG_USER="{watchdog_user}"\n'
+                      f'SKILLS_DEST="{coa}"; WATCHDOG_USER="{watchdog_user}"; AGENTS_DB="{agents_db}"\n'
                       + self.deployed_part + "\n" + self.coa_part + "\n")
             done = subprocess.run(["bash", "-c", script], capture_output=True, text=True)
             self.assertEqual(done.returncode, 0, done.stderr)
             self.assertTrue(os.path.exists(os.path.join(tmp, "outside.md")))
+            self.assertEqual(os.path.exists(agents_db), registry is not None)   # never made
             return sorted(os.listdir(os.path.join(deployed, "skills"))), sorted(os.listdir(coa))
 
     def test_the_deployed_tree_and_coas_folder_lose_them(self):
@@ -129,9 +152,22 @@ class TestSetupRemovesThem(unittest.TestCase):
         self.assertEqual(deployed, ["git_operations.md", "task_scheduling.md"])
         self.assertEqual(coa, ["git_operations.md", "my_own_skill.md"])
 
-    def test_a_skill_coa_wrote_under_a_retired_name_stays(self):
-        deployed, coa = self._run("someone-else")                  # the files in COA's folder are not setup's
+    def test_copies_owned_by_coa_go_too(self):
+        """SLP-10: the COA environment deploy had re-owned setup's copies to COA."""
+        deployed, coa = self._run("someone-else", registry=[("email_admin", "shipped")])
         self.assertEqual(deployed, ["git_operations.md", "task_scheduling.md"])
+        self.assertEqual(coa, ["git_operations.md", "my_own_skill.md"])
+
+    def test_a_skill_coa_wrote_under_a_retired_name_stays(self):
+        deployed, coa = self._run("someone-else", registry=[("email_admin", "coa")])
+        self.assertEqual(deployed, ["git_operations.md", "task_scheduling.md"])
+        self.assertEqual(coa, ["email_admin", "email_admin.md", "git_operations.md", "my_own_skill.md"])
+
+    def test_without_a_registry_the_owner_decides(self):
+        import getpass
+        _, coa = self._run(getpass.getuser(), registry=None)
+        self.assertEqual(coa, ["git_operations.md", "my_own_skill.md"])
+        _, coa = self._run("someone-else", registry=None)
         self.assertEqual(coa, ["email_admin", "email_admin.md", "git_operations.md", "my_own_skill.md",
                                "work_initiation.md"])
 
@@ -150,6 +186,98 @@ class TestSetupRemovesThem(unittest.TestCase):
         self.assertEqual(len(uses), 2)
         for use in uses:
             self.assertFalse(any(a < use < b for a, b in install_only), f"line {use + 1}")
+
+
+class TestSyncSkillsRemovesThem(unittest.TestCase):
+    """The same rule in scripts/sync_skills.py, which an update runs after setup's copy."""
+
+    def _run(self, watchdog_user, registry=()):
+        module = _sync_skills()
+        with tempfile.TemporaryDirectory() as tmp:
+            core_infra, coa = os.path.join(tmp, "core-infra"), os.path.join(tmp, "coa")
+            agents_db = os.path.join(tmp, "agents.db")
+            if registry is not None:
+                _registry(agents_db, registry)
+            os.makedirs(os.path.join(core_infra, "config"))
+            os.makedirs(os.path.join(coa, "email_admin"))
+            os.makedirs(os.path.join(coa, "remote_sentinel"))
+            with open(os.path.join(core_infra, "config", "retired_skills.txt"), "w", encoding="utf-8") as out:
+                out.write("email_admin\nremote_sentinel\ngit_operations\nwork_initiation\n")
+            for name in ("email_admin.md", "work_initiation.md", "git_operations.md", "my_own_skill.md"):
+                with open(os.path.join(coa, name), "w", encoding="utf-8") as out:
+                    out.write("x")
+            removed = module.remove_retired_coa_copies(coa, core_infra, {"git_operations.md"}, set(),
+                                                       agents_db, watchdog_user)
+            self.assertEqual(os.path.exists(agents_db), registry is not None)
+            return sorted(removed), sorted(os.listdir(coa))
+
+    def test_copies_owned_by_coa_go(self):
+        removed, coa = self._run("someone-else")
+        self.assertEqual(removed, ["email_admin", "remote_sentinel", "work_initiation"])
+        self.assertEqual(coa, ["git_operations.md", "my_own_skill.md"])
+
+    def test_a_skill_coa_wrote_stays(self):
+        removed, coa = self._run("someone-else", registry=[("email_admin", "coa"), ("work_initiation", "shipped")])
+        self.assertEqual(removed, ["remote_sentinel", "work_initiation"])
+        self.assertEqual(coa, ["email_admin", "email_admin.md", "git_operations.md", "my_own_skill.md"])
+
+    def test_without_a_registry_the_owner_decides(self):
+        import getpass
+        self.assertEqual(self._run(getpass.getuser(), registry=None)[1], ["git_operations.md", "my_own_skill.md"])
+        removed, coa = self._run("someone-else", registry=None)
+        self.assertEqual(removed, ["remote_sentinel"])              # a folder whose file is gone
+        self.assertEqual(coa, ["email_admin", "email_admin.md", "git_operations.md", "my_own_skill.md",
+                               "work_initiation.md"])
+
+
+class TestTheCoaDeployLeavesTheSkillsFolder(unittest.TestCase):
+    """setup.sh's deploy_repo re-owns the COA environment, but not .agent/skills (SLP-10)."""
+
+    def test_deploy_then_removal(self):
+        setup = _read(SRC, "setup.sh")
+        deploy_repo = _bash_function(setup, "deploy_repo")
+        start = setup.index("retired_shipped_skills() {")
+        retired = setup[start:setup.index("done < <(retired_shipped_skills)", start)
+                        + len("done < <(retired_shipped_skills)")]
+        start = setup.index("  # Retired shipped skills: the copy above never deletes")
+        coa_part = setup[start:setup.index("done < <(retired_shipped_skills)", start)
+                         + len("done < <(retired_shipped_skills)")]
+        with tempfile.TemporaryDirectory() as tmp:
+            fake_bin, source, dest, deployed = (os.path.join(tmp, n) for n in ("bin", "src", "dest", "deployed"))
+            chown_log = os.path.join(tmp, "chown.log")
+            os.makedirs(fake_bin)
+            with open(os.path.join(fake_bin, "chown"), "w", encoding="utf-8") as out:
+                out.write(f'#!/bin/sh\nfor a in "$@"; do echo "$a"; done >> "{chown_log}"\n')
+            os.chmod(os.path.join(fake_bin, "chown"), 0o755)
+            for folder in (os.path.join(source, ".agent", "skills"), os.path.join(source, ".agent", "utility"),
+                           os.path.join(source, "workspace"), os.path.join(dest, ".agent", "skills"),
+                           os.path.join(dest, "workspace"), os.path.join(deployed, "skills"),
+                           os.path.join(tmp, "core", "config")):
+                os.makedirs(folder, exist_ok=True)
+            for path in (os.path.join(source, "README.md"), os.path.join(source, ".agent", "utility", "tool.sh"),
+                         os.path.join(dest, ".agent", "skills", "communication.md"),
+                         os.path.join(dest, ".agent", "skills", "git_operations.md"),
+                         os.path.join(dest, "workspace", "notes.md")):
+                with open(path, "w", encoding="utf-8") as out:
+                    out.write("x")
+            with open(os.path.join(tmp, "core", "config", "retired_skills.txt"), "w", encoding="utf-8") as out:
+                out.write("communication\n")
+            agents_db = os.path.join(tmp, "agents.db")
+            _registry(agents_db, [])
+            script = (f'set -euo pipefail\nexport PATH="{fake_bin}:$PATH"\nwarn() {{ :; }}\nok() {{ :; }}\n'
+                      + deploy_repo + "\n"
+                      + f'deploy_repo "{source}" "{dest}" coa "COA Environment"\n'
+                      + f'SRC_CORE_INFRA="{os.path.join(tmp, "core")}"; DEPLOYED_CORE_INFRA="{deployed}"\n'
+                      + f'SKILLS_DEST="{os.path.join(dest, ".agent", "skills")}"; WATCHDOG_USER="someone-else"\n'
+                      + f'AGENTS_DB="{agents_db}"\n' + retired + "\n" + coa_part + "\n")
+            done = subprocess.run(["bash", "-c", script], capture_output=True, text=True)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            with open(chown_log, encoding="utf-8") as handle:
+                owned = handle.read().splitlines()
+            self.assertIn(os.path.join(dest, ".agent", "utility", "tool.sh"), owned)
+            self.assertFalse([p for p in owned if p.startswith(os.path.join(dest, ".agent", "skills"))], owned)
+            self.assertFalse([p for p in owned if p.startswith(os.path.join(dest, "workspace"))], owned)
+            self.assertEqual(sorted(os.listdir(os.path.join(dest, ".agent", "skills"))), ["git_operations.md"])
 
 
 if __name__ == "__main__":

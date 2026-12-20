@@ -6,6 +6,12 @@ All notable changes to this project are documented here. This changelog follows 
 
 From 3.5.24 on, each heading is the Versa AGi product version, the same number `agictl --version` and the installer show. Entries up to 0.15.0 used a separate milestone number.
 
+## [3.17.1] — 2026-12-20
+
+### Fixed
+
+- **Skills that left the product are taken out of COA's skill folder.** An update left their files there: in 3.17.0 `communication`, `agent_onboarding`, `connection_request_approval`, `email_admin` and `email_technical`. They were not in the skill list, so no agent was offered them. The cause: the update gave the whole folder to COA's account before the clean-up, which removed only the files the system account owned. The update now leaves the folder's owners to the skills step, and the clean-up asks the skill registry instead: a skill COA wrote under such a name stays. The next update removes the files on machines that already have them.
+
 ## [3.17.0] — 2026-12-19
 
 Upgrade note: on a machine that runs Versa - Business Admin, upgrade Business Admin to 1.0.56 or later with this update. The Business Admin skills of this version point at that version's pages.
