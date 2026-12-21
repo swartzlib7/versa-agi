@@ -124,15 +124,80 @@ class TestWhenAPingGoes(unittest.TestCase):
         self.assertTrue(keeper.tick())
         self.assertEqual(keeper.pings, 2)
 
-    def test_only_models_that_carry_cache_marks(self):
-        for traits in (mt.resolve_traits("openai_compat", "openai", "gpt-6.1-sol"),
-                       mt.resolve_traits("google", "google", "gemini-4-carbon"),
-                       mt.resolve_traits("openai_compat", "openrouter", "x-ai/grok-4.7")):
+    def test_only_models_with_a_ping_interval(self):
+        """Claude and GPT-5.6 and later; every other shipped model keeps or loses its entry alone."""
+        for traits in (mt.resolve_traits("google", "google", "gemini-4-carbon"),
+                       mt.resolve_traits("openai_compat", "openrouter", "google/gemini-4-carbon"),
+                       mt.resolve_traits("openai_compat", "openrouter", "x-ai/grok-4.7"),
+                       mt.resolve_traits("openai_compat", "openrouter", "deepseek/deepseek-v4.1-flash-1214"),
+                       mt.resolve_traits("openai_compat", "openrouter", "z-ai/glm-5.3-flash"),
+                       mt.resolve_traits("openai_compat", "openai", "gpt-5.5")):
             keeper, last, model, clock, _ = _keeper([_reply(read=1)], traits=traits)
             last.on_chat_model_start({}, _sent())
             clock.now += 10_000
             self.assertFalse(keeper.tick())
             self.assertEqual(model.calls, [])
+
+    def test_a_row_that_marks_its_cache_keeps_the_claude_pings(self):
+        traits = mt.resolve_traits("openai_compat", "openrouter", "x-ai/grok-4.7", {"cache": "marks"})
+        self.assertEqual(traits.keepalive_seconds, INTERVAL_SECONDS)
+        traits = mt.resolve_traits("openai_compat", "openai", "gpt-6.1-sol", {"keepalive_seconds": 0})
+        self.assertEqual(traits.keepalive_seconds, 0)
+
+
+def _gpt(route="openai"):
+    if route == "openai":
+        return mt.resolve_traits("openai_compat", "openai", "gpt-6.1-sol")
+    return mt.resolve_traits("openai_compat", "openrouter", "openai/gpt-6.1-sol")
+
+
+@unittest.skipUnless(HAVE_LANGCHAIN, "LangChain is in the harness interpreter only")
+class TestGptPing(unittest.TestCase):
+    """GPT-5.6 and later keep an entry at least 30 minutes: one ping 25 minutes into a wait (NM-32)."""
+
+    def test_both_routes_ping_at_25_minutes_asking_for_16_tokens(self):
+        for traits in (_gpt("openai"), _gpt("openrouter")):
+            keeper, last, model, clock, _ = _keeper([_reply(read=50_000, out=16)], traits=traits,
+                                                    family="openai_compat")
+            last.on_chat_model_start({}, _sent())
+            clock.now += 25 * 60 - 1
+            self.assertFalse(keeper.tick())
+            clock.now += 1
+            self.assertTrue(keeper.tick())
+            self.assertEqual(model.calls[0][1]["max_tokens"], 16)
+            self.assertEqual(model.bound, ["tool_a", "tool_b"])
+            self.assertEqual(keeper.usage(), (50_000, 16, 50_000, 0))
+        self.assertEqual(output_limit("openai_compat", _gpt()), 16)
+
+    def test_the_older_gpt_models_and_claude_are_unchanged(self):
+        self.assertEqual((_claude().keepalive_seconds, _claude("openrouter").keepalive_seconds),
+                         (INTERVAL_SECONDS, INTERVAL_SECONDS))
+        self.assertEqual((output_limit("anthropic", _claude()),
+                          output_limit("openai_compat", _claude("openrouter"))), (0, 1))
+        older = mt.resolve_traits("openai_compat", "openrouter", "openai/gpt-5.5")
+        self.assertEqual((older.keepalive_seconds, older.ping_tokens), (0, 0))
+
+    def test_waits_of_15_30_and_45_minutes(self):
+        """15 minutes never reaches the ping; 30 and 45 get one, the next would fall at 50."""
+        for minutes, pings in ((15, 0), (30, 1), (45, 1)):
+            clock = Clock()
+            last = LastRequest(clock=clock)
+            keeper = KeepAlive(_gpt(), FakeModel([_reply(read=50_000)] * 3), [], last,
+                               family="openai_compat", clock=clock)
+            last.on_chat_model_start({}, _sent())
+            window = ListeningWindow(minutes, None, pu_ids={"pu-1"}, clock=clock, env={})
+            window.note_rows([{"from_user_id": "pu-1", "channel": "vv"}])
+            wait_for_mail(window, lambda: False, poll_seconds=3,
+                          sleep=lambda s: setattr(clock, "now", clock.now + s), tick=keeper.tick)
+            self.assertEqual(keeper.pings, pings, f"{minutes} minutes")
+
+    def test_a_ping_on_time_that_reads_nothing_turns_it_off(self):
+        keeper, last, _model, clock, _ = _keeper([_reply(read=0, written=50_000)], traits=_gpt(),
+                                                 family="openai_compat")
+        last.on_chat_model_start({}, _sent())
+        clock.now += 25 * 60
+        keeper.tick()
+        self.assertIn("read nothing", keeper.off_reason)
 
 
 @unittest.skipUnless(HAVE_LANGCHAIN, "LangChain is in the harness interpreter only")
@@ -259,6 +324,16 @@ class TestOpenRouterSession(unittest.TestCase):
                                   provider_slug="openrouter", prompt_cache=True, cache_session="abc123")
         self.assertEqual(native["extra_body"]["session_id"], "abc123")
         self.assertEqual(native["extra_body"]["cache_control"], {"type": "ephemeral"})
+
+    def test_gpt_through_openrouter_gets_the_id_without_the_cache_field(self):
+        """The GPT ping and the next request reach the host that holds the entry (NM-32)."""
+        native = to_native_kwargs("openai_compat", "openai/gpt-6.1-sol", dict(self.PARAMS),
+                                  provider_slug="openrouter", prompt_cache=True, cache_session="abc123")
+        self.assertEqual(native["extra_body"]["session_id"], "abc123")
+        self.assertNotIn("cache_control", native["extra_body"])
+        native = to_native_kwargs("openai_compat", "gpt-6.1-sol", dict(self.PARAMS),
+                                  provider_slug="openai", prompt_cache=True, cache_session="abc123")
+        self.assertNotIn("session_id", native.get("extra_body", {}))
 
     def test_not_without_the_cache_and_not_on_other_routes(self):
         native = to_native_kwargs("openai_compat", "anthropic/claude-fable-5.2", dict(self.PARAMS),

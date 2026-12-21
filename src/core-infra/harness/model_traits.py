@@ -47,6 +47,13 @@ CACHE_MARKS = "marks"            # only where the request marks what to cache (C
 # minutes pays the full price once on the next request.
 CACHE_MARK = {"type": "ephemeral"}
 
+# keepalive_seconds: how long after the last request a chat wait sends it again,
+# so the entry is still there for the next message (state_model_drivers.md §2.7 B17).
+KEEPALIVE_CLAUDE_SECONDS = 240   # a Claude entry lives 5 minutes from the last request
+KEEPALIVE_GPT_SECONDS = 1500     # GPT-5.6 and later keep one at least 30 minutes (§1.3.8, NM-32)
+# ping_tokens: the reply a ping asks for. OpenAI's Responses API takes no less than 16.
+GPT_PING_TOKENS = 16
+
 ANTHROPIC_ADAPTIVE_MAX_TOKENS = 64_000
 ANTHROPIC_WEB_SEARCH_TOOL = "web_search_20260209"
 ANTHROPIC_WEB_SEARCH_MAX_USES = 5
@@ -65,6 +72,8 @@ class ModelTraits:
     replay: str = ""             # "" | bound | signature
     web_search: str = ""         # "" | openrouter | anthropic | openai
     cache: str = ""              # "" (the provider caches by itself, or not at all) | marks
+    keepalive_seconds: int = 0   # 0 = no ping while a chat waits | seconds after the last request
+    ping_tokens: int = 0         # 0 = the route's smallest reply | the reply a ping asks for
 
     def as_dict(self) -> dict[str, Any]:
         return {f.name: getattr(self, f.name) for f in fields(self)}
@@ -136,7 +145,8 @@ def _derive(family: str, provider_slug: str, model_id: str) -> ModelTraits:
 
     if family == "anthropic":
         if not claude:
-            return ModelTraits(thinking=THINKING_BUDGET, streaming=True, cache=CACHE_MARKS)
+            return ModelTraits(thinking=THINKING_BUDGET, streaming=True, cache=CACHE_MARKS,
+                               keepalive_seconds=KEEPALIVE_CLAUDE_SECONDS)
         line, version = claude
         adaptive = _claude_adaptive(line, version)
         return ModelTraits(
@@ -147,6 +157,7 @@ def _derive(family: str, provider_slug: str, model_id: str) -> ModelTraits:
             replay=REPLAY_BOUND if _claude_bound(line, version) else "",
             web_search=SEARCH_ANTHROPIC if _claude_search(line, version) else "",
             cache=CACHE_MARKS,
+            keepalive_seconds=KEEPALIVE_CLAUDE_SECONDS,
         )
 
     if family == "google":
@@ -164,6 +175,8 @@ def _derive(family: str, provider_slug: str, model_id: str) -> ModelTraits:
                 api=API_RESPONSES,
                 replay=REPLAY_SIGNATURE,
                 web_search=SEARCH_OPENAI,
+                keepalive_seconds=KEEPALIVE_GPT_SECONDS,
+                ping_tokens=GPT_PING_TOKENS,
             )
         return ModelTraits()
 
@@ -176,6 +189,7 @@ def _derive(family: str, provider_slug: str, model_id: str) -> ModelTraits:
                 replay=REPLAY_BOUND if _claude_bound(line, version) else "",
                 web_search=SEARCH_OPENROUTER if _claude_search(line, version) else "",
                 cache=CACHE_MARKS,
+                keepalive_seconds=KEEPALIVE_CLAUDE_SECONDS,
             )
         if gemini:
             return ModelTraits(
@@ -185,7 +199,8 @@ def _derive(family: str, provider_slug: str, model_id: str) -> ModelTraits:
         if gpt and gpt >= GPT_RESPONSES_FROM:
             # No search route: with the web plugin GPT-6 and GPT-6.1 repeat a
             # tool call in a loop (probed). OpenAI's own API has the route.
-            return ModelTraits(replay=REPLAY_SIGNATURE)
+            return ModelTraits(replay=REPLAY_SIGNATURE, keepalive_seconds=KEEPALIVE_GPT_SECONDS,
+                               ping_tokens=GPT_PING_TOKENS)
     return ModelTraits()
 
 
@@ -229,6 +244,10 @@ def resolve_traits(
     """Traits for one catalog model: the rules, then the model row's ``traits``."""
     derived = _derive(family or "", provider_slug or "", model_id or "")
     cleaned = _clean_overrides(overrides)
+    if (cleaned.get("cache") == CACHE_MARKS and "keepalive_seconds" not in cleaned
+            and not derived.keepalive_seconds):
+        # A row that marks its cache gets the pings that go with the marks, as before 3.18.1.
+        cleaned["keepalive_seconds"] = KEEPALIVE_CLAUDE_SECONDS
     return replace(derived, **cleaned) if cleaned else derived
 
 

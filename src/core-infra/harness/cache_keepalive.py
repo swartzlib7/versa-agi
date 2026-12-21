@@ -1,14 +1,17 @@
 """Keeps a cache entry alive while a chat waits (state_model_drivers.md §2.7 B17).
 
 A Claude cache entry lives 5 minutes from the start of the last request that
-used it. Between two messages of a chat the cycle makes no request, so after
-a longer wait the next request would write the whole prompt and conversation
-again. While the listening window waits, this sends the cycle model's last
-request again with no reply asked for: the provider bills a cached read and
-the 5 minutes start again.
+used it; GPT-5.6 and later keep one at least 30 minutes. Between two messages
+of a chat the cycle makes no request, so after a longer wait the next request
+would write the whole prompt and conversation again. While the listening
+window waits, this sends the cycle model's last request again with the
+smallest reply the route takes: the provider bills a cached read and the
+entry's time starts again.
 
-The ping is the last request as it was sent (system prompt, tools,
-conversation, reasoning settings). It is not added to the conversation.
+The model's traits say when (``keepalive_seconds``: 240 for Claude, 1,500 for
+GPT, none for every other model) and how large a reply to ask for
+(``ping_tokens``). The ping is the last request as it was sent (system prompt,
+tools, conversation, reasoning settings). It is not added to the conversation.
 """
 
 from __future__ import annotations
@@ -21,9 +24,13 @@ from langchain_core.callbacks import BaseCallbackHandler
 from harness import model_traits
 from harness.prompt_cache import cached_tokens
 
-# A ping goes this long after the last request started; the entry would be gone at LIFETIME_SECONDS.
-INTERVAL_SECONDS = 240
+# Claude: a ping goes this long after the last request started; the entry would be gone at
+# LIFETIME_SECONDS. Other models take their interval from their traits.
+INTERVAL_SECONDS = model_traits.KEEPALIVE_CLAUDE_SECONDS
 LIFETIME_SECONDS = 300
+# A ping sent within this much of its time was on time: an empty read then means the entry is
+# not being kept, so more pings would not help (the guard in ping()).
+ON_TIME_SECONDS = LIFETIME_SECONDS - INTERVAL_SECONDS
 PING_TIMEOUT_SECONDS = 60
 
 
@@ -41,25 +48,27 @@ class LastRequest(BaseCallbackHandler):
             self.started = self._clock()
 
 
-def output_limit(family: str) -> int:
+def output_limit(family: str, traits: model_traits.ModelTraits | None = None) -> int:
     """The smallest reply the route can be asked for: none on Anthropic's API.
 
     OpenRouter ignores a limit of 0 and lets the model write a whole reply
-    (probed), so the ping asks for one token there.
+    (probed), so the ping asks for one token there. A model whose traits name
+    a larger least reply (GPT: 16) is asked for that.
     """
-    return 0 if family == "anthropic" else 1
+    least = 0 if family == "anthropic" else 1
+    return max(least, traits.ping_tokens if traits else 0)
 
 
 class KeepAlive:
     def __init__(self, traits: model_traits.ModelTraits, llm: Any, tools: list, last: LastRequest,
                  family: str = "anthropic", log: Callable[[str], None] | None = None,
-                 clock: Callable[[], float] = time.time, interval: float = INTERVAL_SECONDS):
-        self.enabled = traits.cache == model_traits.CACHE_MARKS and llm is not None
+                 clock: Callable[[], float] = time.time, interval: float | None = None):
+        self.enabled = traits.keepalive_seconds > 0 and llm is not None
         self._llm, self._tools, self._last = llm, list(tools or []), last
-        self._limit = output_limit(family)
+        self._limit = output_limit(family, traits)
         self._log = log or (lambda line: None)
         self._clock = clock
-        self._interval = interval
+        self._interval = interval if interval is not None else traits.keepalive_seconds
         self._bound: Any = None
         self.off_reason = ""
         self.pings = 0
@@ -88,9 +97,9 @@ class KeepAlive:
         return self._bound
 
     def ping(self) -> None:
-        """Send the last request again, asking for no reply. Never raises."""
+        """Send the last request again, asking for the smallest reply. Never raises."""
         waited = self._clock() - (self._last.started or self._clock())
-        self._last.started = self._clock()  # the entry's 5 minutes run from the start of this request
+        self._last.started = self._clock()  # the entry's time runs from the start of this request
         try:
             reply = self._model().invoke(
                 list(self._last.messages or []), max_tokens=self._limit, timeout=PING_TIMEOUT_SECONDS,
@@ -107,7 +116,7 @@ class KeepAlive:
         self.written += written
         self._log(f"CACHE KEEP-ALIVE: ping {self.pings} — {read:,} input tokens read from the cache"
                   + (f", {written:,} written" if written else ""))
-        if not read and waited < LIFETIME_SECONDS:
+        if not read and waited < self._interval + ON_TIME_SECONDS:
             # The entry should have been there. A ping that does not find it does not protect
             # the next request either, so it is not worth sending more.
             self._off("a ping read nothing from the cache")

@@ -132,6 +132,7 @@ Each step of a cycle sends the agent's prompt and conversation again. Providers 
 
 - A Claude cache entry lasts 5 minutes from its last use. Steps of a cycle are closer together than that.
 - **While a chat waits for your next message, the entry is kept alive.** Every 4 minutes the system sends the last request again and asks for no reply. That costs a cached read (about 1 cent for a 50,000-token conversation on Opus 5.5) and saves writing everything again (about 25 cents). The cycle log has a `CACHE KEEP-ALIVE: ping` line for each one.
+- **GPT-5.6 and later keep an entry at least 30 minutes** (new in 3.18.1). When a chat waits 25 minutes, the system sends the last request once, asking for the shortest reply OpenAI allows (16 tokens), so a 30- or 45-minute wait still reads from the cache. Through OpenRouter, the chat stays with the host that holds the entry. Other models are not pinged.
 - A tool run or a live call longer than 5 minutes is not covered yet: the request after it pays the full price once, and the one after that is cached again.
 - The cycle log ends with a `CACHE:` line: how many input tokens were read from the cache and how many were written. The cycle's cached tokens and its cost estimate use the same numbers.
 

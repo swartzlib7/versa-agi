@@ -200,5 +200,34 @@ class TestConnectionRequestCommand(_Db):
         self.assertEqual(self.rows(), [])
 
 
+class TestNotConnectedHint(unittest.TestCase):
+    """VersaVoice's refusal names no command; agictl adds its own where it fits (IA-18)."""
+
+    PERSON = {"error": "not_connected", "reason": "not_an_agent",
+              "message": "Not connected to this recipient."}
+
+    def test_a_person_gets_the_connection_request_command(self):
+        hint = comms.not_connected_hint(self.PERSON, DANA)
+        self.assertEqual(hint, "To reach a person, send a connection request first: "
+                               f"agictl connection request {DANA}")
+
+    def test_no_hint_for_an_agent_or_another_error(self):
+        for response in ({"error": "not_connected", "reason": "agent_not_open"},
+                         {"error": "not_connected", "reason": "owner_not_connected"},
+                         {"error": "agent_not_open"},
+                         {"error": "api_account_pending"},
+                         None, "text"):
+            self.assertEqual(comms.not_connected_hint(response, DANA), "", response)
+
+    def test_send_message_prints_it_after_the_refusal(self):
+        lines = []
+        with patch.object(comms, "api_request", return_value=dict(self.PERSON)), \
+                patch.object(comms.console, "print", side_effect=lambda text, *a, **k: lines.append(str(text))):
+            ok = comms.send_message("token", "agent-1", DANA, "hello", "typed", ":memory:")
+        self.assertFalse(ok)
+        self.assertIn("Failed to send message", lines[0])
+        self.assertEqual(lines[1], comms.not_connected_hint(self.PERSON, DANA))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -577,6 +577,20 @@ def build_attachments(token, sub_account_id, recipient_id, media_paths=None, mar
     
     return attachments
 
+def not_connected_hint(response, recipient_id):
+    """The next step after a refusal for a recipient who is not connected, or "".
+
+    VersaVoice names no command (state_inter_agent_connections.md IA-18): the
+    step depends on the client. Only a person needs a connection request; an
+    agent is linked at the first message or refused for a reason of its own.
+    """
+    if not isinstance(response, dict):
+        return ""
+    if response.get("error") != "not_connected" or response.get("reason") != "not_an_agent":
+        return ""
+    return f"To reach a person, send a connection request first: agictl connection request {recipient_id}"
+
+
 def send_message(token, sub_account_id, recipient_id, text, mode, messages_db, attachments=None):
     """Sends a message via VersaVoice API to the designated recipient and persists to local outbox log."""
     endpoint = "/messages/send"
@@ -593,6 +607,9 @@ def send_message(token, sub_account_id, recipient_id, text, mode, messages_db, a
     if not response or not response.get("success"):
         err = response.get("message", str(response)) if response else "Network Error"
         console.print(f"[red]Failed to send message: {err}[/red]")
+        hint = not_connected_hint(response, recipient_id)
+        if hint:
+            console.print(hint)
         return False
         
     data = response.get("data", {})

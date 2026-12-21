@@ -167,6 +167,19 @@ class TestSupportMatrix(unittest.TestCase):
             traits = model_params.traits_for(key, self.families[provider], provider)
             self.assertEqual(traits.cache == mt.CACHE_MARKS, "claude" in key, key)
 
+    def test_keepalive_pings_go_to_claude_and_gpt_rows_only(self):
+        """state_model_support.md §1.2 "Keep-alive ping": Claude every 4 minutes, GPT-5.6 and later once at 25."""
+        for key, provider in self.shipped.items():
+            traits = model_params.traits_for(key, self.families[provider], provider)
+            gpt = mt.gpt_version(key)
+            if "claude" in key:
+                want = (mt.KEEPALIVE_CLAUDE_SECONDS, 0)
+            elif gpt and gpt >= mt.GPT_RESPONSES_FROM:
+                want = (mt.KEEPALIVE_GPT_SECONDS, mt.GPT_PING_TOKENS)
+            else:
+                want = (0, 0)
+            self.assertEqual((traits.keepalive_seconds, traits.ping_tokens), want, key)
+
     def test_effort_lists(self):
         for key, efforts in EFFORTS.items():
             self.assertEqual(list(model_params.allowed_reasoning_efforts(key)), efforts, key)

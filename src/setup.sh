@@ -70,7 +70,7 @@ fi
 
 # Product semver — do not name this VERSION. detect_os / install_acceptance
 # source /etc/os-release which sets Ubuntu's VERSION= (e.g. "24.04.4 LTS …").
-PRODUCT_VERSION="3.18.0"
+PRODUCT_VERSION="3.18.1"
 _VERSION_FILE="${SCRIPT_DIR_EARLY}/core-infra/VERSION"
 if [ -f "${_VERSION_FILE}" ]; then
   PRODUCT_VERSION="$(tr -d '[:space:]' < "${_VERSION_FILE}")"
@@ -5323,7 +5323,8 @@ if [ "${UPDATE_MODE}" = true ]; then
   else
     _versa_installer_yes "${VERSA_UPDATE_RESUME_CRON:-}" && _cron_choice=0 || _cron_choice=$?
     if [ "${_cron_choice}" -eq 2 ]; then
-      if confirm_accent "Resume CRON (lifeline scheduler)?"; then
+      # Enter answers yes (3.18.1, the Primary User 2026-12-20; state_install_update.md U5).
+      if confirm_accent "Resume CRON (lifeline scheduler)?" y; then
         _cron_choice=0
       else
         _cron_choice=1

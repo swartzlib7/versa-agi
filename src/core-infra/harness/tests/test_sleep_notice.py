@@ -7,6 +7,7 @@ state_host_services.md §1.6.6; the desktop's side is state_versa_desktop.md
 
 from __future__ import annotations
 
+import importlib.util
 import os
 import subprocess
 import sys
@@ -280,6 +281,8 @@ class TestSleepInTheCycle(unittest.TestCase):
         self.assertIn('if close_reason == "sleep":\n                        sleep_told = True', text)
 
 
+@unittest.skipIf(importlib.util.find_spec("click") is None,
+                 "click is not installed in this interpreter; the agictl interpreter runs these")
 class TestToldAfterTheWake(unittest.TestCase):
     """The next cycle's wake block says the last one was paused for a sleep (S3)."""
 

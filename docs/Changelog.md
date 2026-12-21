@@ -6,6 +6,14 @@ All notable changes to this project are documented here. This changelog follows 
 
 From 3.5.24 on, each heading is the Versa AGi product version, the same number `agictl --version` and the installer show. Entries up to 0.15.0 used a separate milestone number.
 
+## [3.18.1] — 2026-12-21
+
+### Changed
+
+- **GPT chats keep their cached price over a long wait.** GPT-5.6 and later keep a cache entry at least 30 minutes. When a chat waits 25 minutes for your next message, the system now sends the last request once, asking for the shortest reply OpenAI allows, so a 30- or 45-minute wait still reads from the cache. Through OpenRouter, the chat stays with the host that holds the entry. Claude's pings every 4 minutes are unchanged; other models are not pinged.
+- **Pressing Enter at "Resume CRON (lifeline scheduler)?" during an update now means yes.** Type `n` to keep the scheduler stopped.
+- **A message to a person who is not connected says what to do.** VersaVoice now explains that the person has to accept a connection request first, and `agictl message send` shows the command for it under the refusal.
+
 ## [3.18.0] — 2026-12-20
 
 ### Added

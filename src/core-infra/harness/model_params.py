@@ -662,8 +662,12 @@ def to_native_kwargs(
             kwargs["cache_control"] = dict(model_traits.CACHE_MARK)
         elif family == "openai_compat":
             extra_body["cache_control"] = dict(model_traits.CACHE_MARK)
-            if cache_session:
-                extra_body["session_id"] = cache_session
+    if prompt_cache and cache_session and family == "openai_compat" and (
+            traits.cache == model_traits.CACHE_MARKS
+            or (slug == "openrouter" and traits.keepalive_seconds)):
+        # The keep-alive pings and the next request reach the host that holds the entry
+        # (OpenRouter's GPT hosts are OpenAI and Azure; §2.7 B18, NM-32).
+        extra_body["session_id"] = cache_session
     if extra_body:
         kwargs["extra_body"] = extra_body
     if model_kwargs:
