@@ -172,7 +172,7 @@ def _live_link_on() -> bool:
 
 
 def _live_chat_minutes() -> int:
-    """[live_chat] idle_minutes snapped to an allowed choice (default 15)."""
+    """[live_chat] idle_minutes snapped to an allowed choice (default 30)."""
     return agent_limits.snap_listen_minutes(
         _read_ini_value("live_chat", "idle_minutes", str(agent_limits.DEFAULT_LISTEN_MINUTES)))
 

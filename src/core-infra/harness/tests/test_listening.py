@@ -22,8 +22,11 @@ from harness.listening import (  # noqa: E402
     agent_ids_from_env,
     conversations_block,
     is_person,
+    message_send_target,
+    no_reply_message,
     read_close_deadline,
     read_close_request,
+    send_succeeded,
     shutdown_message,
     wait_for_mail,
 )
@@ -512,6 +515,148 @@ class TestChatCloseCli(unittest.TestCase):
         result = self._run(["coa"], env={"AGICTL_AGENT_USER": "clerk"})
         self.assertEqual(result.exit_code, 1)
         self.assertIn("Only the Primary User", result.output)
+
+
+class TestAwaitReply(unittest.TestCase):
+    """state_live_chat.md LCH-35: a send to a person marked --await-reply opens the window."""
+
+    def _window(self, minutes=15):
+        clock = Clock()
+        env = {}
+        w = ListeningWindow(minutes, clock.now + 60 * 60, pu_ids={PU}, agent_ids=AGENTS,
+                            clock=clock, env=env)
+        return w, clock, env
+
+    def test_the_send_command_is_read(self):
+        self.assertEqual(message_send_target('message send pu_uid "Hello" --mode speak --await-reply'),
+                         ("pu_uid", True))
+        self.assertEqual(message_send_target('message send steve "Hi" --mode typed'), ("steve", False))
+        self.assertEqual(message_send_target('send steve "Hi"'), ("steve", False))
+        # The words inside the text are not the option.
+        self.assertEqual(message_send_target('message send steve "use --await-reply next time"'),
+                         ("steve", False))
+        self.assertIsNone(message_send_target("message get sub_coa --unread"))
+        self.assertIsNone(message_send_target('message internal clerk "hi"'))
+        self.assertIsNone(message_send_target(None))
+        self.assertEqual(message_send_target('message send steve "unclosed --await-reply'),
+                         ("steve", True))  # cannot be parsed: split on spaces
+
+    def test_only_a_send_that_went_out_counts(self):
+        self.assertTrue(send_succeeded('{"success": true, "recipient": "steve"}'))
+        self.assertTrue(send_succeeded('note\n{"success": true}'))
+        self.assertFalse(send_succeeded('{"success": false, "error": "Failed to send message"}'))
+        self.assertFalse(send_succeeded("ERROR: Command timed out after 60 seconds."))
+        self.assertFalse(send_succeeded(""))
+
+    def test_the_granted_minutes_are_known_from_the_start(self):
+        _, _, env = self._window(minutes=15)
+        self.assertEqual(env, {"VERSA_LISTEN_MINUTES": "15"})
+        _, _, env = self._window(minutes=0)
+        self.assertEqual(env, {})
+
+    def test_an_awaited_send_to_a_person_opens_the_window(self):
+        w, _, env = self._window()
+        self.assertTrue(w.note_awaited_send(PU))
+        self.assertTrue(w.should_wait())
+        self.assertTrue(w.awaiting)
+        self.assertEqual(env["VERSA_LISTENING"], "open")
+
+    def test_not_for_an_agent_and_not_without_a_grant(self):
+        w, _, _ = self._window()
+        self.assertFalse(w.note_awaited_send("sub_clerk"))
+        self.assertFalse(w.opened)
+        w, _, env = self._window(minutes=0)
+        self.assertFalse(w.note_awaited_send(PU))
+        self.assertFalse(w.should_wait())
+        self.assertNotIn("VERSA_LISTENING", env)
+
+    def test_nobody_replies_told_once_then_closes(self):
+        w, clock, _ = self._window(minutes=15)
+        w.note_awaited_send(PU)
+        clock.now += 14 * 60
+        self.assertIsNone(w.close_reason())
+        clock.now += 61
+        reason = w.close_reason()
+        self.assertEqual(reason, "idle")
+        told = w.no_reply_turn(reason)
+        self.assertEqual(told, no_reply_message(15))
+        self.assertIn("--await-reply", told)
+        # No follow-up went out in that turn: the window closes at once, as usual.
+        self.assertEqual(w.close_reason(), "idle")
+        self.assertIsNone(w.no_reply_turn("idle"))
+
+    def test_a_follow_up_waits_one_more_idle_time(self):
+        w, clock, _ = self._window(minutes=15)
+        w.note_awaited_send(PU)
+        clock.now += 15 * 60
+        self.assertIsNotNone(w.no_reply_turn(w.close_reason()))
+        self.assertTrue(w.note_awaited_send(PU))  # the follow-up
+        self.assertIsNone(w.close_reason())
+        clock.now += 15 * 60
+        self.assertEqual(w.close_reason(), "idle")
+        self.assertIsNone(w.no_reply_turn("idle"))  # told only once
+
+    def test_a_follow_up_without_the_option_still_counts(self):
+        w, clock, _ = self._window(minutes=5)
+        w.note_awaited_send(PU)
+        clock.now += 5 * 60
+        w.no_reply_turn(w.close_reason())
+        w.note_activity()
+        self.assertIsNone(w.close_reason())
+
+    def test_a_reply_makes_it_the_usual_live_chat(self):
+        w, clock, _ = self._window(minutes=15)
+        w.note_awaited_send(PU)
+        clock.now += 3 * 60
+        self.assertTrue(w.note_rows([_row(PU)]))
+        self.assertFalse(w.awaiting)
+        clock.now += 15 * 60
+        self.assertEqual(w.close_reason(), "idle")
+        self.assertIsNone(w.no_reply_turn("idle"))  # no nudge: they did reply
+
+    def test_other_closes_are_not_turned_into_a_nudge(self):
+        w, _, _ = self._window()
+        w.note_awaited_send(PU)
+        for reason in ("deadline", "requested", "shutdown", "update", "backup", "sleep", None):
+            self.assertIsNone(w.no_reply_turn(reason))
+
+
+class TestAwaitReplyWiring(unittest.TestCase):
+    """Where the harness reads an awaited send and tells the agent nobody replied."""
+
+    @classmethod
+    def setUpClass(cls):
+        path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "agent_harness.py")
+        with open(path, encoding="utf-8") as fh:
+            cls.text = fh.read()
+
+    def test_an_agent_send_resets_idle(self):
+        # LCH-36: the tool's command reads "message send …"; the old test for
+        # a command starting with "send" never matched.
+        self.assertIn('if tc.get("name") == "agictl_message" and message_send_target(cmd):', self.text)
+        self.assertNotIn('cmd.startswith("send")', self.text)
+
+    def test_the_window_opens_on_the_tool_result(self):
+        self.assertIn("if _target and _target[1] and send_succeeded(content):", self.text)
+        self.assertIn("listening.note_awaited_send(_target[0])", self.text)
+
+    def test_nobody_replied_is_asked_before_the_window_closes(self):
+        nudge = self.text.index("_no_reply = listening.no_reply_turn(close_reason)")
+        self.assertLess(self.text.index('if close_reason == "mail":\n                        continue'), nudge)
+        self.assertLess(nudge, self.text.index("closing = listening.begin_closing(close_reason)"))
+
+
+@unittest.skipUnless(__import__("importlib.util").util.find_spec("click"), "agictl needs click")
+class TestAwaitReplyNote(unittest.TestCase):
+    """What `agictl message send --await-reply` answers."""
+
+    def test_with_and_without_a_grant(self):
+        from agictl import cli as agictl_cli
+        with patch.dict(os.environ, {"VERSA_LISTEN_MINUTES": "15"}):
+            self.assertIn("waits up to 15 minutes", agictl_cli._await_reply_note())
+        for value in ("0", "", "x"):
+            with patch.dict(os.environ, {"VERSA_LISTEN_MINUTES": value}):
+                self.assertIn("No listening window", agictl_cli._await_reply_note())
 
 
 if __name__ == "__main__":

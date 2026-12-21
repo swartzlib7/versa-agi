@@ -509,7 +509,7 @@ def system_config_set_ini(section, key, value):
         if os.getenv("AGICTL_AGENT_USER"):
             json_response(False, error="Live Chat is not changed with set-ini. COA, when the "
                                        "Primary User asks: agictl system live-chat set "
-                                       "off|5|10|15|30. The Primary User: agitop → System "
+                                       "off|5|10|15|30|45. The Primary User: agitop → System "
                                        "Settings → Live Chat.")
             sys.exit(1)
         err = agent_limits.listen_minutes_error(value_s)
@@ -1556,7 +1556,7 @@ def system_live_chat(ctx):
 @system_live_chat.command("set")
 @click.argument("minutes")
 def system_live_chat_set(minutes):
-    """Set the chat listening time: off, 5, 10, 15 or 30 (minutes).
+    """Set the chat listening time: off, 5, 10, 15, 30 or 45 (minutes).
 
     COA or the Primary User only. Off means an agent answers and its cycle
     ends; the next message wakes it again. Holds from each agent's next cycle.
@@ -1570,7 +1570,7 @@ def system_live_chat_set(minutes):
     wanted = "0" if wanted == "off" else wanted
     err = agent_limits.listen_minutes_error(wanted)
     if err:
-        json_response(False, error=err + " Use off, 5, 10, 15 or 30.")
+        json_response(False, error=err + " Use off, 5, 10, 15, 30 or 45.")
         sys.exit(1)
     before = _live_chat_state()["listening_minutes"]
     err = _live_chat_write("live_chat", "idle_minutes", str(int(wanted)))
@@ -11772,6 +11772,20 @@ def message_get(agent_uid, unread, last_n_minutes, last_n_count, limit, contact)
     except Exception as e:
         json_response(False, error=str(e))
 
+def _await_reply_note() -> str:
+    """What `message send --await-reply` tells the agent (state_live_chat.md LCH-35).
+    The harness sets VERSA_LISTEN_MINUTES when this cycle holds a listening grant."""
+    try:
+        minutes = int((os.getenv("VERSA_LISTEN_MINUTES") or "0").strip() or 0)
+    except ValueError:
+        minutes = 0
+    if minutes > 0:
+        return (f"This cycle now waits up to {minutes} minutes for their reply. If nobody "
+                "replies, you are told once and can send one follow-up.")
+    return ("No listening window in this cycle: their reply starts a new cycle. If your "
+            "task has a follow-up, add a task for it.")
+
+
 @message.command("send")
 @click.argument("contact_uid")
 @click.argument("text")
@@ -11782,8 +11796,14 @@ def message_get(agent_uid, unread, last_n_minutes, last_n_count, limit, contact)
 # The old spelling: shipped skills named it until 3.9.1, and agents carry it in memories and summaries.
 @click.option("--markdown-paths", "markdown_paths_old", multiple=True, hidden=True)
 @click.option("--url", "urls", multiple=True, help="URL to attach (repeatable)")
-def message_send(contact_uid, text, mode, media_paths, markdown_paths, markdown_paths_old, urls):
+@click.option("--await-reply", "await_reply", is_flag=True,
+              help="To a person: keep this cycle open for their reply, as in a live chat")
+def message_send(contact_uid, text, mode, media_paths, markdown_paths, markdown_paths_old, urls, await_reply):
     """Send a message via REST Comms Adapter. Returns JSON.
+
+    --await-reply (to a person): the cycle stays open for their reply for the
+    chat listening time (state_live_chat.md LCH-35). The answer says whether
+    this cycle can wait.
 
     VV-gated routing: when VersaVoice is disabled (setup.ini [versavoice] enabled=false),
     outbound messages are auto-routed as internal SQLite records instead of calling the
@@ -11846,6 +11866,8 @@ def message_send(contact_uid, text, mode, media_paths, markdown_paths, markdown_
         result = {"recipient": contact_uid, "mode": mode, "text": text[:100]}
         if att_count > 0:
             result["attachments"] = att_count
+        if await_reply:
+            result["await_reply"] = _await_reply_note()
         json_response(True, **result)
     else:
         json_response(False, error="Failed to send message")
@@ -15390,6 +15412,9 @@ def connection_request(uid, reason):
     """Send a VersaVoice connection invitation to a Primary User contact.
 
     For a person: schedules its own follow-up, a check_connection task for this contact, first check in 15 minutes.
+    Asked again before they answer: status "already_invited", no second invitation, the same task.
+    VersaVoice puts a note in your inbox when they accept or decline.
+    Asked after they declined: a new invitation is sent, and "declined_before" gives the day of the decline.
     For another agent (kind own_agent or foreign_agent in 'connection list') no request is needed:
     message it directly. Asked anyway, this answers status "connected" and schedules nothing.
     Only agents with can_message_connections=1 (or protected) can send invitations.
@@ -15458,12 +15483,33 @@ def connection_request(uid, reason):
                               kind=response.get("kind"),
                               note="Connected. Nothing has to be accepted. Send your message now.")
                 return
+            # One open check_connection task per contact: a repeated request
+            # gets the same task back (schedule_connection_check).
             task_id = tasks_reader.schedule_connection_check(caller, uid, display_name, reason) if tasks_reader else None
+            # VersaVoice answers a request while the first invitation is still
+            # open with that invitation (IA-17, VersaVoice AI Task 260).
+            if response.get("alreadyInvited"):
+                json_response(True, uid=uid, display_name=display_name, status="already_invited",
+                              follow_up_task_id=task_id,
+                              note="Already invited and not answered yet. No second invitation was sent. "
+                                   "VersaVoice tells you in your inbox when they accept or decline.")
+                return
             if task_id:
                 from agitop.data.tasks_reader import CONNECTION_CHECK_MINUTES
                 follow_up = f"Task {task_id} checks in {CONNECTION_CHECK_MINUTES} minutes whether they accepted."
             else:
                 follow_up = "The follow-up task could not be created. Add a check_connection task yourself."
+            # After an earlier decline the invitation still goes out, and VersaVoice
+            # gives the day of that decline (the Primary User, 2026-12-20).
+            declined_before = str(response.get("declinedBefore") or "").strip()
+            if declined_before:
+                json_response(True, uid=uid, display_name=display_name, status="invitation_sent",
+                              follow_up_task_id=task_id, follow_up=follow_up,
+                              declined_before=declined_before,
+                              note=f"They declined your last invitation on {declined_before}. "
+                                   "This is a new one. Tell whoever asked you to connect that "
+                                   "they declined before.")
+                return
             json_response(True, uid=uid, display_name=display_name, status="invitation_sent",
                           follow_up_task_id=task_id, follow_up=follow_up)
         else:

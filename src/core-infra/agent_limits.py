@@ -40,8 +40,8 @@ def clamp_timeout(minutes) -> int:
 
 
 # Live Chat listening window, [live_chat] idle_minutes (state_live_chat.md D5).
-LISTEN_MINUTES_CHOICES = (0, 5, 10, 15, 30)
-DEFAULT_LISTEN_MINUTES = 15
+LISTEN_MINUTES_CHOICES = (0, 5, 10, 15, 30, 45)
+DEFAULT_LISTEN_MINUTES = 30
 
 
 def listen_minutes_error(minutes) -> str:

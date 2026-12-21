@@ -48,7 +48,7 @@
 - VV rate limiter; VV-gated routing; local messaging; message delete; two-step removal.
 - 403 / quota Provider alerts to the Primary User.
 - **Live voice calls** — COA calls the Primary User in the VersaVoice app (OpenAI GPT-Live voice; the harness answers every request with COA's tools). Ringing in foreground and background, missed calls, transcript + summary in `messages.db calls`, agitop Settings → Live Call. Setup: [README](../README.md#optional-live-voice-calls). Call length 5 / 10 / 15 / 25 / 45 / 60 min with a spoken 5-minute notice.
-- **Live chat** — after a person writes, the agent's cycle stays open and answers new messages within seconds until the chat is quiet (agitop Settings → Live Chat: Off / 5 / 10 / 15 / 30 min, default 15). Primary User first; several people per agent; at most 20 listening agents per Primary User with the link up, 5 without it; due tasks wait; graceful **End chat** (agitop or `agictl agent chat-close`). Setup: [README](../README.md#live-chat).
+- **Live chat** — after a person writes, the agent's cycle stays open and answers new messages within seconds until the chat is quiet (agitop Settings → Live Chat: Off / 5 / 10 / 15 / 30 / 45 min, default 30). Primary User first; several people per agent; at most 20 listening agents per Primary User with the link up, 5 without it; due tasks wait; graceful **End chat** (agitop or `agictl agent chat-close`). Setup: [README](../README.md#live-chat).
 - **Agent status and activity in VersaVoice** — every cycle reports start and end; chat status line (resting / waking / working / here); status icon and ACTIVITY on agent cards (all-time cycles, 48-hour busy graph, outcomes, last 20 cycles), with past cycles filled in once from the machine's history.
 
 ### Operations

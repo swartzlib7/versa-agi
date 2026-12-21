@@ -527,9 +527,9 @@ reasoning_effort=auto
 [live_chat]
 # Live Chat listening window (state_live_chat.md). After a person writes to an agent,
 # its cycle stays open and answers new messages within seconds until nobody has written
-# for this many minutes. 0 = Off (one-shot cycles, as before), 5, 10, 15 or 30.
+# for this many minutes. 0 = Off (one-shot cycles, as before), 5, 10, 15, 30 or 45.
 # Edit via agitop → System Settings → Live Chat.
-idle_minutes=15
+idle_minutes=30
 
 [compaction]
 # Model that writes compaction frames (TD-CTX-FRAME-001). agitop → System

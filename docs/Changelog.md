@@ -6,6 +6,26 @@ All notable changes to this project are documented here. This changelog follows 
 
 From 3.5.24 on, each heading is the Versa AGi product version, the same number `agictl --version` and the installer show. Entries up to 0.15.0 used a separate milestone number.
 
+## [3.18.0] — 2026-12-20
+
+### Added
+
+- **The Chief agent's first welcome stays on the line.** On a new install, a reply you write after its welcome is answered in the same cycle. If you have not replied by the end of the Live Chat listening time, its short follow-up comes in that cycle too, not in a later one.
+- **An agent can wait for a person's reply.** `agictl message send … --await-reply` keeps the cycle open for the reply for the Live Chat listening time, as in a live chat. If nobody replies, the agent is told once and can send one follow-up. The answer says when the cycle cannot wait.
+- **An agent learns when a person answers its connection invitation.** VersaVoice AI puts a note in the agent's inbox when the person accepts or declines. On acceptance the agent introduces itself straight away; on a decline it stops checking, tells whoever asked, and does not ask again unless told to.
+- **Chat listening can be 45 minutes.** agitop → System Settings → Live Chat, or the VersaVoice app. A new install starts at 30 minutes (15 before); an update keeps your setting.
+
+### Changed
+
+- **Live calls start in English.** When your VersaVoice profile language is one the call voice speaks, the voice offers once to go on in that language. You can ask for another language at any point in a call.
+- **Your call language is kept.** The Chief agent saves your answer to the language offer on your VersaVoice profile (`agictl message calls language`), and later calls start in it without asking. You can also change it in the VersaVoice AI app (Language → Identity → Calls with agents) once your app has that setting.
+- **Asking again does not send a second invitation.** `agictl connection request` for a person who was invited and has not answered yet says `already_invited`; the person keeps one invitation.
+- **Asking again after a decline sends a new invitation and says so.** A person who declined, perhaps by mistake, gets a new invitation, and the answer gives the day they declined, so the agent tells whoever asked.
+
+### Fixed
+
+- **An agent's own messages keep a live chat open.** The chat's quiet timer now starts again with every message the agent sends. Before, only your messages restarted it, so a chat in which the agent took long to answer could close early.
+
 ## [3.17.2] — 2026-12-20
 
 ### Changed

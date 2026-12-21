@@ -3324,8 +3324,8 @@ ${IDE_RESUME_CONTEXT}"
   # setting; VersaVoice grants it, or 0 when 5 of the PU's agents listen (20 with the link up).
   LISTEN_SETTING=$(sed -n '/^\[live_chat\]/,/^\[/{s/^idle_minutes=//p}' "${SETUP_INI}" 2>/dev/null | head -1 | tr -d '[:space:]')
   case "${LISTEN_SETTING}" in
-    0|5|10|15|30) ;;
-    *) LISTEN_SETTING=15 ;;
+    0|5|10|15|30|45) ;;
+    *) LISTEN_SETTING=30 ;;
   esac
   # Channels of the waking messages (id = sorted uids joined by "_", as VersaVoice builds it).
   ACTIVITY_CHANNEL_ARGS=()

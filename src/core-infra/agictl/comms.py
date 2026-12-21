@@ -693,6 +693,15 @@ def call_update(token, sub_account_id, call_id, callee_uid="", **fields):
     return api_request(endpoint, token, method="PUT", body=body)
 
 
+def call_language(token, sub_account_id, call_id, language, callee_uid=""):
+    """POST /calls/{id}/language — the language the person chose for calls (LVC-43)."""
+    body = {"subAccountId": sub_account_id, "language": language}
+    if callee_uid:
+        body["calleeUid"] = callee_uid
+    endpoint = f"/calls/{urllib.parse.quote(call_id, safe='')}/language"
+    return api_request(endpoint, token, method="POST", body=body)
+
+
 def mark_message_processed(msg_id, messages_db):
     """Updates the local SQLite message instance to processed status so the Agent ignores it on subsequent wakes."""
     try:

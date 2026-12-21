@@ -211,6 +211,7 @@ class CallLanguage:
     name: str
     coverage: str   # voice | supported | english | unknown
     requested: str  # the PU's own VersaVoice language name
+    chosen: bool = False  # the person chose it for calls (VersaVoice `callLanguage`, LVC-43)
 
 
 ENGLISH = CallLanguage("en", "English", "voice", "English")
@@ -224,12 +225,24 @@ def load_language_map(path: str = LANGUAGES_PATH) -> dict[str, dict]:
         return {}
 
 
-def resolve_call_language(spoken_language: str, table: dict[str, dict] | None = None) -> CallLanguage:
+def resolve_call_language(spoken_language: str, table: dict[str, dict] | None = None,
+                          chosen: str = "") -> CallLanguage:
     """The PU's VersaVoice ``spokenLanguage`` (``code|Name``) → what the call speaks.
 
     Languages the map marks ``english`` (or does not know) fall back to English.
+    ``chosen`` is the language the person chose for calls (VersaVoice ``callLanguage``,
+    LVC-43): when set it wins, and the call makes no offer.
     """
     table = load_language_map() if table is None else table
+    picked = (chosen or "").strip().lower()
+    if picked:
+        if picked == "en":
+            return CallLanguage("en", "English", "voice", "English", chosen=True)
+        row = table.get(picked) or {}
+        name = row.get("name") or picked
+        if row.get("coverage") in ("voice", "supported"):
+            return CallLanguage(picked, name, row["coverage"], name, chosen=True)
+        return CallLanguage("en", "English", "english", name, chosen=True)
     raw = (spoken_language or "").strip()
     code = raw.split("|")[0].strip().lower()
     row = table.get(code)
@@ -242,12 +255,24 @@ def resolve_call_language(spoken_language: str, table: dict[str, dict] | None = 
 
 
 def language_rule(lang: CallLanguage) -> str:
+    """Every call starts in English (the Primary User, 2026-12-20). A profile language the
+    call voice speaks is offered once; one it does not speak is only explained if asked.
+    A language the person chose for calls (LVC-43) is spoken from the start, with no offer."""
+    if lang.chosen and lang.code != "en":
+        return f"Speak {lang.name}: they chose it for calls. Switch only if they ask."
+    if lang.chosen and lang.requested and lang.requested != "English":
+        return (f"Speak English. They chose {lang.requested} for calls, but calls are not "
+                "available in it yet; if they ask, say so briefly and continue in English.")
+    if lang.chosen:
+        return "Speak English: they chose it for calls. Switch only if they ask."
     if lang.code != "en":
-        return f"Speak {lang.name} unless the Primary User asks to switch."
+        return (f"Speak English. Their profile language is {lang.name}: after your greeting, offer "
+                f"once to continue in {lang.name}, and switch only if they say yes. If they ask for "
+                "another language, switch to it.")
     if lang.requested and lang.requested != "English":
         return (f"Speak English. Calls are not available in {lang.requested} yet; if they ask, "
                 "say so briefly and continue in English.")
-    return "Speak English unless the Primary User asks to switch."
+    return "Speak English unless they ask to switch."
 
 
 # ── Prompts ───────────────────────────────────────────────────────────────
@@ -755,9 +780,24 @@ SUMMARY_MARKER = "CALL SUMMARY:"
 SUMMARY_MAX_CHARS = 600
 
 
+def language_step(language: CallLanguage, call_id: str) -> str:
+    """The call-ended step that keeps the person's choice of call language (LVC-43)."""
+    if not call_id or call_id.startswith("local_"):
+        return ""
+    if language.chosen:
+        lead = "If they asked on this call to speak another language on calls from now on"
+    else:
+        lead = ("If they chose a language for calls on this call (yes or no to the offered "
+                "language, or another language they asked for)")
+    return (f"5. {lead}, keep it for later calls: `message calls language {call_id} <code>` "
+            "with agictl_message (`en` for English, else the VersaVoice language code). "
+            "It is saved on their VersaVoice profile.\n")
+
+
 def call_ended_message(close_reason: str, voice_seconds: int | None, segments: list[dict],
                        language: CallLanguage = ENGLISH, pending_follow_up: str = "",
-                       unheard: str = "", callee_name: str = "", recipient_id: str = "") -> str:
+                       unheard: str = "", callee_name: str = "", recipient_id: str = "",
+                       call_id: str = "") -> str:
     minutes = f"{(voice_seconds or 0) / 60:.1f} min" if voice_seconds else "unknown length"
     promised = (
         f"You promised this follow-up on the call and it did not run: {pending_follow_up}. "
@@ -796,6 +836,7 @@ def call_ended_message(close_reason: str, voice_seconds: int | None, segments: l
         "3. Record decisions and preferences in memory — e.g. when they want a call instead of a "
         "message goes in system memory `live_call.when_to_call`.\n"
         "4. Update your agent status.\n"
+        f"{language_step(language, call_id)}"
         f"End this turn with a final reply that starts with `{SUMMARY_MARKER}` followed by 2–4 "
         "sentences: what was discussed, what was decided, what happens next. That line is saved "
         "as your last-call note and shown to you in later cycles. Then continue the cycle normally."
@@ -1235,6 +1276,7 @@ class LiveCallRuntime:
         self.calling_connection = False
         self.callee_name = ""
         self.callee_language = ""
+        self.callee_call_language = ""
         self.recipient_id = ""
         self.session: LiveSession | None = None
         self.ended_injected = False
@@ -1307,6 +1349,7 @@ class LiveCallRuntime:
         self.call_id = opened.get("call_id") or ""
         self.callee_name = call_name(opened.get("callee_first_name"), opened.get("callee_name"))
         self.callee_language = str(opened.get("callee_language") or "").strip()
+        self.callee_call_language = str(opened.get("callee_call_language") or "").strip()
         if opened.get("status") == "offline":
             if self.calling_connection:
                 note = "They have no reachable device. Send them a chat message instead."
@@ -1346,7 +1389,11 @@ class LiveCallRuntime:
             self._end("failed", "no_openai_key")
             return {"success": False, "status": "failed", "error": "OpenAI API key unavailable"}
         context = self._call_context()
-        if self.calling_connection and self.callee_language:
+        if self.callee_call_language:
+            # The person chose a language for calls (LVC-43), PU or connection.
+            self.language = resolve_call_language(self.callee_language,
+                                                  chosen=self.callee_call_language)
+        elif self.calling_connection and self.callee_language:
             self.language = resolve_call_language(self.callee_language)
         else:
             self.language = context.get("language") or ENGLISH
@@ -1391,7 +1438,9 @@ class LiveCallRuntime:
         for item in start:
             self.session.thinking(None, item)
         self._bridge(["log", self.call_id, "--status", "live"], json.dumps(self._snapshot()), BRIDGE_TIMEOUT_SECONDS)
-        self._log(f"LIVE CALL: connected call={self.call_id} session={session_id} language={self.language.code}")
+        spoken = (f"language={self.language.code} chosen" if self.language.chosen
+                  else f"language=en offer={self.language.code}")
+        self._log(f"LIVE CALL: connected call={self.call_id} session={session_id} {spoken}")
         if self.calling_connection:
             note = ("They joined — you are on a live call. End your turn now with one short line "
                     "(it is not spoken). Each thing they ask arrives as a new message; your final "
@@ -1688,7 +1737,8 @@ class LiveCallRuntime:
         self.end_after_follow_up = False
         return call_ended_message(reason, seconds, segments, self.language,
                                   pending_follow_up="; ".join(work), unheard=unheard,
-                                  callee_name=self.callee_name, recipient_id=self.recipient_id)
+                                  callee_name=self.callee_name, recipient_id=self.recipient_id,
+                                  call_id=self.call_id)
 
     def capture_summary(self, last_ai_text: Any) -> None:
         """Save COA's reply to the call-ended message as the call's last-call note (G16)."""

@@ -44,7 +44,7 @@ AGENT_KINDS = {
     "agent_remove_confirm": [["agent", "confirm-remove"]],
     "agent_remove_cancel": [["agent", "cancel-remove"]],
 }
-LISTEN_MINUTES = (0, 5, 10, 15, 30)     # agent_limits.LISTEN_MINUTES_CHOICES
+LISTEN_MINUTES = (0, 5, 10, 15, 30, 45)  # agent_limits.LISTEN_MINUTES_CHOICES
 SYNC_INTERVALS = ("off", "5min", "15min", "30min", "1hr", "3hr", "6hr", "12hr", "1d", "2d", "1w")
 CALL_MINUTES = (5, 10, 15, 25, 45, 60)  # live_call_config.MAX_MINUTES_CHOICES
 CALLS_PER_CYCLE = (1, 5)                # live_call_config.CALLS_PER_CYCLE_RANGE

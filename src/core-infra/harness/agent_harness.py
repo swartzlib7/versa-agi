@@ -41,8 +41,10 @@ from harness.listening import (
     MailSignal,
     agent_ids_from_env,
     conversations_block,
+    message_send_target,
     read_close_deadline,
     read_close_request,
+    send_succeeded,
     shutdown_message,
     sleep_message,
     wait_for_mail,
@@ -3215,9 +3217,10 @@ def main():
                             if hasattr(msg, "tool_calls") and msg.tool_calls:
                                 tool_names = ", ".join(tc.get("name", "?") for tc in msg.tool_calls)
                                 # Agent sends keep a listening window alive (§1.4 rule 5).
+                                # The command reads "message send …" (LCH-36).
                                 for tc in msg.tool_calls:
-                                    cmd = str((tc.get("args") or {}).get("command") or "").strip()
-                                    if tc.get("name") == "agictl_message" and cmd.startswith("send"):
+                                    cmd = (tc.get("args") or {}).get("command")
+                                    if tc.get("name") == "agictl_message" and message_send_target(cmd):
                                         listening.note_activity()
                                 if _in_call_turn():
                                     live_runtime.note_tool_calls(
@@ -3251,6 +3254,14 @@ def main():
                                 repeats = repeat_guard.note(_called[0], _called[1], content)
                                 if repeats >= repeat_guard.notice_at:
                                     tlog(f"[LOOP] Same call and result {repeats} times: {last_tool_label}")
+                                # A send to a person that waits for the reply opens the
+                                # window once it went out (D21's exception, LCH-35).
+                                if _called[0] == "agictl_message" and listening.enabled:
+                                    _target = message_send_target((_called[1] or {}).get("command"))
+                                    if _target and _target[1] and send_succeeded(content):
+                                        _was_open = listening.opened
+                                        if listening.note_awaited_send(_target[0]) and not _was_open:
+                                            tlog(f"LISTEN: window open — waiting for a reply ({listening.minutes} min idle)")
 
                             tool_name = getattr(msg, "name", "") or ""
                             if tool_name in ("agictl_view_image", "agictl_view_video") and isinstance(content, str):
@@ -3588,6 +3599,16 @@ def main():
                             signal=mail_signal.raised if mail_signal.path else None)
                     if close_reason == "mail":
                         continue
+                    # Nobody replied to an awaited send: told once, may follow up (LCH-35).
+                    _no_reply = listening.no_reply_turn(close_reason)
+                    if _no_reply:
+                        tlog(f"LISTEN: no reply in {listening.minutes} min — the agent may send one follow-up")
+                        flush_note = _flush_stream_messages_to_checkpoint(agent, config, messages)
+                        if not flush_note.startswith("flush-failed"):
+                            no_reply_msg = HumanMessage(content=_no_reply, id=str(uuid.uuid4()))
+                            input_messages = [no_reply_msg]
+                            messages.append(no_reply_msg)
+                            continue
                     if close_reason in STOP_REASONS:
                         shutdown_told = True
                     if close_reason == "sleep":

@@ -168,6 +168,32 @@ class TestConnectionRequestCommand(_Db):
         self.assertEqual(out["status"], "invitation_sent")
         self.assertEqual(len(self.rows()), 1)
 
+    def test_asked_again_before_they_answer(self):
+        # IA-17: VersaVoice gives back the open invitation; the same task.
+        first = self.invoke({"success": True, "status": "pending", "invitationId": "inv_1"})
+        first_out = json.loads(first.output.strip().splitlines()[-1])
+        again = self.invoke({"success": True, "status": "pending", "invitationId": "inv_1",
+                             "alreadyInvited": True})
+        self.assertEqual(again.exit_code, 0, again.output)
+        out = json.loads(again.output.strip().splitlines()[-1])
+        self.assertEqual(out["status"], "already_invited")
+        self.assertEqual(out["follow_up_task_id"], first_out["follow_up_task_id"])
+        self.assertIn("No second invitation", out["note"])
+        self.assertEqual(len(self.rows()), 1)
+
+    def test_asked_after_they_declined(self):
+        # The Primary User, 2026-12-20: a new invitation goes out, and the agent is told.
+        res = self.invoke({"success": True, "status": "pending", "invitationId": "inv_2",
+                           "declinedBefore": "2026-12-18"})
+        self.assertEqual(res.exit_code, 0, res.output)
+        out = json.loads(res.output.strip().splitlines()[-1])
+        self.assertEqual(out["status"], "invitation_sent")
+        self.assertEqual(out["declined_before"], "2026-12-18")
+        self.assertIn("declined your last invitation on 2026-12-18", out["note"])
+        self.assertIn("Tell whoever asked", out["note"])
+        self.assertTrue(out["follow_up_task_id"])
+        self.assertEqual(len(self.rows()), 1)
+
     def test_refused_invitation_creates_nothing(self):
         res = self.invoke({"success": False, "message": "Forbidden"})
         self.assertNotIn("invitation_sent", res.output)

@@ -63,3 +63,4 @@ The harness tells you what to do at each moment. Each request from the call arri
 - A spoken "yes" is never an approval.
 - The summary after the call goes to the person who was on it: the Primary User, or the connection and nobody else.
 - Recent calls: `agictl message calls list`. The full transcript of one: `agictl message calls show <call_id>`. Your prompt shows the latest summary as **Last live call**.
+- A call starts in English and the voice offers the person's profile language once, unless they chose a language for calls before; then it starts in that one. When they choose on a call, keep it: `agictl message calls language <call_id> <code>` (`en` for English). It goes on their VersaVoice profile, where they can also change it themselves.

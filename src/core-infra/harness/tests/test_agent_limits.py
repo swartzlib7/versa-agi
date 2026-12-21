@@ -42,6 +42,32 @@ class TestAgentLimits(unittest.TestCase):
         self.assertLess(lcc.DEFAULT_MAX_MINUTES, agent_limits.TIMEOUT_MIN_MINUTES)
 
 
+class TestListenMinutes(unittest.TestCase):
+    """Chat listening: up to 45 minutes, 30 in stock (the Primary User, 2026-12-20)."""
+
+    def test_choices_and_default(self):
+        self.assertEqual(agent_limits.LISTEN_MINUTES_CHOICES, (0, 5, 10, 15, 30, 45))
+        self.assertEqual(agent_limits.DEFAULT_LISTEN_MINUTES, 30)
+
+    def test_error_and_snap(self):
+        for ok in (0, 5, "30", " 45 "):
+            self.assertEqual(agent_limits.listen_minutes_error(ok), "", ok)
+        for bad in (20, 60, "soon", None):
+            self.assertTrue(agent_limits.listen_minutes_error(bad), bad)
+        cases = {40: 45, 50: 45, 37: 30, "x": 30}
+        for raw, want in cases.items():
+            self.assertEqual(agent_limits.snap_listen_minutes(raw), want, raw)
+
+    def test_stock_setting_and_lifeline_fall_back_to_the_default(self):
+        src = os.path.dirname(CORE_INFRA)
+        with open(os.path.join(src, "setup.ini.stock"), encoding="utf-8") as handle:
+            stock = handle.read()
+        self.assertIn(f"\nidle_minutes={agent_limits.DEFAULT_LISTEN_MINUTES}\n", stock)
+        with open(os.path.join(CORE_INFRA, "lifeline.sh"), encoding="utf-8") as handle:
+            lifeline = handle.read()
+        self.assertIn(f"*) LISTEN_SETTING={agent_limits.DEFAULT_LISTEN_MINUTES} ;;", lifeline)
+
+
 class TestInitDbClamp(unittest.TestCase):
     """The clamp block in scripts/init_agents_db.sh, run against a temp DB."""
 

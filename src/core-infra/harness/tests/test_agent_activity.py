@@ -195,7 +195,8 @@ class TestLifelineListening(unittest.TestCase):
                         self.text.index("-m harness.agent_harness --agent"))
 
     def test_setting_values_and_exports(self):
-        self.assertIn("0|5|10|15|30) ;;", self.text)
+        self.assertIn("0|5|10|15|30|45) ;;", self.text)
+        self.assertIn("*) LISTEN_SETTING=30 ;;", self.text)
         self.assertIn("export VERSA_AGENT_IDS=", self.text)
 
     def test_no_turn_marker_since_the_rolling_window(self):

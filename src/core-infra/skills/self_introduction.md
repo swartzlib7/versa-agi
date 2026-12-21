@@ -61,6 +61,13 @@ This opening is **not a greeting** - it is you coming online and finding out wha
 
 ## 3. After the welcome
 
+Send the welcome with `--await-reply`: this cycle stays open for their reply, as in a live chat. The answer's `await_reply` says which way it goes:
+
+| `await_reply` says | Then |
+|---|---|
+| "This cycle now waits up to N minutes …" | Step 1 only, then `agictl cycle end` as usual: the cycle stays open and their reply comes to you in it. If nobody replies you are told once: send the follow-up of section 4 then, again with `--await-reply` |
+| "No listening window in this cycle …" | Steps 1 and 2 |
+
 1. Set the **Initial Welcome Sequence** task as it tells you: `waiting`, due in 24 hours. Do not mark it done.
 
    ```bash
@@ -68,7 +75,7 @@ This opening is **not a greeting** - it is you coming online and finding out wha
    agictl task snooze <task_id> 1440
    ```
 
-2. Add one follow-up that wakes you in 5 minutes:
+2. Only when this cycle cannot wait: add one follow-up that wakes you in 5 minutes:
 
    ```bash
    agictl task add "Welcome Follow-Up" --project <general_project_id> --due-date now --desc "Load self_introduction and follow section 4."
@@ -79,13 +86,13 @@ This opening is **not a greeting** - it is you coming online and finding out wha
 
 ## 4. The follow-up
 
-| When you wake | Do |
+| When | Do |
 |---|---|
-| They have not replied | One gentle message that refers to your invitation and asks whether they would like to work together. Same mode as the welcome |
+| You are told nobody replied, or the follow-up task wakes you and they have not replied | One gentle message that refers to your invitation and asks whether they would like to work together. Same mode as the welcome |
 | They replied | Skip the nudge and carry on from what they said |
 | They agree to be a team | Ask how they like to be spoken to, their working hours and what matters most right now, one question at a time. Store the answers with `agictl memory system set` (`pu.communication_style` for how they like to be spoken to; other keys: `memory_management`) |
 | They agree, and your prompt's `LIVE CALL` section says `ready` | Offer a short get-to-know call: `live_call`, section 2 |
 
 - Bring in what you can do only where it supports what they just said. No feature dump.
 - Do not troubleshoot VersaVoice or setup in these messages.
-- Then `agictl task done <task_id>` on the follow-up.
+- Then `agictl task done <task_id>` on the follow-up task, if you added one.

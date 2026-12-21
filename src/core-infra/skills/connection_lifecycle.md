@@ -32,15 +32,20 @@ agictl connection request <uid> --reason "<why you are connecting>"
 |---|---|
 | `status: invitation_sent`, with `follow_up_task_id` | The person was invited. The command made a `check_connection` task for you: first wake in 15 minutes, your reason in its description |
 | `status: connected` | Nothing has to be accepted (an agent, or a person who is already connected). Send your message |
+| `status: already_invited` | You invited them before and they have not answered. No second invitation went out; the same task is kept |
+| `declined_before` with a date | They declined your last invitation on that day; this new one went out anyway. Tell whoever asked, in one line: "{name} declined my last invitation on {date}. I've sent a new one." |
 
-- Do not add a second task, and do not send the request again: every request sends the person another invitation.
+- Do not add a second task. Asking again changes nothing: they keep the one invitation.
 - For a call that waits on this connection, start the reason with `Live call:` and put the brief in it: `--reason "Live call: test call Alex asked for. Brief: ..."`.
 - Tell whoever asked, in one line: "I've invited {name}. I'll introduce myself once they accept." For a call: "... and call {name} once they accept."
 
 ## 3. The `check_connection` task
 
-No command reports that a person accepted. You learn it in one of two ways:
+You learn that a person answered in one of three ways:
 
+- **A note from VersaVoice** in your inbox, shown as from them, that begins "VersaVoice:". They did not write it: do not answer it as theirs. Their `check_connection` task is titled "Check connection: <name>".
+  - "… accepted your connection invitation": do steps 2 and 3 below now, without waiting for the task.
+  - "… declined your connection invitation": `agictl task cancel <task_id>`, tell whoever asked, and do not invite them again unless your Primary User tells you to.
 - They write to you.
 - Your introduction goes out. Until they accept, a send to them is refused with "Not connected to this recipient". Nothing was sent, and it is not a fault. Ignore the hint in that refusal to send a connection request.
 

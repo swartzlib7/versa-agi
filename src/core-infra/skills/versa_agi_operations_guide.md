@@ -62,7 +62,7 @@ After you reply to a person, your cycle stays open and answers new messages with
 
 | Limit | What it is | Values |
 |---|---|---|
-| Chat listening | How long you wait after the last message. One setting for every agent | Off, 5, 10, 15 or 30 minutes. Stock: 15 |
+| Chat listening | How long you wait after the last message. One setting for every agent | Off, 5, 10, 15, 30 or 45 minutes. Stock: 30 |
 | Time limit | The longest one cycle, and so one chat, may run. Set per agent. A chat closes a few minutes before it | 30 to 240 minutes. Stock: 90 |
 
 - A quiet chat closes early because your due tasks and other agents' mail wait while it is open.
@@ -71,7 +71,7 @@ After you reply to a person, your cycle stays open and answers new messages with
 
 ```bash
 agictl system live-chat
-agictl system live-chat set <off|5|10|15|30>
+agictl system live-chat set <off|5|10|15|30|45>
 agictl system live-chat link <on|off>
 agictl agent show <name>
 agictl agent set-timeout <name> <minutes>

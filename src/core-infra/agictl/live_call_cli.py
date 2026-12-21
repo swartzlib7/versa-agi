@@ -2,6 +2,7 @@
 
 - ``model live-call list|set|unset`` — call-capable catalog keys (set/unset: PU or root).
 - ``message calls list|show`` — read-only call log (COA, PU, root).
+- ``message calls language`` — keep the language a person chose on a call (COA, LVC-43).
 - ``message call-bridge …`` — hidden plumbing for harness call mode only. Placing a
   call is a harness tool (D10); these commands refuse any caller that is not the
   COA harness in call mode (``VERSA_CALL_BRIDGE=harness``). Containment is by
@@ -232,6 +233,35 @@ def register(
         print(json.dumps({"call": local_time.localize(row), "transcript": transcript, "delegations": delegations},
                          indent=2, default=str, ensure_ascii=False))
 
+    @calls_group.command("language")
+    @click.argument("call_id")
+    @click.argument("language")
+    def calls_language(call_id, language):
+        """Keep the language the person chose on this call for later calls (LVC-43).
+
+        LANGUAGE is `en` for English or a VersaVoice language code (`af`, `pt`, …).
+        It is saved on their VersaVoice profile, so every later call with them starts
+        in it. Only for a call they were on.
+        """
+        _require_reader()
+        code = (language or "").strip().lower()
+        if not (2 <= len(code) <= 3 and code.isalpha() and code.isascii()):
+            _fail("LANGUAGE is en or a VersaVoice language code, e.g. af or pt.")
+        row = call_log_store.get_call(messages_db_path(), call_id)
+        if not row:
+            _fail(f"Call '{call_id}' not found")
+        token, sub, _pu_uid = _vv_identity()
+        from comms import call_language
+
+        resp = call_language(token, sub, call_id, code, callee_uid=str(row.get("callee_uid") or ""))
+        if not resp:
+            _fail("VersaVoice call service unreachable", code="vv_unreachable")
+        if not resp.get("success"):
+            _fail(resp.get("message") or resp.get("error") or "VersaVoice refused it")
+        json_response(True, call_id=call_id, call_language=code,
+                      note="Saved on their VersaVoice profile. Later calls with them start in it; "
+                           "they can change it on the app's Language screen.")
+
     # ── message call-bridge (hidden harness plumbing) ──────────────────
     @message_group.group("call-bridge", hidden=True)
     def bridge():
@@ -293,7 +323,8 @@ def register(
         json_response(True, call_id=call_id, status=status, callee_uid=callee_uid,
                       callee_name=str(data.get("calleeName") or ""),
                       callee_first_name=str(data.get("calleeFirstName") or ""),
-                      callee_language=str(data.get("calleeLanguage") or ""))
+                      callee_language=str(data.get("calleeLanguage") or ""),
+                      callee_call_language=str(data.get("calleeCallLanguage") or ""))
 
     @bridge.command("wait-offer")
     @click.argument("call_id")

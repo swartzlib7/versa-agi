@@ -441,7 +441,9 @@ class TestLanguage(unittest.TestCase):
     def test_supported_language_is_spoken(self):
         lang = lc.resolve_call_language("es|Spanish", self.TABLE)
         self.assertEqual((lang.code, lang.name, lang.coverage), ("es", "Spanish", "supported"))
-        self.assertEqual(lc.language_rule(lang), "Speak Spanish unless the Primary User asks to switch.")
+        rule = lc.language_rule(lang)
+        self.assertTrue(rule.startswith("Speak English."), rule)       # every call starts in English
+        self.assertIn("offer once to continue in Spanish, and switch only if they say yes", rule)
 
     def test_uncovered_language_falls_back_to_english(self):
         lang = lc.resolve_call_language("zu|Zulu", self.TABLE)
@@ -451,7 +453,40 @@ class TestLanguage(unittest.TestCase):
     def test_unknown_and_auto(self):
         self.assertEqual(lc.resolve_call_language("xx|Klingon", self.TABLE).code, "en")
         auto = lc.resolve_call_language("auto|Auto-detect", self.TABLE)
-        self.assertEqual(lc.language_rule(auto), "Speak English unless the Primary User asks to switch.")
+        self.assertEqual(lc.language_rule(auto), "Speak English unless they ask to switch.")
+
+    def test_a_chosen_language_is_spoken_without_an_offer(self):
+        # LVC-43: the person chose it for calls (VersaVoice callLanguage).
+        lang = lc.resolve_call_language("zu|Zulu", self.TABLE, chosen="es")
+        self.assertEqual((lang.code, lang.chosen), ("es", True))
+        rule = lc.language_rule(lang)
+        self.assertTrue(rule.startswith("Speak Spanish"), rule)
+        self.assertNotIn("offer", rule)
+
+    def test_chosen_english_ends_the_offer(self):
+        lang = lc.resolve_call_language("es|Spanish", self.TABLE, chosen="en")
+        self.assertEqual((lang.code, lang.chosen), ("en", True))
+        rule = lc.language_rule(lang)
+        self.assertTrue(rule.startswith("Speak English: they chose it"), rule)
+        self.assertNotIn("Spanish", rule)
+
+    def test_a_chosen_language_the_voice_does_not_speak(self):
+        lang = lc.resolve_call_language("es|Spanish", self.TABLE, chosen="zu")
+        self.assertEqual((lang.code, lang.requested, lang.chosen), ("en", "Zulu", True))
+        self.assertIn("They chose Zulu for calls, but calls are not available in it", lc.language_rule(lang))
+
+    def test_the_call_ended_message_asks_to_keep_a_choice(self):
+        offered = lc.resolve_call_language("es|Spanish", self.TABLE)
+        text = lc.call_ended_message("remote_hangup", 60, [], offered, call_id="call_9")
+        self.assertIn("yes or no to the offered language", text)
+        self.assertIn("`message calls language call_9 <code>`", text)
+        chosen = lc.resolve_call_language("", self.TABLE, chosen="es")
+        text = lc.call_ended_message("remote_hangup", 60, [], chosen, call_id="call_9")
+        self.assertIn("another language on calls from now on", text)
+        # No call id (or a call that never reached VersaVoice): nothing to keep.
+        self.assertNotIn("message calls language", lc.call_ended_message("remote_hangup", 60, [], offered))
+        self.assertNotIn("message calls language",
+                         lc.call_ended_message("remote_hangup", 60, [], offered, call_id="local_ab12"))
 
     def test_shipped_map_covers_the_93_versavoice_languages(self):
         table = lc.load_language_map()
@@ -473,7 +508,7 @@ class TestVoiceCardAndSummary(unittest.TestCase):
                                      style_notes="prefers short updates")
         for part in ("Delegation policy:", "Backend tools:", "Delegate to the backend when:",
                      "Do not delegate to the backend when:", "Approvals cannot be given by voice",
-                     "Speak Spanish", "prefers short updates", "not a simulated personality",
+                     "offer once to continue in Spanish", "prefers short updates", "not a simulated personality",
                      "Purpose:", "Duty: safeguard Sam", "Understanding Sam:", "Plain language:",
                      "Stay within what is true:"):
             self.assertIn(part, card)
@@ -573,6 +608,36 @@ class TestVoiceCardAndSummary(unittest.TestCase):
         self.assertEqual(lc.account_profile_line({}), "")
         self.assertEqual(lc.account_profile_line({"abilities": "not json"}), "")
 
+    def test_a_chosen_call_language_from_versavoice_wins(self):
+        # LVC-43: the open answer carries callee_call_language; no offer is made.
+        bridge, sock = FakeBridge(), FakeSocket()
+        opened = bridge.__call__
+
+        def bridge_with_choice(args, stdin, timeout):
+            out = opened(args, stdin, timeout)
+            if args[0] == "open":
+                out["callee_call_language"] = "en"
+            return out
+
+        posted = []
+
+        def http_post(url, body, headers):
+            posted.append(body)
+            return 201, json.dumps({"session": {"id": "live_x"}, "transport": {"sdp": "ans"}})
+
+        lines = []
+        rt = lc.LiveCallRuntime(
+            agent_label="Versa", pu_name="Sam", api_key_resolver=lambda: "k", bridge=bridge_with_choice,
+            sideband_factory=lambda k, s: sock, http_post=http_post, log=lines.append,
+            context_provider=lambda: {"language": lc.CallLanguage("fr", "French", "supported", "French")},
+        )
+        self.assertEqual(rt.place("x", SETTINGS)["status"], "connected")
+        instructions = posted[0]["session"]["instructions"]
+        self.assertIn("Speak English: they chose it for calls", instructions)
+        self.assertNotIn("French", instructions)
+        self.assertTrue(any("language=en chosen" in line for line in lines), lines)
+        rt.shutdown()
+
     def test_context_drives_session_and_last_call(self):
         bridge, sock = FakeBridge(), FakeSocket()
         posted = []
@@ -592,7 +657,8 @@ class TestVoiceCardAndSummary(unittest.TestCase):
             },
         )
         self.assertEqual(rt.place("x", SETTINGS, brief="QA date: Friday or Monday?")["status"], "connected")
-        self.assertIn("Speak French", posted[0]["session"]["instructions"])
+        self.assertIn("Speak English. Their profile language is French", posted[0]["session"]["instructions"])
+        self.assertNotIn("Speak French", posted[0]["session"]["instructions"])
         thinking = [e["content"] for e in sock.sent if e["type"] == "session.thinking.append"]
         self.assertEqual(thinking[0], "COA's brief for this call: QA date: Friday or Monday?")
         self.assertIn("role: founder", thinking[1])

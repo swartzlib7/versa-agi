@@ -8,7 +8,7 @@ title: Versa AGi Manual
 <p class="cover-motto">&#45; built to fulfill expectations &#45;</p>
 <h1 class="cover-title">Your agents.<br>Your machine.</h1>
 <p class="cover-sub">The manual for the Primary User: the person who owns the machine, sponsors the agents, and stays in charge.</p>
-<p class="cover-meta">Training and reference edition · Version 3.17.2 · December 2026</p>
+<p class="cover-meta">Training and reference edition · Version 3.18.0 · December 2026</p>
 </div>
 
 ## At a glance
@@ -249,6 +249,8 @@ Your Chief Orchestrator Agent can call you in the VersaVoice app when talking se
 A call lasts at most the length you set: 5, 10, 15, 25, 45, or 60 minutes (a 60-minute call closes just under the hour). On a call longer than 5 minutes, the voice tells you when about five minutes are left, then carries on; near the end it wraps up. A call placed late in an agent's work cycle is limited to the time left before that cycle's time limit (less a 3-minute margin); with under 5 minutes left the agent offers to call after its next wake instead.
 
 On a call you can ask for anything your agent can do by chat: look something up on the web, answer from the documents you gave it, look at a picture or a screenshot and talk it through with you, check or change your tasks, send a message. For pictures the call model must be one that takes pictures; if it is not, the agent says so and can look after the call. The voice hands those to the agent and does not answer them from its own knowledge. Ask "what did you change?" at any point and it can tell you what the agent did for each request.
+
+A call starts in English. When your VersaVoice profile language is one the call voice speaks, it offers once to go on in that language; you can also ask for another language at any point. Your answer is kept: the Chief agent saves it on your VersaVoice profile, and later calls start in that language without asking. You can change it in VersaVoice AI under **Language → Identity → Calls with agents**.
 
 Either side can end the call. Tap **Hang up**, or say goodbye and the agent closes the call a few seconds after its own goodbye.
 
@@ -496,12 +498,12 @@ Add `gemini`, `xai`, `openai`, or `anthropic` the same way if you want those API
 
 <ol class="day">
 <li>The Chief Orchestrator Agent does not start a cycle until it has a model. agitop asks for keys, then for its model.</li>
-<li>On a normal install, its first message is a welcome in VersaVoice AI: who it is, and an invitation to work as a team. Setup has already connected it to you: there is no connection request to accept.</li>
+<li>On a normal install, its first message is a welcome in VersaVoice AI: who it is, and an invitation to work as a team. Setup has already connected it to you: there is no connection request to accept. It stays on the line for your reply for the Live Chat listening time; if you have not replied by then, it sends one short follow-up.</li>
 <li>You reply. Agree how you want to work, your hours, and what matters first. It writes that into memory.</li>
 <li>On a Sentinel, the first message is an arrival and a request for duties instead.</li>
 </ol>
 
-### Update, backup, uninstall
+### Update, backup, uninstall {.page-top}
 
 <dl class="trouble">
 <dt>Update</dt>
@@ -554,7 +556,7 @@ On a laptop that only connects to a GPU server, do not download weights. Add the
 
 Your agents work with Business Admin by following its own pages for agents, and each agent signs in with its own account there. On a machine that already runs Business Admin, have the Chief Orchestrator Agent upgrade it to version 1.0.56 or newer before you update Versa AGi, or together with that update: from that version on those pages hold what the agents are pointed to.
 
-### Sentinel: promote and hand over
+### Sentinel: promote and hand over {.page-top}
 
 <div class="callout">
 <p><strong>Back up first</strong> with <code>versa-agi-backup</code>. Promote cannot be undone, and a handover sets every agent up again under the new account.</p>
@@ -762,7 +764,7 @@ The voice runs on GPT-Live, so Live Call needs an OpenAI key and a call model. U
 <figcaption>Settings → Live Call.</figcaption>
 </figure>
 
-**Live Chat** holds one setting, **Chat listening (minutes)**: how long an agent stays in a chat after the last message. Off, 5, 10, 15, or 30; 15 by default. Off means the agent answers once per cycle, as before. Only you can change it. While a chat is open the agent's due tasks wait and other agents are answered after you, which is why a quiet chat closes after this time and does not wait for the time limit.
+**Live Chat** holds one setting, **Chat listening (minutes)**: how long an agent stays in a chat after the last message. Off, 5, 10, 15, 30, or 45; 30 on a new install. Off means the agent answers once per cycle, as before. Only you can change it. While a chat is open the agent's due tasks wait and other agents are answered after you, which is why a quiet chat closes after this time and does not wait for the time limit.
 
 **Live Link** holds one switch, **Live Link**: On or Off (Part 2, Live Chat). On, your machine keeps one outbound request open to VersaVoice AI, messages reach your agents at once, and what you press in the VersaVoice AI app reaches the machine within seconds. Off, messages arrive by the regular fetch and what you press in the app waits for the machine's next sync. The link follows the switch within a minute, and the **LINK** line under System shows whether it is up.
 
@@ -1029,5 +1031,5 @@ versa-agi-backup
 <p class="back-name">Versa AGi</p>
 <p class="back-tagline">Your agents. Your machine.</p>
 <p class="back-links">versa-agi.com · github.com/swartzlib7/versa-agi · business@versavoice.ai</p>
-<p class="back-fine">© 2026 Versa AGi. Patent pending. Features as of version 3.17.2, December 2026.</p>
+<p class="back-fine">© 2026 Versa AGi. Patent pending. Features as of version 3.18.0, December 2026.</p>
 </div>

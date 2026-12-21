@@ -19,7 +19,7 @@
   </p>
   <p>
     <!-- VERSION -->
-    <img src="https://img.shields.io/badge/version-3.17.2-FF9800" alt="Versa AGi version 3.17.2">
+    <img src="https://img.shields.io/badge/version-3.18.0-FF9800" alt="Versa AGi version 3.18.0">
     <!-- /VERSION -->
   </p>
   <p align="center">
@@ -196,7 +196,7 @@ Details: [Models](docs/models.md).
 
 When a person writes to an agent in the VersaVoice app, the agent's cycle stays open after it replies and answers new messages within seconds. When nobody has written for the listening time, the agent hands off and rests; the next message wakes it again. Your messages come first: if the agent is chatting with someone else, it tells them it will be right back. Several people can chat with one agent at once.
 
-**Setting:** `sudo agitop` → System Settings → **Live Chat** → **Chat listening (minutes)**: Off, 5, 10, 15 or 30 (default 15). Off answers once per cycle, as before.
+**Setting:** `sudo agitop` → System Settings → **Live Chat** → **Chat listening (minutes)**: Off, 5, 10, 15, 30 or 45 (default 30). Off answers once per cycle, as before.
 
 **Live Link — no waiting for the next fetch:** the machine holds one outbound HTTPS request open to the VersaVoice API (the link service, `versa-agi-link`), and the API responds the moment an agent has new mail. A sleeping agent is woken at once instead of at the next minute; an agent in a chat reads the message at once instead of within 10 seconds. The machine still accepts no inbound connection. If the link is down, messages arrive by the fetch, as before. Live Link is optional: answer the question during `setup.sh` / `setup.sh --update` (a new install offers Yes), or `sudo agitop` → System Settings → **Live Link**.
 
@@ -284,7 +284,7 @@ New here? Start with the **[Versa AGi Manual](https://versavoice.ai/manual/versa
 | **Wait for one model reply** | 10 min (20 on a local model) | Cycle stopped; counts toward the circuit breaker |
 | **Same tool call with the same result** | 6 times within the last 20 tool calls | Agent told at 3, cycle stopped at 6; counts toward the circuit breaker |
 | **Cycle output (runaway)** | 2500 lines or 2048 KB in 15 min, per agent | Cycle stopped, the agent's tasks frozen, Primary User told |
-| **Live chat listening** | Off, 5, 10, 15 or 30 min since the last message (default 15) | Chat closes at the last time warning (8 min before the time limit, earlier for a slow model) |
+| **Live chat listening** | Off, 5, 10, 15, 30 or 45 min since the last message (default 30) | Chat closes at the last time warning (8 min before the time limit, earlier for a slow model) |
 | **Listening agents** | 20 per Primary User at once with the link up; 5 without it | Server-side; others answer once per cycle |
 | **Message text** | 2048 characters | Server-side hard block |
 | **Attachments** | 10 per message, 50MB per file | Client + server |

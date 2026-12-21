@@ -180,7 +180,7 @@ class TestLiveChatCommand(unittest.TestCase):
         self.assertEqual(result.exit_code, 0, result.output)
         self.assertTrue(answer["enabled"])
         self.assertEqual(answer["listening_minutes"], 15)
-        self.assertEqual(answer["listening_choices"], ["off", "5", "10", "15", "30"])
+        self.assertEqual(answer["listening_choices"], ["off", "5", "10", "15", "30", "45"])
         self.assertEqual(answer["live_link"], {"enabled": False, "state": "off"})
 
     def test_a_sub_agent_may_look(self):
@@ -213,7 +213,7 @@ class TestLiveChatCommand(unittest.TestCase):
         for bad in ("20", "soon", "1", "60"):
             result, answer = self.run_cmd("set", bad)
             self.assertEqual(result.exit_code, 1, bad)
-            self.assertIn("off, 5, 10, 15 or 30", answer["error"])
+            self.assertIn("off, 5, 10, 15, 30 or 45", answer["error"])
         self.assertIn("idle_minutes=15", self.stored())
 
     def test_a_sub_agent_cannot_change_anything(self):

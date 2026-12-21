@@ -4,6 +4,9 @@ Lifeline passes ``--listen-minutes`` (what VersaVoice granted; 0 = one-shot
 cycle). The window opens the first time the cycle handles a message from a
 person: the Primary User, or a VersaVoice sender who is not one of this
 instance's agents (``VERSA_AGENT_IDS``). Agent-to-agent mail never opens it.
+One exception (D21, LCH-35): a send to a person marked ``--await-reply``
+opens it too. When nobody replies, the agent is told once and may send one
+follow-up; the next quiet spell closes the window as usual.
 
 While open, the harness waits for new mail between turns instead of ending
 the cycle. Idle time resets on every person message injected and on every
@@ -13,12 +16,16 @@ closing message and ends the cycle.
 
 ``VERSA_LISTENING`` (``open`` / ``closing``) and ``VERSA_LISTEN_MINUTES`` are
 set in this process's environment so ``agictl cycle end`` (a child process)
-answers positively while the window is open.
+answers positively while the window is open. ``VERSA_LISTEN_MINUTES`` is set
+from the start of a cycle that holds a grant, so ``agictl message send
+--await-reply`` can say whether the cycle will wait.
 """
 
 from __future__ import annotations
 
+import json
 import os
+import shlex
 import time
 from typing import Callable, Iterable
 
@@ -36,6 +43,8 @@ ENV_MINUTES = "VERSA_LISTEN_MINUTES"
 # (setup.sh U3, state_install_update.md IU-D8).
 STOP_REASONS = ("shutdown", "update")
 CLOSE_REASONS = ("requested", "backup", "shutdown", "sleep", "update")
+# A send that waits for the person's reply (state_live_chat.md LCH-35).
+AWAIT_REPLY_FLAG = "--await-reply"
 
 
 def agent_ids_from_env(env=None) -> set[str]:
@@ -193,6 +202,46 @@ def closing_message(reason: str, minutes: int) -> str:
     )
 
 
+def message_send_target(command) -> tuple[str, bool] | None:
+    """``(recipient, awaits_reply)`` of an ``agictl message send`` tool command, else None.
+
+    The tool's command is ``message send <uid> "<text>" …``; a bare ``send …``
+    is taken too."""
+    text = str(command or "").strip()
+    try:
+        parts = shlex.split(text)
+    except ValueError:
+        parts = text.split()
+    if parts[:1] == ["message"]:
+        parts = parts[1:]
+    if len(parts) < 2 or parts[0] != "send":
+        return None
+    return parts[1], AWAIT_REPLY_FLAG in parts[2:]
+
+
+def send_succeeded(result) -> bool:
+    """agictl's one-line JSON answer says the send went out."""
+    for line in reversed(str(result or "").strip().splitlines()):
+        line = line.strip()
+        if not line.startswith("{"):
+            continue
+        try:
+            return json.loads(line).get("success") is True
+        except (ValueError, AttributeError):
+            return False
+    return False
+
+
+def no_reply_message(minutes: int) -> str:
+    """Told once when nobody replied to an awaited send (LCH-35)."""
+    return (
+        f"⏳ NO REPLY YET — Nobody has replied in {minutes} minutes to the message you sent with "
+        f"`{AWAIT_REPLY_FLAG}`. If your task has a follow-up for this, send it now, again with "
+        f"`{AWAIT_REPLY_FLAG}`. If it has none, do nothing more: the chat closes and you are asked "
+        "to end your cycle."
+    )
+
+
 class ListeningWindow:
     def __init__(self, minutes: int, deadline_epoch: float | None = None,
                  pu_ids: Iterable[str] = (), agent_ids: Iterable[str] = (),
@@ -215,6 +264,13 @@ class ListeningWindow:
         self.closing = False
         self.last_activity: float | None = None
         self.turns = 0
+        # Opened by a send marked --await-reply and no person has written yet;
+        # told once that nobody replied; a follow-up sent after that (LCH-35).
+        self.awaiting = False
+        self.nudged = False
+        self.followed_up = False
+        if self.enabled:
+            self._env[ENV_MINUTES] = str(self.minutes)
 
     @property
     def enabled(self) -> bool:
@@ -233,14 +289,42 @@ class ListeningWindow:
         if not self.opened:
             self.opened = True
             self._set_env("open")
+        self.awaiting = False  # a person wrote: the usual live chat from here
         self.last_activity = self._clock()
         self.turns += 1
         return True
+
+    def note_awaited_send(self, recipient: str) -> bool:
+        """A send to a person marked --await-reply went out (D21's exception, LCH-35):
+        opens the window, or resets idle when it is open. False for an agent."""
+        if not self.enabled or self.closing or not recipient:
+            return False
+        if recipient in self.agent_ids and recipient not in self.pu_ids:
+            return False
+        if not self.opened:
+            self.opened = True
+            self.awaiting = True
+            self._set_env("open")
+        if self.nudged:
+            self.followed_up = True
+        self.last_activity = self._clock()
+        return True
+
+    def no_reply_turn(self, reason: str | None) -> str | None:
+        """Instead of closing on the first quiet spell after an awaited send, tell the
+        agent once that nobody replied. None when the window closes as usual."""
+        if reason != "idle" or not self.awaiting or self.nudged or self.closing:
+            return None
+        self.nudged = True
+        self.last_activity = self._clock()
+        return no_reply_message(self.minutes)
 
     def note_activity(self) -> None:
         """The agent sent a message (or a call ran): reset idle."""
         if self.opened and not self.closing:
             self.last_activity = self._clock()
+            if self.nudged:
+                self.followed_up = True
 
     def should_wait(self) -> bool:
         return self.opened and not self.closing
@@ -253,6 +337,8 @@ class ListeningWindow:
         now = self._clock()
         if self.deadline is not None and self.deadline - now <= self.close_lead():
             return "deadline"
+        if self.awaiting and self.nudged and not self.followed_up:
+            return "idle"  # told nobody replied, and no follow-up went out
         if self.last_activity is not None and now - self.last_activity >= self.minutes * 60:
             return "idle"
         return None

@@ -234,6 +234,54 @@ class TestCallsRead(_Base):
         self.assertIn("COA only", res.output)
 
 
+class TestCallLanguage(_Base):
+    """LVC-43: COA keeps the language a person chose on a call, on their VersaVoice profile."""
+
+    def setUp(self):
+        super().setUp()
+        call_log_store.insert_attempt(self.messages, call_id="call_5", agent_name="coa", status="ended",
+                                      reason="x", callee_uid="uid_ashok")
+        conf = os.path.join(self.tmp.name, "coa_config.json")
+        with open(conf, "w") as f:
+            json.dump({"versavoice": {"api_token": "tok", "sub_account_id": "sub_1"}}, f)
+        self.env = {"AGICTL_AGENT_USER": "coa", "AGICTL_CONFIG": conf}
+
+    def test_saved_through_versavoice_for_the_callee(self):
+        import comms
+        with patch.object(comms, "call_language", return_value={"success": True, "data": {}}) as sent:
+            res = self.invoke(["message", "calls", "language", "call_5", "AF"], env=self.env)
+        self.assertEqual(res.exit_code, 0, res.output)
+        out = json.loads(res.output.strip().splitlines()[-1])
+        self.assertEqual(out["call_language"], "af")
+        self.assertIn("VersaVoice profile", out["note"])
+        sent.assert_called_once_with("tok", "sub_1", "call_5", "af", callee_uid="uid_ashok")
+
+    def test_not_a_language_is_refused_before_anything_is_sent(self):
+        import comms
+        with patch.object(comms, "call_language") as sent:
+            for bad in ("english", "pt-BR", "x", "a1"):
+                res = self.invoke(["message", "calls", "language", "call_5", bad], env=self.env)
+                self.assertNotEqual(res.exit_code, 0, bad)
+        sent.assert_not_called()
+
+    def test_versavoice_refusal_is_shown(self):
+        import comms
+        with patch.object(comms, "call_language", return_value={
+                "success": False, "message": "Only a call the person was on can set their call language."}):
+            res = self.invoke(["message", "calls", "language", "call_5", "en"], env=self.env)
+        self.assertNotEqual(res.exit_code, 0)
+        self.assertIn("Only a call the person was on", res.output)
+
+    def test_unknown_call_and_sub_agents(self):
+        res = self.invoke(["message", "calls", "language", "call_404", "en"], env=self.env)
+        self.assertNotEqual(res.exit_code, 0)
+        self.assertIn("not found", res.output)
+        res = self.invoke(["message", "calls", "language", "call_5", "en"],
+                          env={"AGICTL_AGENT_USER": "agi-web-dev"})
+        self.assertNotEqual(res.exit_code, 0)
+        self.assertIn("COA only", res.output)
+
+
 class TestBridgeGuard(_Base):
     def test_refused_without_harness_marker(self):
         for env in ({"AGICTL_AGENT_USER": "coa"}, {"VERSA_CALL_BRIDGE": "harness"},
