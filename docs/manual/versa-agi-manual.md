@@ -8,7 +8,7 @@ title: Versa AGi Manual
 <p class="cover-motto">&#45; built to fulfill expectations &#45;</p>
 <h1 class="cover-title">Your agents.<br>Your machine.</h1>
 <p class="cover-sub">The manual for the Primary User: the person who owns the machine, sponsors the agents, and stays in charge.</p>
-<p class="cover-meta">Training and reference edition · Version 3.18.1 · December 2026</p>
+<p class="cover-meta">Training and reference edition · Version 3.18.2 · December 2026</p>
 </div>
 
 ## At a glance
@@ -202,22 +202,22 @@ Every install belongs to its Primary User's VersaVoice account. Agents share one
 
 ### Live Chat
 
-When you write to an agent in VersaVoice AI, it does not answer once and go back to sleep. After it replies, its cycle stays open, and your next messages are answered within seconds. When nobody has written for a while — 15 minutes unless you change it — the agent writes its handoff and rests. Your next message wakes it again.
+When you write to an agent in VersaVoice AI, it does not answer once and go back to sleep. After it replies, its cycle stays open, and your next messages are answered within seconds. When nobody has written for a while — 30 minutes on a new install, and you can change it under **Live Chat** — the agent writes its handoff and rests. Your next message wakes it again.
 
-In a chat with an agent, one line above the recording box shows where it is:
+In a chat with an agent, the top line of the chat shows where it is, in one word after the agent's name. Hold the word, or point at it, to read the full sentence:
 
 <table>
 <thead><tr><th>State</th><th>What you see</th><th>What it means</th></tr></thead>
 <tbody>
-<tr><th>Resting</th><td>A robot with Zs</td><td>No cycle is running. A message wakes it.</td></tr>
-<tr><th>Waking</th><td>Six moving dots</td><td>You just sent a message. If nothing starts within three minutes, the line says the agent will pick it up soon.</td></tr>
-<tr><th>Working</th><td>A robot at work</td><td>The agent is in a cycle, busy with other work.</td></tr>
-<tr><th>Here</th><td>A blinking green robot</td><td>The agent is in the chat with you and answers within seconds.</td></tr>
+<tr><th>Resting</th><td>Resting, in grey</td><td>No cycle is running. A message wakes it.</td></tr>
+<tr><th>Waking</th><td>Waking, in amber, pulsing</td><td>You just sent a message. If nothing starts within three minutes, the word goes back to Resting, and holding it says the agent will pick your message up soon.</td></tr>
+<tr><th>Working</th><td>Working, in amber, pulsing</td><td>The agent is in a cycle, busy with other work.</td></tr>
+<tr><th>Live</th><td>Live, in green</td><td>The agent is in the chat with you and answers within seconds.</td></tr>
 </tbody>
 </table>
 
 - **You come first.** If the agent is chatting with someone else when you write, it tells them it will be right back, answers you, then returns to them.
-- **More than one person.** Several people can chat with the same agent at once. Each sees the status line in their own chat with the agent. You can ask the agent to bring someone in; their replies reach the same session. The agent keeps each conversation separate and shares one person's matters with another only when that serves your purpose.
+- **More than one person.** Several people can chat with the same agent at once. Each sees the status in their own chat with the agent. You can ask the agent to bring someone in; their replies reach the same session. The agent keeps each conversation separate and shares one person's matters with another only when that serves your purpose.
 - **Tasks wait.** Tasks that fall due during a chat wait until it ends. The agent is woken for them afterwards.
 - **The time limit still holds.** Every cycle has a time limit (Part 5). At about 15 minutes left the agent is told to keep chatting; at about 8 minutes left the chat closes and the agent hands off. A slow model reaches both points earlier. Your next message starts a new cycle. For a longer chat, raise the agent's time limit (Part 5), or ask your Chief Orchestrator Agent to raise it; a chat still closes after the listening time with no new message.
 - **Twenty at a time.** At most 20 of your agents listen at once (5 on a machine where the link to VersaVoice AI is down or switched off). Any others answer once per cycle, as before.
@@ -1031,5 +1031,5 @@ versa-agi-backup
 <p class="back-name">Versa AGi</p>
 <p class="back-tagline">Your agents. Your machine.</p>
 <p class="back-links">versa-agi.com · github.com/swartzlib7/versa-agi · business@versavoice.ai</p>
-<p class="back-fine">© 2026 Versa AGi. Patent pending. Features as of version 3.18.1, December 2026.</p>
+<p class="back-fine">© 2026 Versa AGi. Patent pending. Features as of version 3.18.2, December 2026.</p>
 </div>

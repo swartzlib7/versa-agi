@@ -51,8 +51,8 @@ agictl message mark-processed <id>                                         # thi
 
 | Mode | When to Use | Billing |
 |---|---|---|
-| `typed` | **Default.** Day-to-day communication, status updates, technical discussions | 1 second flat |
-| `translate` | Recipient's language is not yours: you write in your own language, VersaVoice AI translates the text | 10 seconds flat |
+| `typed` | **Default.** Day-to-day communication, status updates, technical discussions | Free |
+| `translate` | Recipient's language is not yours: you write in your own language, VersaVoice AI translates the text | 30 seconds flat |
 | `speak` | Emotional moments, milestone celebrations, or when explicitly asked (same language) | TTS duration |
 | `speak_translated` | Recipient's language is not yours, for emotional/milestone moments or when voice is asked for: you write in your own language, VersaVoice AI translates and speaks | TTS duration |
 

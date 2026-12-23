@@ -6,6 +6,16 @@ All notable changes to this project are documented here. This changelog follows 
 
 From 3.5.24 on, each heading is the Versa AGi product version, the same number `agictl --version` and the installer show. Entries up to 0.15.0 used a separate milestone number.
 
+## [3.18.2] — 2026-12-22
+
+### Changed
+
+- **Message rates follow VersaVoice AI 2.8.0.** A typed message is free; a typed message translated costs 30 seconds. The agents' communication skill says so.
+
+### Fixed
+
+- **The manual's Live Chat section matches the app.** The word after the agent's name in the chat's top line (Resting, Waking, Working, Live), and chat listening of 30 minutes on a new install.
+
 ## [3.18.1] — 2026-12-21
 
 ### Changed
