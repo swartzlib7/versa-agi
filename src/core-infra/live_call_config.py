@@ -26,7 +26,12 @@ FEATURE_KEY = "live_call"
 VOICE_PROVIDER = "openai"
 CALL_AGENT = "coa"
 
-DEFAULT_VOICE_MODEL = "gpt-live-1"
+DEFAULT_VOICE_MODEL = "gpt-live-1.2"
+# Voice models OpenAI has retired, each with the one that takes its place. A setup run
+# writes the successor over a stored retired id (`agictl system reconcile-config`); any
+# other value the owner wrote is kept. state_live_voice_call.md §3.16 (LVC-48):
+# OpenAI shuts gpt-live-1 down on 2027-06-01.
+RETIRED_VOICE_MODELS = {"gpt-live-1": "gpt-live-1.2"}
 DEFAULT_MAX_MINUTES = 25
 DEFAULT_JOIN_TIMEOUT_SECONDS = 45
 DEFAULT_CALLS_PER_CYCLE = 5
@@ -102,6 +107,12 @@ def _clamp_int(raw: str, default: int, bounds: tuple[int, int]) -> int:
         return default
     low, high = bounds
     return max(low, min(high, value))
+
+
+def successor_voice_model(value: str) -> str:
+    """The voice model a setup run stores in place of `value`: its successor when
+    OpenAI has retired it (`RETIRED_VOICE_MODELS`), else `value` unchanged."""
+    return RETIRED_VOICE_MODELS.get((value or "").strip(), value)
 
 
 @dataclass(frozen=True)

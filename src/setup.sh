@@ -70,7 +70,7 @@ fi
 
 # Product semver — do not name this VERSION. detect_os / install_acceptance
 # source /etc/os-release which sets Ubuntu's VERSION= (e.g. "24.04.4 LTS …").
-PRODUCT_VERSION="3.18.2"
+PRODUCT_VERSION="3.18.3"
 _VERSION_FILE="${SCRIPT_DIR_EARLY}/core-infra/VERSION"
 if [ -f "${_VERSION_FILE}" ]; then
   PRODUCT_VERSION="$(tr -d '[:space:]' < "${_VERSION_FILE}")"
@@ -4568,10 +4568,16 @@ _retire_provider_enabled_lines() {
     _MODELS_TEMPLATE="${SCRIPT_DIR}/models.ini"
   fi
   if [ -f "${_SETUP_TEMPLATE}" ] && [ -f "${_MODELS_TEMPLATE}" ]; then
-    if agictl system reconcile-config \
+    if _RECONCILE_OUT="$(agictl system reconcile-config \
         --setup-template "${_SETUP_TEMPLATE}" \
-        --models-template "${_MODELS_TEMPLATE}" >/dev/null 2>&1; then
+        --models-template "${_MODELS_TEMPLATE}" 2>/dev/null)"; then
       ok "Config reconciled from shipped templates (user content preserved)"
+      # A Live Call voice model OpenAI has retired is stored as its successor.
+      _VOICE_FROM="$(printf '%s' "${_RECONCILE_OUT}" | jq -r '.setup_ini_values_moved.voice_model.from // empty' 2>/dev/null || true)"
+      _VOICE_TO="$(printf '%s' "${_RECONCILE_OUT}" | jq -r '.setup_ini_values_moved.voice_model.to // empty' 2>/dev/null || true)"
+      if [ -n "${_VOICE_FROM}" ] && [ -n "${_VOICE_TO}" ]; then
+        ok "Live Call voice: ${_VOICE_FROM} is retired by OpenAI; setup.ini now has ${_VOICE_TO}"
+      fi
     else
       warn "Config reconcile skipped (non-fatal)"
     fi

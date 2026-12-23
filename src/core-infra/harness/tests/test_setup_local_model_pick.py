@@ -124,6 +124,31 @@ class TestReconcilePreservesSiteDefaults(unittest.TestCase):
                 _ini_get(deployed, "system", "vv_agent_key"), "coa-s-abcdef012345"
             )
 
+    def _reconcile_with_voice(self, tmp: str, stored: str) -> tuple[str, dict]:
+        deployed = os.path.join(tmp, "setup.ini")
+        with open(STOCK_SETUP, encoding="utf-8") as fh:
+            body = fh.read()
+        self.assertEqual(body.count("voice_model=gpt-live-1.2\n"), 1)
+        with open(deployed, "w", encoding="utf-8") as fh:
+            fh.write(body.replace("voice_model=gpt-live-1.2\n", f"voice_model={stored}\n"))
+        moved: dict = {}
+        _reconcile_setup_ini(STOCK_SETUP, deployed, moved)
+        return _ini_get(deployed, "live_call", "voice_model"), moved
+
+    def test_update_moves_a_retired_voice_model_to_its_successor(self) -> None:
+        # LVC-48: OpenAI shuts gpt-live-1 down on 2027-06-01; the stored value moves.
+        with tempfile.TemporaryDirectory() as tmp:
+            value, moved = self._reconcile_with_voice(tmp, "gpt-live-1")
+        self.assertEqual(value, "gpt-live-1.2")
+        self.assertEqual(moved, {"voice_model": {"from": "gpt-live-1", "to": "gpt-live-1.2"}})
+
+    def test_update_keeps_a_voice_model_that_is_not_retired(self) -> None:
+        for stored in ("gpt-live-1.1", "gpt-live-1.2", "a-voice-model-the-owner-wrote"):
+            with tempfile.TemporaryDirectory() as tmp:
+                value, moved = self._reconcile_with_voice(tmp, stored)
+            self.assertEqual(value, stored)
+            self.assertEqual(moved, {})
+
 
 class TestStockChatPickParse(unittest.TestCase):
     def test_pick_lib_exists(self) -> None:

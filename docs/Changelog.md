@@ -6,6 +6,17 @@ All notable changes to this project are documented here. This changelog follows 
 
 From 3.5.24 on, each heading is the Versa AGi product version, the same number `agictl --version` and the installer show. Entries up to 0.15.0 used a separate milestone number.
 
+## [3.18.3] — 2026-12-23
+
+### Changed
+
+- **Live Call speaks with GPT-Live-1.2.** OpenAI has retired `gpt-live-1` and shuts it down on 1 June 2027. A new install calls on `gpt-live-1.2`. On an update, a stored `gpt-live-1` in `setup.ini` (`[live_call] voice_model`) is changed to `gpt-live-1.2`, and the update says so; a voice model you set yourself is kept. The price of a call's voice is the same, and the VersaVoice app needs no update.
+
+### Fixed
+
+- **A web page that refuses a read no longer sends "Provider request denied (403)".** When an agent read a page and the site answered 403, the system took it for the model Provider turning the agent down and messaged the Primary User about credits. It now looks only at the system's own record of a failed model call, not at what a tool returned or what the agent wrote. The same goes for the short waits after a rate limit or an overloaded model.
+- **The Provider notice says what was done.** It says the agent waits 1 hour only when that wait was set. When the cycle carried on, it says so.
+
 ## [3.18.2] — 2026-12-22
 
 ### Changed

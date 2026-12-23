@@ -346,10 +346,21 @@ class TestShippedStock(unittest.TestCase):
         s = lcc.read_settings(os.path.abspath(stock))
         self.assertFalse(s.enabled)
         self.assertEqual(s.call_model, "")
-        self.assertEqual((s.voice_model, s.max_minutes, s.join_timeout_seconds), ("gpt-live-1", 25, 45))
+        self.assertEqual((s.voice_model, s.max_minutes, s.join_timeout_seconds), ("gpt-live-1.2", 25, 45))
         self.assertEqual(s.calls_per_cycle, 5)
         self.assertTrue(s.narrate_progress)
         self.assertEqual(s.reasoning_effort, "auto")
+
+    def test_voice_model_default_and_successor(self):
+        # LVC-48: gpt-live-1 is retired by OpenAI (shut down 2027-06-01).
+        self.assertEqual(lcc.DEFAULT_VOICE_MODEL, "gpt-live-1.2")
+        self.assertEqual(lcc.successor_voice_model("gpt-live-1"), "gpt-live-1.2")
+        self.assertEqual(lcc.successor_voice_model(" gpt-live-1 "), "gpt-live-1.2")
+        for kept in ("gpt-live-1.1", "gpt-live-1.2", "another-voice", ""):
+            self.assertEqual(lcc.successor_voice_model(kept), kept)
+        # A successor is never itself retired: one setup run is enough.
+        for successor in lcc.RETIRED_VOICE_MODELS.values():
+            self.assertNotIn(successor, lcc.RETIRED_VOICE_MODELS)
 
 
 class TestMaxMinutesChoices(unittest.TestCase):

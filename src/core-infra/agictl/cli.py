@@ -2971,7 +2971,7 @@ def _is_stock_setup_key(section, key):
     return False
 
 
-def _reconcile_setup_ini(template, deployed):
+def _reconcile_setup_ini(template, deployed, moved=None):
     """Regenerate the deployed setup.ini from the template, carrying user values forward.
 
     The new file is the template verbatim (structure, comments, stock lists, new
@@ -2979,8 +2979,21 @@ def _reconcile_setup_ini(template, deployed):
     deployed file the deployed value wins — unless the key is stock-owned
     (`_is_stock_setup_key`). Deployed-only (deprecated) keys drop by design.
     Returns the number of carried-forward values.
+
+    One stored value is not carried as it is: a Live Call voice model OpenAI has
+    retired is written as its successor (`live_call_config.RETIRED_VOICE_MODELS`).
+    `moved`, a dict when given, gets `voice_model` = {"from", "to"} for that move.
     """
+    import live_call_config
     user_vals = _parse_ini_pairs(deployed)
+    voice_key = (live_call_config.LIVE_CALL_SECTION, "voice_model")
+    stored_voice = user_vals.get(voice_key)
+    if stored_voice is not None:
+        successor = live_call_config.successor_voice_model(stored_voice)
+        if successor != stored_voice:
+            user_vals[voice_key] = successor
+            if moved is not None:
+                moved["voice_model"] = {"from": stored_voice.strip(), "to": successor}
     out = []
     section = None
     carried = 0
@@ -3102,8 +3115,11 @@ def system_reconcile_config(setup_template, models_template):
         # setup.ini: regenerate only when a deployed copy exists (fresh installs
         # create it later, in setup.sh Step 13, from interactively collected values).
         if os.path.exists(SETUP_INI_CANONICAL):
+            moved = {}
             result["setup_ini_values_carried"] = _reconcile_setup_ini(
-                setup_template, SETUP_INI_CANONICAL)
+                setup_template, SETUP_INI_CANONICAL, moved)
+            if moved:
+                result["setup_ini_values_moved"] = moved
             result["setup_ini"] = "regenerated"
             _sync_ini_to_source(SETUP_INI_CANONICAL)
         else:

@@ -49,6 +49,18 @@ _CREDITS = re.compile(
 _FATAL = re.compile(r"FATAL EXCEPTION:\s*(.+)")
 _ERR403 = re.compile(r"Error code:\s*403\s*-\s*(.+)")
 _ERROR_FIELD = re.compile(r"['\"]error['\"]\s*[:=]\s*['\"]([^'\"]+)['\"]")
+# The lines the harness writes itself when a model call fails. Only these are
+# classified. A tool result, the agent's own words, triage notes and the closing
+# message are in the same log and can say "HTTP 403" or "rate limit" about
+# something else, such as a web page that refused a read (PA-05).
+_STAMP = re.compile(r"^\[\d{4}-\d\d-\d\d[^\]]*\]\s*")
+_MODEL_CALL_LINE = re.compile(
+    r"(FATAL EXCEPTION:|TRIAGE: LLM call failed|TRANSIENT API ERROR|"
+    r"REFUSAL CLOSED:|COMPACTION: skipped|COMPACTION: model \S+ unavailable|"
+    r"RESUME FRAME: the summary call failed)"
+)
+# An error's text can run over several lines; they follow its line without a stamp.
+_ERROR_TEXT_LINES = 20
 _EXEC_MODEL = re.compile(r"EXECUTION MODEL:\s*(\S+)")
 _ROUTE = re.compile(
     r"LLM ROUTE \(execution/[^)]+\):\s*catalog_provider=(\S+)",
@@ -56,8 +68,27 @@ _ROUTE = re.compile(
 )
 
 
-def classify_text(text: str) -> dict[str, Any]:
+def model_call_lines(log: str) -> str:
+    """The harness's own lines about a failed model call, with their error text."""
+    kept: list[str] = []
+    carry = 0
+    for line in log.splitlines():
+        stamp = _STAMP.match(line)
+        body = line[stamp.end():] if stamp else line
+        if _MODEL_CALL_LINE.match(body):
+            kept.append(body)
+            carry = _ERROR_TEXT_LINES
+        elif carry and not stamp:
+            kept.append(line)
+            carry -= 1
+        else:
+            carry = 0
+    return "\n".join(kept)
+
+
+def classify_text(log: str) -> dict[str, Any]:
     """Return kind / detail / model / provider for a harness result log."""
+    text = model_call_lines(log)
     out: dict[str, Any] = {
         "kind": KIND_NONE,
         "detail": "",
@@ -65,10 +96,10 @@ def classify_text(text: str) -> dict[str, Any]:
         "provider": "",
         "fatal": bool(_FATAL.search(text)),
     }
-    m_model = _EXEC_MODEL.search(text)
+    m_model = _EXEC_MODEL.search(log)
     if m_model:
         out["model"] = m_model.group(1).split("(", 1)[0].strip()
-    m_prov = _ROUTE.search(text)
+    m_prov = _ROUTE.search(log)
     if m_prov:
         out["provider"] = m_prov.group(1).strip()
 
@@ -113,17 +144,24 @@ def classify_file(path: str | Path) -> dict[str, Any]:
     return classify_text(text)
 
 
-def format_pu_message(agent: str, info: dict[str, Any]) -> str:
+def format_pu_message(agent: str, info: dict[str, Any], hold: bool = True) -> str:
+    """The notice for the Primary User. ``hold``: Lifeline set the 1 hour wait."""
     kind = info.get("kind") or KIND_NONE
     if kind == KIND_FORBIDDEN:
         title = "⚠️ Provider request denied (403)"
         hint = (
             "Lifeline will back off for 1 hour. After you add credits or raise "
             "the spending limit, the next cycle will retry."
+        ) if hold else (
+            "The cycle went on without this request. Add credits or raise the "
+            "spending limit with the Provider."
         )
     elif kind == KIND_QUOTA:
         title = "⚠️ Provider daily quota exhausted"
-        hint = "Lifeline will back off for 1 hour and retry after that."
+        hint = (
+            "Lifeline will back off for 1 hour and retry after that."
+            if hold else "The cycle went on without this request."
+        )
     elif kind == KIND_REFUSAL:
         title = "⚠️ The model declined a request"
         hint = (
@@ -154,7 +192,7 @@ def _detail_403(text: str) -> str:
         m = _ERR403.search(text)
         if m:
             raw = m.group(1).splitlines()[0].strip()
-    em = _ERROR_FIELD.search(raw or text)
+    em = _ERROR_FIELD.search(raw) or _ERROR_FIELD.search(text)
     if em:
         return em.group(1).strip()[:500]
     return raw[:500]
@@ -170,7 +208,10 @@ def _first_match_line(text: str, pattern: re.Pattern[str]) -> str:
 def main(argv: list[str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
     if len(args) < 2:
-        print("usage: provider_alerts.py classify|message <result_file> [agent]", file=sys.stderr)
+        print(
+            "usage: provider_alerts.py classify|message <result_file> [agent] [hold|no-hold]",
+            file=sys.stderr,
+        )
         return 2
     cmd, path = args[0], args[1]
     info = classify_file(path)
@@ -179,7 +220,8 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if cmd == "message":
         agent = args[2] if len(args) > 2 else "agent"
-        print(format_pu_message(agent, info), end="")
+        hold = not (len(args) > 3 and args[3] == "no-hold")
+        print(format_pu_message(agent, info, hold=hold), end="")
         return 0
     print(f"unknown command: {cmd}", file=sys.stderr)
     return 2

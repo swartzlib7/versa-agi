@@ -101,7 +101,7 @@ A Live Call runs its work on a **call model**. These are the shipped ones, best 
 - **Reasoning on a call:** **Auto** (stock) uses the level in the table, measured so a spoken answer stays quick. Low, Medium or High asks every call model for that level: agitop, same tab, or `sudo agictl model live-call use --reasoning medium`.
 - **What you have:** `sudo agictl model live-call list` shows the order, the suggested model, the ones you can select, and the settings.
 - **Another model:** Model Manager → Edit Model → **Call-capable** (or `sudo agictl model live-call set <key>`). Gemini 4 Carbon and Fable 5.2 are not shipped as call models: Carbon took about 35 seconds to answer, and Fable is the most expensive model.
-- The voice itself runs on GPT-Live, so Live Call also needs an OpenAI key.
+- The voice itself runs on GPT-Live (`gpt-live-1.2`), so Live Call also needs an OpenAI key.
 - **Pictures on a call:** the call model is the one that looks at a picture you ask about during a call, so it must take pictures. Of the shipped call models, Claude Opus 4.8 does not; with it the agent says it cannot look during the call and looks afterwards.
 
 ## Provider web search

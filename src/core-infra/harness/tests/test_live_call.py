@@ -28,7 +28,7 @@ from langchain_core.messages import AIMessage, HumanMessage
 from harness import live_call as lc
 from live_call_config import LiveCallSettings
 
-SETTINGS = LiveCallSettings(enabled=True, call_model="gemini-3.7-flash", voice_model="gpt-live-1",
+SETTINGS = LiveCallSettings(enabled=True, call_model="gemini-3.7-flash", voice_model="gpt-live-1.2",
                             max_minutes=15, join_timeout_seconds=45, calls_per_cycle=1)
 
 
@@ -171,7 +171,7 @@ class TestPlace(unittest.TestCase):
         url, body, headers = posted[0]
         self.assertTrue(url.endswith("/live/sessions"))
         self.assertEqual(body["session"]["delegation"], {"type": "client"})
-        self.assertEqual(body["session"]["model"], "gpt-live-1")
+        self.assertEqual(body["session"]["model"], "gpt-live-1.2")
         self.assertEqual(body["transport"], {"type": "webrtc", "sdp": "v=0 offer"})
         self.assertIn("never", body["session"]["instructions"].lower())
         self.assertEqual(headers["Authorization"], "Bearer sk-test")

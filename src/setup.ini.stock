@@ -501,7 +501,8 @@ url=
 # Live Call, or setup. PU-owned; reconcile carries values forward.
 # call_model — catalog key from models.ini [catalog_live_call] (call-capable),
 #   whose provider is keyed. Empty = no call tool.
-# voice_model — GPT-Live voice model id on the OpenAI provider.
+# voice_model — GPT-Live voice model id on the OpenAI provider. When OpenAI retires
+#   the one stored here, a setup run writes its successor.
 # max_minutes — longest call: 5, 10, 15, 25, 45 or 60. The voice says when 5 minutes
 #   are left (calls over 5 minutes), wraps up a minute before, then closes. A call
 #   never runs past the end of COA's cycle: placed late, it gets the time left, so
@@ -517,7 +518,7 @@ url=
 # COA may change call_model and reasoning_effort when the Primary User asks
 #   (agictl model live-call use). Everything else here is Primary User only.
 call_model=
-voice_model=gpt-live-1
+voice_model=gpt-live-1.2
 max_minutes=25
 join_timeout_seconds=45
 narrate_progress=true
