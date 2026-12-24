@@ -26,6 +26,7 @@ For COA. A subagent that needs any of this asks you.
 | `agictl agent request-remove <name> --reason "<why>"` | Stops it at once and asks the Primary User to confirm the removal |
 | `agictl agent cancel-remove <name>` | Takes a removal request back. The agent is active again |
 | `agictl agent set-timeout <name> <minutes>` | The longest one cycle may run, 30 to 240, from its next cycle. Only when the Primary User asks |
+| `agictl agent set-hours <name> --days <days> --time <HH:MM>` | Planned hours: the days and the time at which the agent is woken and its chat is open. `--off` ends them. Only when the Primary User asks (`versa_agi_operations_guide`, Planned hours) |
 | `agictl agent toggle-comms <name> --on` / `--off` | Whether the subagent may write to people other than the Primary User and invite them. `--on` only when the Primary User asks (`connection_lifecycle`); `--off` also in an emergency (below) |
 
 Its model: `agent_model_management`. Its projects: `project_management`.

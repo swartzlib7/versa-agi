@@ -5,25 +5,31 @@
 
 For an `agictl` command, pass the part after `agictl` to the matching tool (`agictl_model`, `agictl_utility`).
 
-## 1. Read the model's sheet first
+## 1. See which models are here, and load the model's part
 
 ```bash
-agictl model media usage <key>
+agictl model media installed
 ```
 
-| Key | Makes |
-|---|---|
-| `qwen-image-2512` | A picture. Good at people, natural detail and words in the picture |
-| `flux1-dev` | A picture |
-| `ltx-2.5-distilled` | A short film with sound |
+Each model in the reply has:
 
-The sheet is the authority for that model: default size, how much graphics memory it needs, its licence, and whether it is marked experimental or parked. Check the licence before work that will be sold. Do not start a model its sheet says this machine cannot carry.
+| Field | What it is |
+|---|---|
+| `key` | The name you run it by |
+| `makes` | A picture, or a film with sound |
+| `part` | Its own part of this skill: what the model is good at, how to brief it, its sizes and its licence. **Load it before you write the brief:** `agictl_load_skill("<part>")` |
+| `sheet` | The command that prints its figures: default size, files, graphics memory |
+
+- Choose the model by what is asked for and by what each part says it is good at. Check the licence in the part before work that will be sold.
+- A model with no `part`: no guidance of its own ships for it. Use the general brief below and tell COA, who can write a skill for that model (`skill_authoring`).
+- `where` is `gpu host`: this machine sends the work to the Primary User's GPU host, and the file comes back here.
+- Do not start a model its part or its sheet says this machine cannot carry.
 
 These are not chat models. Never make one an agent's model.
 
 ## 2. Write the brief
 
-The brief is the whole instruction: the model sees nothing else.
+The brief is the whole instruction: the model sees nothing else. The model's part says what suits that model; for every model:
 
 - Write a long, exact scene, not a few key words.
 - Say the subject, the setting, the light, the camera position and the style.
@@ -59,6 +65,6 @@ Generation is slow. A time-out does not mean it failed.
 
 ## 6. When no model is installed
 
-- `Bundle directory missing` or `sd-cli is not ready`: that model is not on this machine.
+- `agictl model media installed` lists none, or a run answers `Bundle directory missing` or `sd-cli is not ready`: that model is not on this machine.
 - The Primary User adds one in agitop: Model Manager, Media Import. Say which model you need and why.
 - Never download model files yourself, and do not follow the model page's own instructions for other programs (ComfyUI, Diffusers).

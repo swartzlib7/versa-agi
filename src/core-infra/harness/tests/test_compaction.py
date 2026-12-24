@@ -191,7 +191,9 @@ class TestHookWiring(unittest.TestCase):
         self.assertEqual(len(calls), 2)
         for call in calls:
             self.assertNotIn("--status", call)
-        self.assertEqual(self.text.count('"--harness"'), 2)  # pre_model_hook + resume
+        # pre_model_hook, and one read shared by the resume and the close of a cycle
+        self.assertEqual(self.text.count('"--harness"'), 2)
+        self.assertEqual(self.text.count("_thread_frames()"), 3)  # defined, resume, close
 
     def test_block_is_built_from_active_frames_only(self):
         self.assertEqual(self.text.count("_frames_block(active_frames(frames))"), 2)

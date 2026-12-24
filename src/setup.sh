@@ -70,7 +70,7 @@ fi
 
 # Product semver — do not name this VERSION. detect_os / install_acceptance
 # source /etc/os-release which sets Ubuntu's VERSION= (e.g. "24.04.4 LTS …").
-PRODUCT_VERSION="3.18.3"
+PRODUCT_VERSION="3.19.0"
 _VERSION_FILE="${SCRIPT_DIR_EARLY}/core-infra/VERSION"
 if [ -f "${_VERSION_FILE}" ]; then
   PRODUCT_VERSION="$(tr -d '[:space:]' < "${_VERSION_FILE}")"
@@ -1119,6 +1119,7 @@ _VERSA_LIB_SHARED_PY=(
   public_links.py
   caller_identity.py
   arguments_frame.py
+  planned_hours.py
 )
 
 _deploy_server_agictl_shared_py() {

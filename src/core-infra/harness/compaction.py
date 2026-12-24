@@ -148,6 +148,20 @@ def resume_span(unframed: list, tail: list) -> list:
     return []
 
 
+def past_tail(unframed: list, resume_cap: int, canonicalize) -> list:
+    """The messages to summarize so that a resume at ``resume_cap`` drops nothing
+    unread (§1.8 rule 8). Empty when what no frame covers fits the tail.
+
+    Used where the frame is written, at the close of a cycle, and at a wake that
+    finds none. ``canonicalize`` is the harness's own cut (`_canonicalize_messages`),
+    so the span is exactly what that cut removes.
+    """
+    if len(unframed) <= resume_cap:
+        return []
+    tail, _, _ = canonicalize(unframed, resume_cap, anchor_ai=True)
+    return resume_span(unframed, tail)
+
+
 def resume_frame_times(last_frame_end: str | None, saved_at: str, now: str) -> tuple[str, str]:
     """(frame_start, frame_end) of a frame written at resume (§1.8 rule 8).
 

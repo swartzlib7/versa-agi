@@ -255,6 +255,80 @@ CATALOG_LABELS = {
     CATALOG_KEY_LTX_Q8: "LTX-2.5 Distilled Q8 — Local sd-cli video",
 }
 
+# The skill every local media model shares, and each model's own part of it
+# (state_local_media.md §2.5). A part is loaded as `local_media/<recipe>` and
+# holds what a sheet cannot: what the model is good at, how to brief it, sizes.
+MEDIA_SKILL = "local_media"
+MEDIA_PARTS = {
+    RECIPE_QWEN_IMAGE: f"{MEDIA_SKILL}/{RECIPE_QWEN_IMAGE}",
+    RECIPE_FLUX: f"{MEDIA_SKILL}/{RECIPE_FLUX}",
+    RECIPE_LTX_25: f"{MEDIA_SKILL}/{RECIPE_LTX_25}",
+}
+_MEDIA_MAKES = {RECIPE_QWEN_IMAGE: "picture", RECIPE_FLUX: "picture", RECIPE_LTX_25: "film with sound"}
+_STOCK_KEY_RECIPES = {
+    CATALOG_KEY_QWEN_IMAGE: RECIPE_QWEN_IMAGE,
+    CATALOG_KEY_FLUX: RECIPE_FLUX,
+    CATALOG_KEY_LTX: RECIPE_LTX_25,
+    CATALOG_KEY_LTX_Q6: RECIPE_LTX_25,
+    CATALOG_KEY_LTX_Q8: RECIPE_LTX_25,
+}
+NO_PART_NOTE = (
+    "No guidance of its own ships for this model. Use the general brief in the skill "
+    f"`{MEDIA_SKILL}`, and tell COA: COA can write a skill for this model (`skill_authoring`)."
+)
+
+
+def media_part(recipe: str) -> str:
+    """The skill part of a recipe (``local_media/qwen_image_2512``), or "" when none ships."""
+    return MEDIA_PARTS.get((recipe or "").strip(), "")
+
+
+def _installed_row(key: str, recipe: str) -> dict[str, Any]:
+    part = media_part(recipe)
+    row: dict[str, Any] = {
+        "key": key,
+        "label": CATALOG_LABELS.get(key, key),
+        "makes": _MEDIA_MAKES.get(recipe, ""),
+        "part": part or None,
+        "sheet": f"agictl model media usage {key}" if key in _STOCK_KEY_RECIPES else None,
+    }
+    if not part:
+        row["note"] = NO_PART_NOTE
+    return row
+
+
+def installed_media(models_ini_path: str | None, topology: str = "local") -> dict[str, Any]:
+    """The local media models an agent can use from this machine, each with its
+    part of the skill. Read from the record of imported bundles
+    (``[media_bundles]``), so a model is named only where it is installed.
+
+    On a client of a GPU host the bundles are recorded on the host: when this
+    machine's record is empty, the shipped models are listed as what the host
+    may hold, and the reply says so.
+    """
+    bundles = load_media_bundles(models_ini_path)
+    models = [
+        _installed_row(key, str(bundles[key].get("recipe") or _STOCK_KEY_RECIPES.get(key, "")))
+        for key in sorted(bundles)
+    ]
+    out: dict[str, Any] = {"skill": MEDIA_SKILL, "where": "this machine", "models": models}
+    if (topology or "local").strip().lower() == "client":
+        out["where"] = "gpu host"
+        if not models:
+            out["models"] = [_installed_row(key, recipe) for key, recipe in _STOCK_KEY_RECIPES.items()]
+            out["note"] = (
+                "This machine sends media work to the Primary User's GPU host, and the installed "
+                "models are recorded there. These are the models the product ships: one that is "
+                "not on the host answers `Bundle directory missing` when you run it."
+            )
+    elif not models:
+        out["note"] = (
+            "No local media model is installed on this machine. The Primary User adds one in "
+            "agitop: Model Manager, Media Import."
+        )
+    return out
+
+
 def list_hf_media_recipes() -> list[dict[str, Any]]:
     """Recognized Hugging Face **media** recipes the Add Model picker can list.
 
@@ -888,7 +962,8 @@ def media_usage(name: str = "") -> dict[str, Any]:
         "recipe": RECIPE_QWEN_IMAGE,
         "runtime": "sd-cli",
         "store": os.path.join(MEDIA_STORE, CATALOG_KEY_QWEN_IMAGE),
-        "skill": "local_media.md",
+        "skill": MEDIA_SKILL,
+        "part": MEDIA_PARTS[RECIPE_QWEN_IMAGE],
         "default_width": 768,
         "default_height": 768,
         "optional_size": 1024,
@@ -936,7 +1011,8 @@ def _flux_usage() -> dict[str, Any]:
         "recipe": RECIPE_FLUX,
         "runtime": "sd-cli",
         "store": os.path.join(MEDIA_STORE, CATALOG_KEY_FLUX),
-        "skill": "local_media.md",
+        "skill": MEDIA_SKILL,
+        "part": MEDIA_PARTS[RECIPE_FLUX],
         "default_width": 768,
         "default_height": 768,
         "preferred_dit_quant": "Q8_0",
@@ -988,7 +1064,8 @@ def _ltx_usage(key: str) -> dict[str, Any]:
         "runtime": "sd-cli",
         "mode": "vid_gen",
         "store": os.path.join(MEDIA_STORE, key),
-        "skill": "local_media.md",
+        "skill": MEDIA_SKILL,
+        "part": MEDIA_PARTS[RECIPE_LTX_25],
         "default_width": align_ltx_spatial(LTX_DEFAULT_WIDTH),
         "default_height": align_ltx_spatial(LTX_DEFAULT_HEIGHT),
         "default_size": "720p",

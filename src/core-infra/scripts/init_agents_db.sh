@@ -182,6 +182,12 @@ sqlite3 "${DB_PATH}" "ALTER TABLE agents ADD COLUMN model_params_extra TEXT;" 2>
 
 # ─── Schema Migration: model routing (modality routing plan) ───
 sqlite3 "${DB_PATH}" "ALTER TABLE agents ADD COLUMN model_routing_enabled INTEGER DEFAULT 0;" 2>/dev/null || true
+# Planned hours (state_live_chat.md LCH-42): the days and the local time at which
+# the agent is awake and listening, the greeting, and the date last handled.
+sqlite3 "${DB_PATH}" "ALTER TABLE agents ADD COLUMN ready_days TEXT;" 2>/dev/null || true
+sqlite3 "${DB_PATH}" "ALTER TABLE agents ADD COLUMN ready_time TEXT;" 2>/dev/null || true
+sqlite3 "${DB_PATH}" "ALTER TABLE agents ADD COLUMN ready_greeting INTEGER DEFAULT 1;" 2>/dev/null || true
+sqlite3 "${DB_PATH}" "ALTER TABLE agents ADD COLUMN ready_last TEXT;" 2>/dev/null || true
 
 # Drop deprecated multimodal_inline_enabled (gate is execution model catalog only)
 sqlite3 "${DB_PATH}" "ALTER TABLE agents DROP COLUMN multimodal_inline_enabled;" 2>/dev/null || true
@@ -229,6 +235,7 @@ SELECT name, os_user, workspace, timeout_minutes, runaway_threshold, runaway_siz
        anchor_style, num_ctx, temperature, reasoning_effort, reasoning_max_tokens, model_params_extra,
        conversation_depth, resume_enabled, resume_max_messages,
        skill_injection_mode, browser_enabled, model_routing_enabled,
+       ready_days, ready_time, ready_greeting,
        status, status_message,
        requested_by, requested_by_name, created_at
 FROM agents

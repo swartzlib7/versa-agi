@@ -1,6 +1,9 @@
 """The resume tail and the frame written for what falls off it
 (state_spawn_context.md §1.8 rules 7 to 9, SPWN-56..58).
 
+The frame is written at the close of a cycle, so that the next wake does not
+wait for a summary; a wake that finds none writes it (state_live_chat.md LCH-38).
+
 Run:  python -m unittest harness.tests.test_resume_frame   (from core-infra)
 """
 
@@ -22,7 +25,8 @@ from langchain_core.messages import AIMessage, HumanMessage, ToolMessage  # noqa
 
 from harness.agent_harness import _canonicalize_messages, _unresolved_tool_call_ids
 from harness.compaction import (
-    FRAMES_BLOCK_MAX_CHARS, frame_slots, resume_frame_times, resume_span, utc_stamp,
+    FRAMES_BLOCK_MAX_CHARS, frame_slots, framed_ids, past_tail, resume_frame_times, resume_span,
+    split_verbatim, utc_stamp,
 )
 from harness.model_context import effective_resume_cap, resume_message_cap
 
@@ -104,6 +108,104 @@ class TestResumeSpan(unittest.TestCase):
         self.assertEqual(len(span), 30)
 
 
+class TestFrameAtTheClose(unittest.TestCase):
+    """LCH-38: the frame written at the close covers exactly what the next wake would
+    summarize, so that wake has nothing left to summarize."""
+
+    def _frame_row(self, span):
+        return {"id": 7, "status": "active", "summary": "s",
+                "message_ids": ",".join(m.id for m in span)}
+
+    def test_a_thread_within_the_tail_needs_no_frame(self):
+        self.assertEqual(past_tail(_thread(1, 10), 50, _canonicalize_messages), [])
+
+    def test_the_span_is_what_the_cut_removes(self):
+        thread = _thread(cycles=4, steps=30)
+        tail, _, _ = _canonicalize_messages(thread, 50, anchor_ai=True)
+        span = past_tail(thread, 50, _canonicalize_messages)
+        self.assertEqual([m.id for m in span], [m.id for m in resume_span(thread, tail)])
+        self.assertGreater(len(span), 190)
+
+    def test_after_the_close_the_wake_finds_nothing_to_summarize(self):
+        for cycles, steps, cap in ((4, 30, 50), (3, 40, 25), (2, 60, 12), (5, 17, 51)):
+            thread = _thread(cycles, steps)
+            span = past_tail(thread, cap, _canonicalize_messages)
+            self.assertTrue(span, (cycles, steps, cap))
+            # The wake: what no frame covers, cut at the same tail.
+            unframed = split_verbatim(thread, framed_ids([self._frame_row(span)]))
+            self.assertEqual(past_tail(unframed, cap, _canonicalize_messages), [], (cycles, steps, cap))
+
+    def test_a_tail_one_longer_than_the_stored_value_is_not_summarized_again(self):
+        """The cut keeps a tool call with its result, so a tail can be one message
+        longer than the stored value. The wake must not take that for something left over."""
+        thread = _thread(cycles=4, steps=30)
+        hit = None
+        for cap in range(40, 60):
+            span = past_tail(thread, cap, _canonicalize_messages)
+            rest = split_verbatim(thread, framed_ids([self._frame_row(span)]))
+            if len(rest) > cap:
+                hit = cap
+                self.assertEqual(past_tail(rest, cap, _canonicalize_messages), [], cap)
+        self.assertIsNotNone(hit, "no tail longer than its stored value among the tried values")
+
+    def test_earlier_frames_are_counted_out_first(self):
+        thread = _thread(cycles=4, steps=30)
+        old = {"id": 1, "status": "rolled", "message_ids": ",".join(m.id for m in thread[:100])}
+        unframed = split_verbatim(thread, framed_ids([old]))
+        span = past_tail(unframed, 50, _canonicalize_messages)
+        self.assertEqual(span[0].id, thread[100].id)
+        rows = [old, self._frame_row(span)]
+        self.assertEqual(past_tail(split_verbatim(thread, framed_ids(rows)), 50, _canonicalize_messages), [])
+
+
+class TestFrameAtTheCloseWiring(unittest.TestCase):
+    """Source checks: the close of a cycle needs a model and a checkpoint."""
+
+    @classmethod
+    def setUpClass(cls):
+        here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        with open(os.path.join(here, "agent_harness.py"), encoding="utf-8") as handle:
+            cls.text = handle.read()
+        with open(os.path.join(os.path.dirname(here), "lifeline.sh"), encoding="utf-8") as handle:
+            cls.lifeline = handle.read()
+        start = cls.text.index("# ── Resume frame at the close")
+        cls.close = cls.text[start:cls.text.index("# ── Cleanup checkpointer connection ──", start)]
+        start = cls.text.index("def _frame_at_close(agent, config):")
+        cls.writer = cls.text[start:cls.text.index("def pre_model_hook(", start)]
+
+    def test_it_is_written_after_the_telemetry_and_before_the_checkpoint_is_closed(self):
+        at = self.text.index("_frame_at_close(agent, config)\n        except Exception as exc:")
+        self.assertLess(self.text.index("write_telemetry(args.agent, total_tokens"), at)
+        self.assertLess(at, self.text.index("checkpointer.conn.close()"))
+
+    def test_only_an_ordinary_close_writes_it(self):
+        for words in ("args.resume_enabled", "not _harness_crashed",
+                      "not (budget_hard_stop or limit_stop or loop_stop or refusal_stop)",
+                      "not (shutdown_told or sleep_told)", "not _near_limit"):
+            self.assertIn(words, self.close, words)
+        self.assertIn("float(args.deadline_epoch) - CLOSE_FRAME_MARGIN_SECONDS", self.close)
+
+    def test_a_failed_summary_does_not_fail_the_close(self):
+        self.assertIn("except Exception as exc:", self.close)
+        self.assertIn("The next wake writes it", self.close)
+
+    def test_nothing_is_cut_at_the_close(self):
+        self.assertNotIn("update_state", self.writer)
+        self.assertNotIn("RemoveMessage", self.writer)
+
+    def test_the_close_and_the_wake_find_the_span_with_the_same_code(self):
+        self.assertIn("past_tail(split_verbatim(current, framed_ids(rows)), resume_cap, _canonicalize_messages)",
+                      self.writer)
+        self.assertIn("_span = past_tail(unframed, resume_cap, _canonicalize_messages)", self.text)
+        self.assertEqual(self.text.count("= _resume_tail()"), 2)
+        self.assertIn("_roll_extra_frames(rows)", self.writer)
+
+    def test_lifeline_says_whether_rolling_chat_history_is_on(self):
+        self.assertIn('[ "${AGENT_RESUME_ENABLED}" = "0" ] && RESUME_ON=0', self.lifeline)
+        self.assertIn("--resume-enabled '${RESUME_ON}'", self.lifeline)
+        self.assertIn('parser.add_argument("--resume-enabled", type=int, default=1', self.text)
+
+
 class TestResumeFrameTimes(unittest.TestCase):
     def test_from_the_newest_frame_to_when_the_thread_was_last_saved(self):
         self.assertEqual(
@@ -153,11 +255,12 @@ class TestHarnessWiring(unittest.TestCase):
         with open(os.path.join(here, "agent_harness.py"), encoding="utf-8") as handle:
             text = handle.read()
         self.text = text
-        start = text.index("resume_cap = effective_resume_cap(args.resume_max_messages, window)")
+        start = text.index("window, resume_ceiling, resume_cap = _resume_tail()")
         self.resume = text[start:text.index("pending_next = tuple(getattr(snapshot", start)]
 
     def test_the_tail_is_the_stored_value_under_the_window_ceiling(self):
-        self.assertIn("resume_ceiling = resume_message_cap(window)", self.text)
+        self.assertIn("return window, resume_message_cap(window), "
+                      "effective_resume_cap(args.resume_max_messages, window)", self.text)
         self.assertNotIn("resume_cap = resume_message_cap(window)", self.text)
 
     def test_the_frame_is_stored_before_anything_is_cut(self):

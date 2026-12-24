@@ -621,6 +621,170 @@ class TestAwaitReply(unittest.TestCase):
             self.assertIsNone(w.no_reply_turn(reason))
 
 
+class TestPlannedHours(unittest.TestCase):
+    """state_live_chat.md P10 rule 8: the window opens without a message for planned hours."""
+
+    def _window(self, minutes=30):
+        clock = Clock()
+        env = {}
+        w = ListeningWindow(minutes, clock.now + 4 * 60 * 60, pu_ids={PU}, agent_ids=AGENTS,
+                            clock=clock, env=env)
+        return w, clock, env
+
+    def test_the_window_opens_with_no_message(self):
+        w, clock, env = self._window()
+        self.assertTrue(w.open_planned(clock.now + 300))
+        self.assertTrue(w.should_wait())
+        self.assertEqual(env["VERSA_LISTENING"], "open")
+        self.assertFalse(w.awaiting)
+
+    def test_the_quiet_time_counts_from_the_planned_time(self):
+        w, clock, _ = self._window(minutes=30)
+        planned = clock.now + 300  # woken 5 minutes before
+        w.open_planned(planned)
+        clock.now = planned + 30 * 60 - 1
+        self.assertIsNone(w.close_reason())
+        clock.now = planned + 30 * 60
+        self.assertEqual(w.close_reason(), "idle")
+
+    def test_the_greeting_does_not_shorten_it(self):
+        w, clock, _ = self._window(minutes=30)
+        planned = clock.now + 300
+        w.open_planned(planned)
+        clock.now += 60
+        w.note_activity()  # the greeting goes out 4 minutes before the planned time
+        clock.now = planned + 30 * 60 - 1
+        self.assertIsNone(w.close_reason())
+
+    def test_a_cycle_woken_late_counts_from_its_own_start(self):
+        w, clock, _ = self._window(minutes=30)
+        w.open_planned(clock.now - 20 * 60)  # the machine came back 20 minutes late
+        clock.now += 30 * 60 - 1
+        self.assertIsNone(w.close_reason())
+        clock.now += 1
+        self.assertEqual(w.close_reason(), "idle")
+
+    def test_nobody_is_awaited_so_there_is_no_nobody_replied_turn(self):
+        w, clock, _ = self._window(minutes=30)
+        w.open_planned(clock.now + 300)
+        clock.now += 300 + 30 * 60
+        self.assertEqual(w.close_reason(), "idle")
+        self.assertIsNone(w.no_reply_turn("idle"))
+        self.assertIn("LIVE CHAT CLOSED", w.begin_closing("idle"))
+
+    def test_a_person_who_writes_makes_it_the_usual_live_chat(self):
+        w, clock, _ = self._window(minutes=30)
+        planned = clock.now + 300
+        w.open_planned(planned)
+        clock.now = planned + 20 * 60
+        self.assertTrue(w.note_rows([_row(PU)]))
+        self.assertEqual(w.turns, 1)
+        clock.now += 30 * 60 - 1
+        self.assertIsNone(w.close_reason())
+        clock.now += 1
+        self.assertEqual(w.close_reason(), "idle")
+
+    def test_a_person_who_woke_the_cycle_keeps_the_planned_time_too(self):
+        w, clock, _ = self._window(minutes=30)
+        w.note_rows([_row(PU)])
+        planned = clock.now + 300
+        self.assertTrue(w.open_planned(planned))
+        clock.now = planned + 30 * 60 - 1
+        self.assertIsNone(w.close_reason())
+
+    def test_no_window_without_granted_minutes_or_a_planned_time(self):
+        w, clock, env = self._window(minutes=0)
+        self.assertFalse(w.open_planned(clock.now + 300))
+        self.assertFalse(w.should_wait())
+        self.assertEqual(env, {})
+        w, clock, _ = self._window(minutes=30)
+        self.assertFalse(w.open_planned(0))
+        self.assertFalse(w.open_planned(None))
+        self.assertFalse(w.should_wait())
+
+    def test_a_window_that_is_closing_is_not_opened_again(self):
+        w, clock, _ = self._window()
+        w.note_rows([_row(PU)])
+        w.begin_closing("idle")
+        self.assertFalse(w.open_planned(clock.now + 300))
+
+    def test_nobody_chatting_until_a_person_writes(self):
+        w, clock, _ = self._window()
+        self.assertFalse(w.unattended())          # not open
+        w.open_planned(clock.now + 300)
+        self.assertTrue(w.unattended())
+        w.note_activity()                         # the agent's own greeting
+        self.assertTrue(w.unattended())
+        w.note_rows([_row("sub_clerk")])          # another agent's mail is not a person
+        self.assertTrue(w.unattended())
+        w.note_rows([_row(PU)])
+        self.assertFalse(w.unattended())          # the usual live chat from here
+
+    def test_a_chat_a_person_opened_is_never_unattended(self):
+        w, clock, _ = self._window()
+        w.note_rows([_row(PU)])
+        self.assertFalse(w.unattended())
+        w.open_planned(clock.now + 300)
+        self.assertFalse(w.unattended())
+        w2, _, _ = self._window()
+        w2.note_awaited_send(PU)
+        self.assertFalse(w2.unattended())
+
+    def test_a_closing_window_is_not_unattended(self):
+        w, clock, _ = self._window()
+        w.open_planned(clock.now + 300)
+        w.begin_closing("idle")
+        self.assertFalse(w.unattended())
+
+    def test_activity_without_a_planned_time_counts_from_now_as_before(self):
+        w, clock, _ = self._window(minutes=15)
+        w.note_rows([_row(PU)])
+        clock.now += 10 * 60
+        w.note_activity()
+        self.assertEqual(w.last_activity, clock.now)
+
+
+class TestPlannedHoursWiring(unittest.TestCase):
+    """Where the harness opens the window for planned hours."""
+
+    @classmethod
+    def setUpClass(cls):
+        path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "agent_harness.py")
+        with open(path, encoding="utf-8") as fh:
+            cls.text = fh.read()
+
+    def test_the_planned_time_is_an_argument(self):
+        self.assertIn('parser.add_argument("--listen-planned", type=int, default=0', self.text)
+
+    def test_the_window_opens_at_the_start_of_the_cycle(self):
+        opened = self.text.index("if listening.open_planned(args.listen_planned):")
+        self.assertLess(self.text.index("listening = ListeningWindow("), opened)
+        self.assertLess(opened, self.text.index("while (step_count - call_steps - turn_base) < max_steps"))
+
+    def test_no_granted_window_is_logged(self):
+        self.assertIn("LISTEN: planned hours, and no listening window granted", self.text)
+
+    def test_the_wait_hands_over_mail_and_tasks_that_came_due(self):
+        self.assertIn("listening, _inject_while_waiting, tick=_CACHE_KEEPALIVE.tick,", self.text)
+        self.assertIn("return _inject_midcycle_mail() or _inject_due_tasks()", self.text)
+
+    def test_tasks_are_handed_over_only_while_nobody_is_chatting(self):
+        body = self.text[self.text.index("def _inject_due_tasks() -> bool:"):
+                         self.text.index("def _inject_while_waiting() -> bool:")]
+        self.assertLess(body.index("if not listening.unattended() or shutdown_told or sleep_told:"),
+                        body.index("rows = _due_now()"))
+        self.assertIn("_unresolved_tool_call_ids(messages)", body)
+        self.assertIn("due_watch.forget(fresh)", body)
+        self.assertIn("[TASK DUE]", body)
+
+    def test_what_is_due_at_the_wake_is_not_news(self):
+        opened = self.text.index("if listening.open_planned(args.listen_planned):")
+        self.assertIn("due_watch.news(_due_at_wake)", self.text[opened:opened + 900])
+
+    def test_a_window_with_nobody_there_gets_the_working_cycles_time_warnings(self):
+        self.assertIn("listening=listening.should_wait() and not listening.unattended())", self.text)
+
+
 class TestAwaitReplyWiring(unittest.TestCase):
     """Where the harness reads an awaited send and tells the agent nobody replied."""
 

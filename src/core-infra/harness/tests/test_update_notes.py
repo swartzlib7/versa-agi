@@ -333,6 +333,17 @@ class TestBumpAsksAboutTheNote(unittest.TestCase):
         (self.dir / "next.md").write_text(NOTE)
         self.assertEqual(self.bump.coa_note_plan("3.9.0"), ("rename", "COA update note: next.md → 3.9.0.md"))
 
+    def test_the_named_note_carries_the_version_in_its_first_line(self):
+        # state_update_notes.md §1.0 rule 3: a release note starts `# <version> — <title>`.
+        stamped = self.bump.note_with_version(NOTE, "3.9.0")
+        self.assertTrue(stamped.startswith("# 3.9.0 — Times are local\n\n## Tell the Primary User"), stamped)
+        self.assertEqual(self.bump.note_with_version(stamped, "3.9.0"), stamped)
+        self.assertTrue(self.bump.note_with_version(stamped, "3.10.0").startswith("# 3.10.0 — Times are local\n"))
+        self.assertEqual(self.bump.note_with_version("No heading\n", "3.9.0"), "No heading\n")
+        with open(os.path.join(REPO_ROOT, "bump_version.py"), encoding="utf-8") as fh:
+            src = fh.read()
+        self.assertIn("versioned.write_text(note_with_version(draft, new_version)", src)
+
     def test_versioned_note_already_there(self):
         (self.dir / "3.9.0.md").write_text(NOTE)
         self.assertEqual(self.bump.coa_note_plan("3.9.0")[0], "present")

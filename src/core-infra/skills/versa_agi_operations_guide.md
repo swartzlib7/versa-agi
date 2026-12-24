@@ -1,4 +1,4 @@
-# Answer the Primary User's questions about Versa AGi itself: how it works, where a setting is, how long a chat lasts, updating, backup, restore, a fault
+# Answer the Primary User's questions about Versa AGi itself: how it works, where a setting is, how long a chat lasts, the hours an agent is awake, updating, backup, restore, a fault
 
 For COA.
 
@@ -82,6 +82,25 @@ agictl agent set-timeout <name> <minutes>
 - `link` switches Live Link. The link service follows within a minute; look again to confirm.
 - `agent show` gives `timeout_minutes`. For yourself the name is `coa`.
 - A new listening time or time limit holds from each agent's next cycle. A running chat keeps what it started with.
+
+## Planned hours: awake at a set time
+
+The Primary User can give an agent days of the week and one time of day. On those days the system wakes the agent 5 minutes before the time and opens its chat with no message needed, so the first message is answered within seconds. The chat stays open for the chat listening time after the planned time.
+
+```bash
+agictl agent show <name>
+agictl agent set-hours <name> --days mon-fri --time 07:00
+agictl agent set-hours <name> --greeting off
+agictl agent set-hours <name> --off
+```
+
+- Set, change or end them only when the Primary User asks. Tell them what is set now: `agent show` gives it as `planned_hours`. For yourself the name is `coa`.
+- `--days`: `mon-fri`, `mon,wed,fri`, `weekdays`, `weekend` or `daily`. `--time`: this computer's time on the 24-hour clock. One time for all the days.
+- `--greeting on` (the stock): the agent sends the Primary User one short message that it is here. `off`: no greeting at the wake. Nothing else changes: the agent answers its messages and does its work.
+- There is no end time. For a longer stay, the Primary User raises chat listening (above).
+- With Live Chat off there is no planned wake; the command says so. A computer that was off at the time wakes the agent when it is back within the chat listening time, and skips the day after that.
+- A planned wake is a full work cycle: the agent answers its mail and works its due tasks first, then stays in the chat. While nobody is chatting, mail and tasks that come due are handed to it as they arrive.
+- Each planned day costs one cycle, also when nobody writes.
 
 ## Neighbours
 

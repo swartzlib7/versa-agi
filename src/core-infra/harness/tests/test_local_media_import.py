@@ -333,7 +333,7 @@ class TestMediaUsage(unittest.TestCase):
         payload = media_usage()
         self.assertEqual(payload["catalog_key"], CATALOG_KEY_QWEN_IMAGE)
         self.assertEqual(payload["default_width"], 768)
-        self.assertEqual(payload["skill"], "local_media.md")
+        self.assertEqual(payload["skill"], "local_media")
         self.assertIn("huggingface.co/unsloth/Qwen-Image-2512-GGUF", payload["sources"]["card"])
         self.assertIn("text-in-image", payload["prompt_tips"])
 
@@ -353,7 +353,7 @@ class TestMediaUsage(unittest.TestCase):
         self.assertEqual(payload["catalog_key"], CATALOG_KEY_FLUX)
         self.assertEqual(payload["steps"], 20)
         self.assertEqual(payload["cfg_scale"], 1.0)
-        self.assertEqual(payload["skill"], "local_media.md")
+        self.assertEqual(payload["skill"], "local_media")
         self.assertIn(FLUX_DIT_FILE, payload["dit"])
 
     def test_recipe_list_has_qwen_and_flux(self):
@@ -378,7 +378,7 @@ class TestMediaUsage(unittest.TestCase):
         four_k = next(row for row in payload["sizes"] if row["size"] == "4k")
         self.assertFalse(four_k["native"])
         self.assertIn("ME-LTX-HIRES", payload["commands"]["generate_4k"])
-        self.assertEqual(payload["skill"], "local_media.md")
+        self.assertEqual(payload["skill"], "local_media")
         self.assertIn(LTX_DIT_Q4, payload["dit"])
 
 

@@ -5236,6 +5236,18 @@ def model_media_recipes():
     json_response(True, models=list_hf_media_recipes())
 
 
+@model_media.command("installed")
+def model_media_installed():
+    """List the local media models usable from this machine, each with its part of the skill.
+
+    For every model: its key, what it makes, the part of the `local_media`
+    skill that is its own (what it is good at, how to brief it), and the
+    command that prints its sheet (state_local_media.md §2.5).
+    """
+    from model_media_ingest import installed_media
+    json_response(True, **installed_media(_resolve_models_ini_path(), _resolve_topology()))
+
+
 @model_media.command("usage")
 @click.argument("name", required=False, default="")
 def model_media_usage(name):
@@ -8761,7 +8773,13 @@ def agent_show(name):
         row = conn.execute("SELECT * FROM agents WHERE name=?", (name,)).fetchone()
         conn.close()
         if row:
-            print(json.dumps(local_time.localize(dict(row)), indent=2, default=str))
+            shown = dict(row)
+            if "ready_days" in shown:
+                import planned_hours
+                shown["planned_hours"] = planned_hours.describe(
+                    planned_hours.stored_days(shown.get("ready_days")),
+                    shown.get("ready_time") or "", bool(shown.get("ready_greeting")))
+            print(json.dumps(local_time.localize(shown), indent=2, default=str))
         else:
             json_response(False, error=f"Agent '{name}' not found")
     except Exception as e:
@@ -10477,6 +10495,160 @@ def agent_set_timeout(name, minutes):
                   applies="From this agent's next cycle. A cycle that is running keeps the limit it started with.")
 
 
+def _listen_minutes_setting() -> int:
+    """Chat listening in minutes as stored (`[live_chat] idle_minutes`); 0 is Off."""
+    import agent_limits
+    return agent_limits.snap_listen_minutes(
+        _read_ini_value("live_chat", "idle_minutes", str(agent_limits.DEFAULT_LISTEN_MINUTES)))
+
+
+@agent.command("set-hours")
+@click.argument("name")
+@click.option("--days", default=None, help='Days of the week: "mon-fri", "mon,wed,fri", "weekdays", "weekend" or "daily".')
+@click.option("--time", "time_of_day", default=None, help='Local time on the 24-hour clock, for example "07:00".')
+@click.option("--greeting", type=click.Choice(["on", "off"]), default=None,
+              help="Whether the agent sends the Primary User one short message when it is awake.")
+@click.option("--off", "switch_off", is_flag=True, help="End the agent's planned hours.")
+def agent_set_hours(name, days, time_of_day, greeting, switch_off):
+    """Give an agent planned hours: the days and the time at which it is awake and listening.
+
+    COA or the Primary User only. On those days Lifeline wakes the agent 5
+    minutes before the time, and its chat stays open for the chat listening
+    time. The time is local time of day (state_live_chat.md P10).
+    """
+    import planned_hours
+    name = name.lower()
+    _refuse_unless_primary_user("change an agent's planned hours")
+    if name == agent_paths.SYSTEM_ROW:
+        json_response(False, error=f"'{name}' is the system's own row, not an agent: it has no cycles to plan.")
+        sys.exit(1)
+    if switch_off and (days or time_of_day or greeting):
+        json_response(False, error="--off ends the planned hours and takes no other option.")
+        sys.exit(1)
+    if not switch_off and not (days or time_of_day or greeting):
+        json_response(False, error="Nothing to set. Give --days and --time, or --greeting on|off, or --off.")
+        sys.exit(1)
+    try:
+        conn = db_connect.connect_compat(agents_db, timeout=5)
+        conn.row_factory = sqlite3.Row
+        row = conn.execute(
+            "SELECT ready_days, ready_time, ready_greeting FROM agents WHERE name=?", (name,)).fetchone()
+        if row is None:
+            conn.close()
+            json_response(False, error=f"Agent '{name}' not found")
+            sys.exit(1)
+        held_days = planned_hours.stored_days(row["ready_days"])
+        held_time = row["ready_time"] or ""
+        held_greeting = bool(row["ready_greeting"]) if row["ready_greeting"] is not None else True
+        if switch_off:
+            held_days, held_time = [], ""
+        else:
+            if days is not None:
+                held_days, problem = planned_hours.parse_days(days)
+                if problem:
+                    conn.close()
+                    json_response(False, error=problem)
+                    sys.exit(1)
+            if time_of_day is not None:
+                held_time, problem = planned_hours.parse_time(time_of_day)
+                if problem:
+                    conn.close()
+                    json_response(False, error=problem)
+                    sys.exit(1)
+            if greeting is not None:
+                held_greeting = greeting == "on"
+            if not held_days or not held_time:
+                conn.close()
+                json_response(False, error="Planned hours need both: --days and --time. "
+                                           f"For example: agictl agent set-hours {name} --days mon-fri --time 07:00")
+                sys.exit(1)
+        # A changed setting counts from now: the day is not held as handled.
+        planned_hours.store(conn, name, held_days, held_time, held_greeting)
+        conn.commit()
+        conn.close()
+    except sqlite3.Error as e:
+        json_response(False, error=str(e))
+        sys.exit(1)
+    answer = {
+        "agent": name, "days": held_days, "time": held_time, "greeting": held_greeting,
+        "planned_hours": planned_hours.describe(held_days, held_time, held_greeting),
+    }
+    if held_days:
+        minutes = _listen_minutes_setting()
+        if minutes > 0:
+            answer["applies"] = (f"The agent is woken 5 minutes before {held_time} (local time) and stays "
+                                 f"for the chat listening time, {minutes} minutes, after it.")
+        else:
+            answer["note"] = ("Live Chat is off (chat listening is 0), so planned hours do not wake the "
+                              "agent. They start when chat listening is switched on.")
+    json_response(True, **answer)
+
+
+@agent.command("hours-due", hidden=True)
+@click.argument("name")
+@click.option("--mark", default=None, help="Store this date (YYYY-MM-DD) as handled.")
+def agent_hours_due(name, mark):
+    """For Lifeline: is a planned wake of this agent due now?
+
+    Prints "<planned epoch> <HH:MM> <greeting 0|1> <date>" when it is, and
+    nothing when it is not. An agent whose cycle ran through the planned time
+    is stamped as handled here and nothing is printed. With --mark, stores the
+    date as handled (Lifeline, once the cycle is started).
+    """
+    import planned_hours
+    from datetime import datetime, timezone
+    name = name.lower()
+    from agictl import script_agent
+    if script_agent.caller(os.environ, agents_db)[0] != "system":
+        click.echo("Permission denied: this command is Lifeline's.", err=True)
+        sys.exit(1)
+    if mark is not None and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", mark):
+        click.echo("--mark takes a date as YYYY-MM-DD.", err=True)
+        sys.exit(1)
+    try:
+        conn = db_connect.connect_compat(agents_db, timeout=5)
+        conn.row_factory = sqlite3.Row
+        if mark is not None:
+            conn.execute("UPDATE agents SET ready_last=? WHERE name=?", (mark, name))
+            conn.commit()
+            conn.close()
+            return
+        row = conn.execute(
+            "SELECT ready_days, ready_time, ready_greeting, ready_last FROM agents WHERE name=?",
+            (name,)).fetchone()
+        if row is None or not row["ready_days"] or not row["ready_time"]:
+            conn.close()
+            return
+        last_end = None
+        try:
+            cyc = db_connect.connect_compat(cycles_db, timeout=5)
+            ended = cyc.execute(
+                "SELECT MAX(ended_at) FROM cycles WHERE id GLOB ?", (f"{name}-[0-9]*",)).fetchone()[0]
+            cyc.close()
+            if ended:
+                last_end = datetime.strptime(str(ended)[:19], "%Y-%m-%d %H:%M:%S").replace(
+                    tzinfo=timezone.utc).timestamp()
+        except (sqlite3.Error, ValueError):
+            last_end = None  # no cycle record: the agent is not taken for awake
+        found = planned_hours.due(
+            planned_hours.stored_days(row["ready_days"]), row["ready_time"], row["ready_last"] or "",
+            _listen_minutes_setting(), planned_hours.local_now(), last_end)
+        if found is None:
+            conn.close()
+            return
+        if found.awake_already:
+            conn.execute("UPDATE agents SET ready_last=? WHERE name=?", (found.day, name))
+            conn.commit()
+            conn.close()
+            return
+        conn.close()
+        greeting = 0 if row["ready_greeting"] == 0 else 1
+        click.echo(f"{found.planned_epoch} {found.time_of_day} {greeting} {found.day}")
+    except sqlite3.Error as e:
+        click.echo(f"planned hours could not be read: {e}", err=True)
+        sys.exit(1)
+
+
 @agent.command("set-model")
 @click.argument("name")
 @click.argument("model", required=False, default=None)
@@ -10901,6 +11073,15 @@ def task_triage_registry(agent_name):
     except Exception as e:
         json_response(False, error=str(e))
         sys.exit(1)
+
+@task.command("due-now", hidden=True)
+def task_due_now():
+    """The caller's tasks Lifeline would wake it for now. For the harness, in a
+    chat opened for planned hours (state_live_chat.md P10 rule 9). JSON list."""
+    name = _caller_agent_name()
+    rows = tasks_reader.pending_for(name) if tasks_reader else []
+    print(json.dumps(local_time.localize(rows), default=str))
+
 
 @task.command("get")
 @click.argument("task_id", type=int)

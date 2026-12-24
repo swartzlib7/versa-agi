@@ -269,6 +269,8 @@ class ListeningWindow:
         self.awaiting = False
         self.nudged = False
         self.followed_up = False
+        # Opened for planned hours (P10 rule 8), with or without a person.
+        self.planned = False
         if self.enabled:
             self._env[ENV_MINUTES] = str(self.minutes)
 
@@ -290,9 +292,37 @@ class ListeningWindow:
             self.opened = True
             self._set_env("open")
         self.awaiting = False  # a person wrote: the usual live chat from here
-        self.last_activity = self._clock()
+        self._touch()
         self.turns += 1
         return True
+
+    def open_planned(self, planned_epoch: float) -> bool:
+        """Planned hours (state_live_chat.md P10 rule 8): the window opens at the
+        start of the cycle, without a message. The quiet time counts from the
+        planned time, so a cycle woken 5 minutes before it stays for the full
+        listening time after it; a cycle woken late counts from its own start.
+        Nobody is awaited: when no one writes, the window closes as usual."""
+        try:
+            planned = float(planned_epoch or 0)
+        except (TypeError, ValueError):
+            planned = 0.0
+        if not self.enabled or self.closing or planned <= 0:
+            return False
+        if not self.opened:
+            self.opened = True
+            self._set_env("open")
+        self.planned = True
+        self.last_activity = max(self._clock(), planned, self.last_activity or 0.0)
+        return True
+
+    def unattended(self) -> bool:
+        """Open for planned hours and no person has written in this cycle: nobody
+        is chatting, so the agent's due work does not wait (P10 rule 9)."""
+        return self.planned and self.opened and not self.closing and self.turns == 0
+
+    def _touch(self) -> None:
+        """Activity now. Never moves the quiet time back from a planned time still ahead."""
+        self.last_activity = max(self._clock(), self.last_activity or 0.0)
 
     def note_awaited_send(self, recipient: str) -> bool:
         """A send to a person marked --await-reply went out (D21's exception, LCH-35):
@@ -307,7 +337,7 @@ class ListeningWindow:
             self._set_env("open")
         if self.nudged:
             self.followed_up = True
-        self.last_activity = self._clock()
+        self._touch()
         return True
 
     def no_reply_turn(self, reason: str | None) -> str | None:
@@ -322,7 +352,7 @@ class ListeningWindow:
     def note_activity(self) -> None:
         """The agent sent a message (or a call ran): reset idle."""
         if self.opened and not self.closing:
-            self.last_activity = self._clock()
+            self._touch()
             if self.nudged:
                 self.followed_up = True
 

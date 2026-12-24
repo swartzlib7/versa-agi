@@ -194,6 +194,35 @@ class AgentReader:
         except Exception:
             return False
 
+    def set_planned_hours(self, agent_name: str, days_text, time_text, greeting: bool) -> str:
+        """Store an agent's planned hours as typed (state_live_chat.md P10).
+
+        Both fields empty ends them. Returns "" when stored or unchanged, else
+        what to tell the person. An unchanged setting is not written, so the
+        day already handled stays handled.
+        """
+        import planned_hours
+        days, clock, problem = planned_hours.check(days_text, time_text)
+        if problem:
+            return problem
+        try:
+            conn = db_connect.connect_compat(self.agents_db_path, timeout=5)
+            try:
+                row = conn.execute(
+                    "SELECT ready_days, ready_time, ready_greeting FROM agents WHERE name = ?",
+                    (agent_name,)).fetchone()
+                if row is None:
+                    return f"Agent '{agent_name}' not found."
+                held = (planned_hours.stored_days(row[0]), row[1] or "", row[2] != 0)
+                if held != (days, clock, bool(greeting)):
+                    planned_hours.store(conn, agent_name, days, clock, bool(greeting))
+                    conn.commit()
+            finally:
+                conn.close()
+        except Exception:
+            return "Planned hours could not be saved — check DB permissions."
+        return ""
+
     def list_frames(self, agent_name: str, text: str = "") -> list:
         """Compaction frames for one agent. Empty when the table is not there yet."""
         query = (

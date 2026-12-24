@@ -92,7 +92,10 @@ class TestLocalMedia(Case):
         import model_media_ingest
         for key in ("qwen-image-2512", "flux1-dev", "ltx-2.5-distilled"):
             skill = model_media_ingest.media_usage(key)["skill"]
-            self.assertTrue(os.path.isfile(os.path.join(CORE_INFRA, "skills", skill)), skill)
+            self.assertTrue(os.path.isfile(os.path.join(CORE_INFRA, "skills", skill + ".md")), skill)
+            # And the model's own part of it (state_local_media.md §2.5).
+            part = model_media_ingest.media_usage(key)["part"]
+            self.assertTrue(os.path.isfile(os.path.join(CORE_INFRA, "skills", part + ".md")), part)
 
 
 class TestKnowledge(Case):

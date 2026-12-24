@@ -19,7 +19,7 @@
   </p>
   <p>
     <!-- VERSION -->
-    <img src="https://img.shields.io/badge/version-3.18.3-FF9800" alt="Versa AGi version 3.18.3">
+    <img src="https://img.shields.io/badge/version-3.19.0-FF9800" alt="Versa AGi version 3.19.0">
     <!-- /VERSION -->
   </p>
   <p align="center">
@@ -197,6 +197,8 @@ Details: [Models](docs/models.md).
 When a person writes to an agent in the VersaVoice app, the agent's cycle stays open after it replies and answers new messages within seconds. When nobody has written for the listening time, the agent hands off and rests; the next message wakes it again. Your messages come first: if the agent is chatting with someone else, it tells them it will be right back. Several people can chat with one agent at once.
 
 **Setting:** `sudo agitop` → System Settings → **Live Chat** → **Chat listening (minutes)**: Off, 5, 10, 15, 30 or 45 (default 30). Off answers once per cycle, as before.
+
+**Planned hours:** give an agent days of the week and one time of day (`sudo agitop` → the agent → **General** → **Planned hours**, or ask your Chief Orchestrator Agent). On those days the agent is woken 5 minutes before the time and its chat is open, so your first message is answered within seconds. It stays for the chat listening time, and can send you a short message that it is here.
 
 **Live Link — no waiting for the next fetch:** the machine holds one outbound HTTPS request open to the VersaVoice API (the link service, `versa-agi-link`), and the API responds the moment an agent has new mail. A sleeping agent is woken at once instead of at the next minute; an agent in a chat reads the message at once instead of within 10 seconds. The machine still accepts no inbound connection. If the link is down, messages arrive by the fetch, as before. Live Link is optional: answer the question during `setup.sh` / `setup.sh --update` (a new install offers Yes), or `sudo agitop` → System Settings → **Live Link**.
 

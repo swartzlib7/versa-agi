@@ -22,6 +22,8 @@ from langgraph.graph.message import REMOVE_ALL_MESSAGES
 from harness.live_call import CALL_TURN_STEP_CAP, step_cap_message as live_step_cap_message
 from harness.deadline import CLOSE_NOW, DeadlineWarnings
 from harness.checkin import CheckIns, checkin_line, checkin_message
+from harness.reply_first import ReplyFirst, mark_processed_id
+from harness.planned_tasks import DueWatch, due_message, rows_from as due_rows_from
 from harness.cycle_close import (
     EXIT_LOOP, EXIT_STEP_BUDGET, EXIT_TIME_LIMIT, harness_handoff, last_plain_reply,
     time_limit_summary,
@@ -453,6 +455,9 @@ from pydantic import BaseModel, Field
 TOOL_OUTPUT_LIMIT = 6000
 
 AGICTL_TOOL_TIMEOUT_SECONDS = 120
+# The resume frame is not started at the close of a cycle with less than this
+# left before its time limit; the next wake writes it (state_live_chat.md LCH-38).
+CLOSE_FRAME_MARGIN_SECONDS = 90
 UTILITY_TOOL_TIMEOUT_SECONDS = 900
 
 
@@ -1960,10 +1965,14 @@ def main():
     parser.add_argument("--inbox-file", default=None, help="Unread inbound digest for triage (optional; else built from DB)")
     parser.add_argument("--registry-file", default=None, help="Project/task registry for triage (optional; else built from DB)")
     parser.add_argument("--routing-file", default=None, help="Path to ephemeral model routing JSON from lifeline")
+    parser.add_argument("--resume-enabled", type=int, default=1, help="Rolling chat history of this agent: 1 on, 0 off (the thread is wiped at every wake)")
     parser.add_argument("--resume-max-messages", type=int, default=0, help="Verbatim messages a resumed cycle starts with; never more than the model window allows (0 = the window rule alone)")
     parser.add_argument("--skill-mode", default="hybrid", choices=["full", "lazy", "hybrid"], help="Skill injection mode: full (inject all), lazy (manifest only), hybrid (core injected + lazy manifest)")
     parser.add_argument("--deadline-epoch", type=float, default=None, help="Epoch seconds when Lifeline's timeout stops this run (time warnings at 10 and 5 minutes left)")
     parser.add_argument("--listen-minutes", type=int, default=0, help="Live Chat listening window granted by VersaVoice (0 = one-shot cycle)")
+    parser.add_argument("--listen-planned", type=int, default=0,
+                        help="Planned hours: the planned time as epoch seconds; the listening window opens "
+                             "without a message (0 = not a planned wake)")
     args = parser.parse_args()
     harness_started_epoch = time.time()
     global _HARNESS_DEADLINE_EPOCH, _HEARTBEAT
@@ -2586,6 +2595,58 @@ def main():
             agictl_call.run(["cycle", "frames", "roll", "--id", str(old.get("id"))], timeout=20)
         return len(extra)
 
+    def _thread_frames():
+        """Every frame of this thread, active and rolled, read now (not the hook's cached copy)."""
+        import json as _json
+        proc = agictl_call.run(
+            ["cycle", "frames", "list", "--thread", args.thread_id, "--harness"], timeout=20,
+        )
+        rows = _json.loads(proc.stdout or "[]")
+        return rows if isinstance(rows, list) else []
+
+    def _resume_tail():
+        """(window, ceiling, cap): the model window in tokens, the most messages it
+        allows at a resume, and the tail this agent resumes with (§1.8 rule 7)."""
+        window = args.num_ctx if args.num_ctx and args.num_ctx > 0 else 0
+        if window <= 0:
+            _, window = get_model_context(args.model or "")
+        return window, resume_message_cap(window), effective_resume_cap(args.resume_max_messages, window)
+
+    def _frame_at_close(agent, config):
+        """Write the resume frame now, at the close of the cycle, so the next wake
+        does not wait for it (§1.8 rule 8, state_live_chat.md LCH-38).
+
+        Summarizes what the next resume would cut. Nothing is cut here: the wake
+        cuts, and finds every message past its tail already in a frame. Returns
+        the number of messages summarized, 0 when the thread fits its tail.
+        """
+        from harness.compaction import frame_times, framed_ids, past_tail, split_verbatim
+        snapshot = agent.get_state(config)
+        current = snapshot.values.get("messages", []) if snapshot else []
+        if not current:
+            return 0
+        _, _, resume_cap = _resume_tail()
+        rows = _thread_frames()
+        span = past_tail(split_verbatim(current, framed_ids(rows)), resume_cap, _canonicalize_messages)
+        if not span:
+            return 0
+        start, end = frame_times(
+            span, _MSG_SEEN_AT, rows[-1].get("frame_end") if rows else None,
+            _CYCLE_STARTED_AT, _utc_now(),
+        )
+        stored = _store_frame(span, start, end)
+        if not (stored and stored.get("success")):
+            raise RuntimeError("no summary was stored")
+        rows.append({
+            "id": stored.get("id"), "status": "active", "summary": stored.get("summary"),
+            "message_ids": stored.get("message_ids"), "frame_start": start, "frame_end": end,
+        })
+        rolled = _roll_extra_frames(rows)
+        tlog(f"CLOSE FRAME: {len(span)} messages summarized as frame {stored.get('id')}"
+             + (f"; rolled {rolled} oldest frame(s) out of the payload" if rolled else "")
+             + " — the next wake starts without a summary")
+        return len(span)
+
     def pre_model_hook(state, for_model=None):
         """Trim messages to fit context window before LLM call.
         Returns llm_input_messages (not messages) to preserve full checkpoint history.
@@ -2821,13 +2882,9 @@ def main():
                 if not current:
                     tlog(f"CHECKPOINT: Resume with empty state (thread: {args.thread_id})")
                 else:
-                    window = args.num_ctx if args.num_ctx and args.num_ctx > 0 else 0
-                    if window <= 0:
-                        _, window = get_model_context(args.model or "")
                     # The stored Resume max messages, never more than the window
                     # allows (state_spawn_context.md §1.8 rule 7).
-                    resume_ceiling = resume_message_cap(window)
-                    resume_cap = effective_resume_cap(args.resume_max_messages, window)
+                    window, resume_ceiling, resume_cap = _resume_tail()
                     # A framed message is never sent again, so it leaves the
                     # checkpoint here and the resume tail is counted over the
                     # rest (state_spawn_context.md §1.8 rule 5). With frames the
@@ -2838,14 +2895,8 @@ def main():
                     _rows = []
                     unframed = current
                     try:
-                        import json as _json
                         from harness.compaction import framed_ids, split_verbatim
-                        _proc = agictl_call.run(
-                            ["cycle", "frames", "list", "--thread", args.thread_id, "--harness"],
-                            timeout=20,
-                        )
-                        _rows = _json.loads(_proc.stdout or "[]")
-                        _rows = _rows if isinstance(_rows, list) else []
+                        _rows = _thread_frames()
                         _has_frames = bool(_rows)
                         unframed = split_verbatim(current, framed_ids(_rows))
                         _framed = len(current) - len(unframed)
@@ -2856,13 +2907,14 @@ def main():
                         f"(stored max {args.resume_max_messages}; window {window} tokens "
                         f"allows {resume_ceiling}; {_framed} framed removed)"
                     )
-                    # Messages past the tail are summarized into a frame before
-                    # the cut (§1.8 rule 8). The provider's cache is cold at
-                    # resume, so the cut costs no cached input.
+                    # Messages past the tail are in a frame before the cut (§1.8
+                    # rule 8). The last cycle wrote it at its close (LCH-38), so
+                    # this is the fallback for a cycle that closed without one.
+                    # The provider's cache is cold at resume, so the cut costs no
+                    # cached input.
                     if len(unframed) > resume_cap:
-                        from harness.compaction import resume_frame_times, resume_span, utc_stamp
-                        _tail, _, _ = _canonicalize_messages(unframed, resume_cap, anchor_ai=True)
-                        _span = resume_span(unframed, _tail)
+                        from harness.compaction import past_tail, resume_frame_times, utc_stamp
+                        _span = past_tail(unframed, resume_cap, _canonicalize_messages)
                         _stored = None
                         if _span:
                             try:
@@ -3066,6 +3118,18 @@ def main():
     )
     midcycle_inbox.pu_ids = set(listen_pu_ids)
 
+    # Planned hours with nobody chatting: a task that comes due is handed over
+    # (state_live_chat.md P10 rule 9). Tasks due at the wake are in the prompt.
+    due_watch = DueWatch()
+
+    def _due_now() -> list | None:
+        """The agent's tasks that are due now, or None when they could not be read."""
+        try:
+            proc = agictl_call.run(["task", "due-now"], timeout=20)
+        except Exception:
+            return None
+        return due_rows_from(getattr(proc, "stdout", "") or "")
+
     # ── Live Chat listening window (state_live_chat.md §1.4) ──
     listening = ListeningWindow(
         args.listen_minutes, args.deadline_epoch, pu_ids=listen_pu_ids,
@@ -3082,6 +3146,22 @@ def main():
     _HEARTBEAT.beat()
     if listening.enabled and listening.note_rows(midcycle_inbox.unread_rows()):
         tlog(f"LISTEN: window open — a person woke this cycle ({listening.minutes} min idle)")
+    # Planned hours (state_live_chat.md P10 rule 8): the window is open from the
+    # start, with nobody awaited; the quiet time counts from the planned time.
+    if args.listen_planned > 0:
+        if listening.open_planned(args.listen_planned):
+            tlog(f"LISTEN: window open — planned hours ({listening.minutes} min after "
+                 f"{time.strftime('%H:%M', time.localtime(args.listen_planned))})")
+            # What is due now is in the prompt: only what comes due later is news.
+            _due_at_wake = _due_now()
+            if _due_at_wake is not None:
+                due_watch.news(_due_at_wake)
+        else:
+            tlog("LISTEN: planned hours, and no listening window granted — the cycle closes when its work is done")
+    # Reply first (state_live_chat.md LCH-39): the agent is reminded of a person
+    # who wrote and has had no message after 20 seconds of its work.
+    reply_first = ReplyFirst(pu_ids=listen_pu_ids, agent_ids=agent_ids_from_env())
+    reply_first.note_rows(midcycle_inbox.unread_rows())
 
     # ── Shutdown (state_host_services.md §1.4.1 rule 5) and update ──
     # The shutdown guard, or setup.sh's drain before an update
@@ -3119,6 +3199,36 @@ def main():
         if listening.should_wait():
             listening.begin_closing("sleep")
 
+    def _inject_due_tasks() -> bool:
+        """Planned hours, nobody chatting: hand over the tasks that came due since the last look."""
+        nonlocal input_messages
+        if not listening.unattended() or shutdown_told or sleep_told:
+            return False
+        if _in_call_turn() or _unresolved_tool_call_ids(messages):
+            return False
+        if not due_watch.time_to_look():
+            return False
+        rows = _due_now()
+        if rows is None:
+            return False
+        fresh = due_watch.news(rows)
+        if not fresh:
+            return False
+        flush_note = _flush_stream_messages_to_checkpoint(agent, config, messages)
+        if flush_note.startswith(("flush-failed", "skip-local-unresolved")):
+            due_watch.forget(fresh)
+            return False
+        handed = HumanMessage(content=due_message(fresh), id=str(uuid.uuid4()))
+        input_messages = [handed]
+        messages.append(handed)
+        tlog(f"[TASK DUE] {len(fresh)} task(s) came due in planned hours with nobody chatting — "
+             "handed to the agent: " + ", ".join(f"#{row.get('id')}" for row in fresh))
+        return True
+
+    def _inject_while_waiting() -> bool:
+        """What ends a wait with a new turn: mail, or a task that came due."""
+        return _inject_midcycle_mail() or _inject_due_tasks()
+
     def _inject_midcycle_mail() -> bool:
         """Fold unread mail that arrived after the wake prompt into this cycle.
 
@@ -3140,6 +3250,7 @@ def main():
             tlog("MID-CYCLE MAIL: skipping inject — checkpoint not safe")
             return False
         midcycle_inbox.commit(new_ids)
+        reply_first.note_rows(midcycle_inbox.last_rows)
         nonlocal turn_base, warned_80, warned_end_off
         was_open = listening.opened
         if listening.note_rows(midcycle_inbox.last_rows):
@@ -3254,6 +3365,15 @@ def main():
                                 repeats = repeat_guard.note(_called[0], _called[1], content)
                                 if repeats >= repeat_guard.notice_at:
                                     tlog(f"[LOOP] Same call and result {repeats} times: {last_tool_label}")
+                                # A message to a person, or their message marked processed,
+                                # ends that person's wait for a first reply (LCH-39).
+                                if _called[0] == "agictl_message":
+                                    _cmd = (_called[1] or {}).get("command")
+                                    _sent_to = message_send_target(_cmd)
+                                    if _sent_to and send_succeeded(content):
+                                        reply_first.note_send(_sent_to[0])
+                                    elif mark_processed_id(_cmd) and send_succeeded(content):
+                                        reply_first.note_processed(mark_processed_id(_cmd))
                                 # A send to a person that waits for the reply opens the
                                 # window once it went out (D21's exception, LCH-35).
                                 if _called[0] == "agictl_message" and listening.enabled:
@@ -3431,7 +3551,10 @@ def main():
                         on_sent = None  # runs once the message is in the conversation
                         gate_open = not pending_tool_calls and not _in_call_turn()
                         if not warning and gate_open:
-                            time_due = deadline_warnings.due(listening=listening.should_wait())
+                            # A window open for planned hours with nobody chatting is a working
+                            # cycle: the usual wrap-up message, not "keep chatting" (P10 rule 9).
+                            time_due = deadline_warnings.due(
+                                listening=listening.should_wait() and not listening.unattended())
                             if time_due:
                                 time_stage, warning = time_due
                                 warn_tag = "[DEADLINE]"
@@ -3445,6 +3568,13 @@ def main():
                             notice = repeat_guard.notice_due()
                             if notice:
                                 warning, warn_tag, on_sent = notice, "[LOOP]", repeat_guard.mark_noticed
+
+                        # Reply first: a person has waited 20 seconds of this agent's
+                        # work with no message (state_live_chat.md LCH-39).
+                        if not warning and gate_open and not shutdown_told and not sleep_told:
+                            _remind = reply_first.due()
+                            if _remind:
+                                warning, warn_tag, on_sent = _remind, "[REPLY FIRST]", reply_first.mark
 
                         # Check-in every 30 minutes (state_long_cycles.md §1.6). The line is
                         # always written; the message is held back while a person is chatting
@@ -3461,7 +3591,8 @@ def main():
                                 _left = deadline_warnings.time_left()
                                 _in_wrap_up = _left is not None and _left <= deadline_warnings.wrap_up_lead()
                                 tlog(f"[CHECK-IN] {_checkin_text}")  # shown in agitop's cycle log
-                                if not warning and not listening.should_wait() and not _in_wrap_up:
+                                _chatting = listening.should_wait() and not listening.unattended()
+                                if not warning and not _chatting and not _in_wrap_up:
                                     warning, warn_tag = checkin_message(checkin_minutes), "[CHECK-IN]"
 
                         # Shutdown comes before any other notice in this step.
@@ -3595,7 +3726,7 @@ def main():
                     step_clock.skip()  # waiting is not step time (§1.7 rule 1)
                     with _HEARTBEAT.holding("mail"):
                         close_reason = wait_for_mail(
-                            listening, _inject_midcycle_mail, tick=_CACHE_KEEPALIVE.tick,
+                            listening, _inject_while_waiting, tick=_CACHE_KEEPALIVE.tick,
                             signal=mail_signal.raised if mail_signal.path else None)
                     if close_reason == "mail":
                         continue
@@ -3679,6 +3810,23 @@ def main():
     # Viewed media are never saved (§1.15); this cleans a checkpoint written before that.
     if checkpointer:
         _trim_view_inject_payloads(agent, config)
+
+    # ── Resume frame at the close (state_spawn_context.md §1.8 rule 8, LCH-38) ──
+    # Only after an ordinary close: a cycle that was stopped, that crashed, or
+    # that closes for a shutdown or sleep leaves the frame to the next wake.
+    # The telemetry is already written, so nothing that Lifeline reads waits.
+    _near_limit = bool(args.deadline_epoch) and time.time() > float(args.deadline_epoch) - CLOSE_FRAME_MARGIN_SECONDS
+    if (
+        checkpointer and args.thread_id and args.resume_enabled
+        and not _harness_crashed
+        and not (budget_hard_stop or limit_stop or loop_stop or refusal_stop)
+        and not (shutdown_told or sleep_told)
+        and not _near_limit
+    ):
+        try:
+            _frame_at_close(agent, config)
+        except Exception as exc:
+            tlog(f"CLOSE FRAME: not written — {exc}. The next wake writes it")
 
     # ── Cleanup checkpointer connection ──
     if checkpointer and hasattr(checkpointer, 'conn'):

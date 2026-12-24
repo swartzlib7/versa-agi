@@ -8,7 +8,7 @@ title: Versa AGi Manual
 <p class="cover-motto">&#45; built to fulfill expectations &#45;</p>
 <h1 class="cover-title">Your agents.<br>Your machine.</h1>
 <p class="cover-sub">The manual for the Primary User: the person who owns the machine, sponsors the agents, and stays in charge.</p>
-<p class="cover-meta">Training and reference edition · Version 3.18.3 · December 2026</p>
+<p class="cover-meta">Training and reference edition · Version 3.19.0 · December 2026</p>
 </div>
 
 ## At a glance
@@ -202,7 +202,7 @@ Every install belongs to its Primary User's VersaVoice account. Agents share one
 
 ### Live Chat
 
-When you write to an agent in VersaVoice AI, it does not answer once and go back to sleep. After it replies, its cycle stays open, and your next messages are answered within seconds. When nobody has written for a while — 30 minutes on a new install, and you can change it under **Live Chat** — the agent writes its handoff and rests. Your next message wakes it again.
+When you write to an agent in VersaVoice AI, it does not answer once and go back to sleep. After it replies, its cycle stays open, and your next messages are answered within seconds. When what you asked takes more than a few seconds of work, the agent first sends a short line to say it has your message and what it is doing; the full answer follows. When nobody has written for a while — 30 minutes on a new install, and you can change it under **Live Chat** — the agent writes its handoff and rests. Your next message wakes it again.
 
 In a chat with an agent, the top line of the chat shows where it is, in one word after the agent's name. Hold the word, or point at it, to read the full sentence:
 
@@ -620,7 +620,11 @@ Click a row in **Agents** to open that agent. On **General**:
 - **Browser Automation** turns the headless web browser on or off for this agent.
 - **External Comms**, for a subagent, lets it message your contacts and invite people to connect. Off, the default, it messages only you. The Chief Orchestrator Agent always has it. You can also switch it in the VersaVoice app, in the agent's **Configuration**, or ask your Chief Orchestrator Agent to.
 
+- **Planned hours** are the days and the time at which the agent is awake and listening without a message from you. Type the days (`mon-fri`, `mon,wed,fri`, `weekdays`, `weekend` or `daily`) and one time on the 24-hour clock, in this computer's time (`07:00`). On those days the agent is woken 5 minutes before the time and its chat is open, so your first message is answered within seconds. The chat stays open for the chat listening time after the planned time (System Settings, **Live Chat**); with 30 minutes and 07:00 that is 06:55 to 07:30, and longer while you keep writing. **Greeting** On has the agent send you one short message that it is here; Off, it sends no greeting, and everything else stays the same. Leave days and time empty for no planned hours, which is how every agent starts. You can also ask your Chief Orchestrator Agent to set them, for itself or for a subagent.
+
 Choose **Save** to keep a change.
+
+Planned hours wake no agent while chat listening is Off, and none that is disabled, halted or paused. A computer that was off at the planned time wakes the agent when it is back within the chat listening time; after that the day is skipped. A planned wake is a full working cycle: the agent answers its messages and does the tasks that are due, as on any wake, and then stays in the chat. While nobody is chatting, a task that comes due is given to it at once and does not wait for the chat to close. Each planned day uses one cycle, also when nobody writes.
 
 <figure class="wide">
 <img src="assets/screens/agent-general.png" alt="An agent's General tab in agitop">
@@ -652,7 +656,7 @@ Agents come and go with your approval:
 
 Two tabs can delete one agent's history. A thread is the conversation an agent carries from cycle to cycle for one piece of work. A summary frame is the short summary it keeps of an older part of that conversation; the **Summary Frames** tab lists them.
 
-How much of the conversation an agent starts a cycle with is yours to set. **Resume Max Messages**, under the agent's **Technical Setup**, is the number of recent messages it starts with; the default is 50, and 0 lets the model's size decide. Anything older is written up as a summary frame when the cycle starts, and the agent carries its newest summaries in front of the recent messages. A smaller number costs less on every wake, because the whole conversation is billed at the full price once each time an agent wakes. The summaries are written by the **Compaction Model** (System Settings → General). Leave it blank and each agent's own model writes them; choose a small model there to keep that cheap.
+How much of the conversation an agent starts a cycle with is yours to set. **Resume Max Messages**, under the agent's **Technical Setup**, is the number of recent messages it starts with; the default is 50, and 0 lets the model's size decide. Anything older is written up as a summary frame when a cycle closes, and the agent carries its newest summaries in front of the recent messages. A smaller number costs less on every wake, because the whole conversation is billed at the full price once each time an agent wakes. The summaries are written by the **Compaction Model** (System Settings → General). Leave it blank and each agent's own model writes them; choose a small model there to keep that cheap.
 
 <table>
 <thead><tr><th>Tab</th><th>Button</th><th>Deletes</th><th>Keeps</th></tr></thead>
@@ -1031,5 +1035,5 @@ versa-agi-backup
 <p class="back-name">Versa AGi</p>
 <p class="back-tagline">Your agents. Your machine.</p>
 <p class="back-links">versa-agi.com · github.com/swartzlib7/versa-agi · business@versavoice.ai</p>
-<p class="back-fine">© 2026 Versa AGi. Patent pending. Features as of version 3.18.3, December 2026.</p>
+<p class="back-fine">© 2026 Versa AGi. Patent pending. Features as of version 3.19.0, December 2026.</p>
 </div>

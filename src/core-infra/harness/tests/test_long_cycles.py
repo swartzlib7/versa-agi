@@ -392,7 +392,10 @@ class TestHarnessWiring(unittest.TestCase):
     def test_check_in_line_is_written_even_when_the_message_is_held(self):
         block = self.src[self.src.index("checkin_minutes = checkins.due()"):]
         block = block[:block.index("if warning:")]
-        self.assertLess(block.index("_write_checkin_line("), block.index("if not warning and not listening.should_wait() and not _in_wrap_up"))
+        self.assertLess(block.index("_write_checkin_line("), block.index("if not warning and not _chatting and not _in_wrap_up"))
+        # Held only while a person is chatting: a window open for planned hours with
+        # nobody there is a working cycle (state_live_chat.md P10 rule 9).
+        self.assertIn("_chatting = listening.should_wait() and not listening.unattended()", block)
         self.assertLess(block.index("checkins.mark()"), block.index("_write_checkin_line("))
 
     def test_harness_close_ignores_the_listening_flag(self):

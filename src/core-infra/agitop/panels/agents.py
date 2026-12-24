@@ -1806,10 +1806,30 @@ class AgentEditModal(ModalScreen):
                         )
                     except Exception:
                         pass
-                    if all([
+                    # Planned hours (state_live_chat.md P10): days, time and greeting together.
+                    hours_problem = ""
+                    try:
+                        hours_days = root.query_one("#input-ready-days", Input).value
+                        hours_time = root.query_one("#input-ready-time", Input).value
+                        hours_greeting = root.query_one("#select-ready-greeting", Select).value
+                    except Exception:
+                        hours_days = None  # the row is not on this form
+                    if hours_days is not None:
+                        hours_problem = reader.set_planned_hours(
+                            self.agent_name, hours_days, hours_time, hours_greeting in (1, "1", True))
+                    ok_all = all([
                         ok_model, ok_ctx, ok_depth, ok_status, ok_inactive, ok_comms,
                         ok_anchor, ok_browser, ok_triage, ok_routing, ok_skill,
-                    ]):
+                    ])
+                    if hours_problem:
+                        app.notify(
+                            f"{hours_problem} The planned hours were not changed"
+                            + ("; the other settings were saved." if ok_all else "."),
+                            title="Planned hours", severity="error",
+                        )
+                    if ok_all and hours_problem:
+                        agents_panel.refresh_data()
+                    elif ok_all:
                         app.notify(f"Saved settings for {self.agent_name}", title="Agent Settings")
                         if new_model and new_model != self._original_model:
                             try:

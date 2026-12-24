@@ -123,7 +123,7 @@ class TestHarnessWiring(unittest.TestCase):
         self.assertIn('execution_traits, llm, agent_kwargs["tools"], last_request,', self.source)
         # The same wait also watches the mail signal file (state_realtime_link.md RL-07).
         self.assertIn("close_reason = wait_for_mail(\n"
-                      "                            listening, _inject_midcycle_mail, tick=_CACHE_KEEPALIVE.tick,\n"
+                      "                            listening, _inject_while_waiting, tick=_CACHE_KEEPALIVE.tick,\n"
                       "                            signal=mail_signal.raised if mail_signal.path else None)",
                       self.source)
         self.assertEqual(self.source.count("ping_in, ping_out, ping_read, ping_write = _keepalive_usage()"), 2)

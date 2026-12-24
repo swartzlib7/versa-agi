@@ -1860,6 +1860,36 @@ ${AGENT_LABEL} may pick one back up when the work is still needed. To restart on
     log "WARN: ${AGENT_NAME} — no DB at ${TASKS_DB}"
   fi
 
+  # Planned hours (state_live_chat.md P10, LCH-43): on a planned day, from 5
+  # minutes before the planned time, the agent is woken once and its chat
+  # window opens without a message. The command prints nothing when no wake is
+  # due, and stamps the day itself for an agent whose cycle ran through the
+  # planned time. The holds above (inactive, halted, circuit breaker, IDE mode)
+  # end the pass before this line.
+  PLANNED_EPOCH=""
+  PLANNED_TIME=""
+  PLANNED_GREETING=1
+  PLANNED_DAY=""
+  if [ "${IDE_GENERATE}" != "true" ]; then
+    if _planned=$(AGICTL_AGENTS_DB="${AGENTS_DB}" AGICTL_CYCLES_DB="${CYCLES_DB}" /usr/local/bin/agictl agent hours-due "${AGENT_NAME}" 2>&1); then
+      read -r PLANNED_EPOCH PLANNED_TIME PLANNED_GREETING PLANNED_DAY <<< "${_planned}" || true
+      case "${PLANNED_EPOCH}" in
+        ''|*[!0-9]*) PLANNED_EPOCH="" ;;
+      esac
+      if [ -n "${PLANNED_EPOCH}" ]; then
+        SHOULD_WAKE="true"
+        if [ -z "${WAKE_REASON}" ]; then
+          WAKE_REASON="planned hours (${PLANNED_TIME})"
+        else
+          WAKE_REASON="${WAKE_REASON} + planned hours (${PLANNED_TIME})"
+        fi
+        log "PLANNED: ${AGENT_NAME} — planned hours at ${PLANNED_TIME} are due"
+      fi
+    else
+      log "WARN: ${AGENT_NAME} — planned hours not read: $(printf '%s' "${_planned}" | tail -n 1 | cut -c1-200)"
+    fi
+  fi
+
   if [ "${IDE_GENERATE}" = "true" ]; then
     SHOULD_WAKE="true"
     WAKE_REASON="IDE seed generate"
@@ -2809,6 +2839,22 @@ ${HANDOFF_CONTEXT}"
 
 ${IDE_RESUME_CONTEXT}"
   fi
+  # Planned hours (state_live_chat.md P10 rule 7): why it woke, that the cycle's
+  # own work comes as in any cycle, and the greeting for this wake.
+  if [ -n "${PLANNED_EPOCH}" ]; then
+    if [ "${PLANNED_GREETING}" = "0" ]; then
+      _planned_greeting="Greeting: the Primary User asked for no greeting at a planned wake, so send none for this wake. That is about the greeting only: you still answer every message and send whatever your work calls for."
+    else
+      _planned_greeting="Greeting: send the Primary User one short message that you are here and ready (\`agictl message send\`), once, before your other work."
+    fi
+    WAKE_PROMPT="${WAKE_PROMPT}
+
+## ── PLANNED HOURS ──
+The Primary User set planned hours for you: you are to be awake and available from ${PLANNED_TIME}. That is one reason this cycle started.
+This is a full work cycle. Planned hours add to your work and replace none of it: answer the messages in your inbox, work the tasks that are due, and follow your duties and the task protocol, as in any cycle.
+${_planned_greeting}
+When that work is done, your chat stays open for the chat listening time. A message from a person reaches you at once and comes first. Other mail is handed to you as it arrives, and so is a task that comes due while nobody is chatting: handle each as in any cycle. When nobody writes, you are told when the chat closes; do not write to ask whether anyone is there, and send no second greeting."
+  fi
 
   # Spawn LangChain harness as the agent's OS user.
   # Source .env for provider credentials (CRON doesn't load .bashrc).
@@ -3137,6 +3183,10 @@ ${IDE_RESUME_CONTEXT}"
   # Detect resume: check if checkpoints.db has state for this thread
   CHECKPOINT_DB="${AGENT_STATE_DIR}/cycles/checkpoints.db"
   RESUME_FLAG=""
+  # The harness writes the resume frame at the close of a cycle only for an
+  # agent whose rolling chat history is on (state_spawn_context.md §1.8 rule 8).
+  RESUME_ON=1
+  [ "${AGENT_RESUME_ENABLED}" = "0" ] && RESUME_ON=0
   if [ "${AGENT_RESUME_ENABLED}" != "0" ] && [ -f "${CHECKPOINT_DB}" ]; then
     # Read as the agent user: watchdog cannot read a WAL database nobody has
     # open, so this count came back 0 and the log line below was missing on
@@ -3362,9 +3412,20 @@ ${IDE_RESUME_CONTEXT}"
   elif [ "${LISTEN_SETTING}" -gt 0 ] && [ "${ACTIVITY_WAKE}" = "messages" ]; then
     log "LISTEN: ${AGENT_NAME} — no listening window (setting ${LISTEN_SETTING} min; not granted)"
   fi
+  # Planned hours: the day is handled once its cycle is started, so a cycle
+  # that ends early is not started again for the same day.
+  if [ -n "${PLANNED_EPOCH}" ] && [ -n "${PLANNED_DAY}" ]; then
+    AGICTL_AGENTS_DB="${AGENTS_DB}" /usr/local/bin/agictl agent hours-due "${AGENT_NAME}" --mark "${PLANNED_DAY}" >/dev/null 2>&1 \
+      || log "WARN: ${AGENT_NAME} — planned hours day ${PLANNED_DAY} not stored as handled"
+    if [ "${LISTEN_MINUTES}" -gt 0 ]; then
+      log "PLANNED: ${AGENT_NAME} — chat window opens for planned hours at ${PLANNED_TIME} (${LISTEN_MINUTES} min)"
+    else
+      log "PLANNED: ${AGENT_NAME} — woken for planned hours at ${PLANNED_TIME}; no listening window granted, so the cycle closes when its work is done"
+    fi
+  fi
   sudo -u "${AGENT_USER}" \
     timeout "${TIMEOUT_DURATION}" \
-      bash -c "source '${ENV_SCRIPT}' && cd '${AGENT_PATH}' && PYTHONUNBUFFERED=1 PYTHONPATH='/usr/local/lib/versa-agi' /usr/local/lib/versa-agi/venv/bin/python -m harness.agent_harness --agent '${AGENT_NAME}' --system-file '${SYSTEM_FILE}' --wake-file '${WAKE_FILE}' --model '${AGENT_MODEL}' --max-steps '${AGENT_MAX_TURNS:-50}' --tool-budget '${AGENT_TOOL_BUDGET:-6000}' --num-ctx '${AGENT_NUM_CTX:-0}' --deadline-epoch '${DEADLINE_EPOCH}' --listen-minutes '${LISTEN_MINUTES:-0}' --thread-id '${THREAD_ID}' --tasks-file '${TASKS_FILE}' --convo-file '${CONVO_FILE}' --games-file '${GAMES_FILE}' --resume-max-messages '${AGENT_RESUME_MAX_MSGS:-0}' --skill-mode '${AGENT_SKILL_MODE:-hybrid}' ${RESUME_FLAG} ${TRIAGE_ARGS} ${MODEL_PARAM_ARGS} ${ROUTING_ARGS} > '${RESULT_FILE}' 2>&1"
+      bash -c "source '${ENV_SCRIPT}' && cd '${AGENT_PATH}' && PYTHONUNBUFFERED=1 PYTHONPATH='/usr/local/lib/versa-agi' /usr/local/lib/versa-agi/venv/bin/python -m harness.agent_harness --agent '${AGENT_NAME}' --system-file '${SYSTEM_FILE}' --wake-file '${WAKE_FILE}' --model '${AGENT_MODEL}' --max-steps '${AGENT_MAX_TURNS:-50}' --tool-budget '${AGENT_TOOL_BUDGET:-6000}' --num-ctx '${AGENT_NUM_CTX:-0}' --deadline-epoch '${DEADLINE_EPOCH}' --listen-minutes '${LISTEN_MINUTES:-0}' --listen-planned '${PLANNED_EPOCH:-0}' --thread-id '${THREAD_ID}' --tasks-file '${TASKS_FILE}' --convo-file '${CONVO_FILE}' --games-file '${GAMES_FILE}' --resume-enabled '${RESUME_ON}' --resume-max-messages '${AGENT_RESUME_MAX_MSGS:-0}' --skill-mode '${AGENT_SKILL_MODE:-hybrid}' ${RESUME_FLAG} ${TRIAGE_ARGS} ${MODEL_PARAM_ARGS} ${ROUTING_ARGS} > '${RESULT_FILE}' 2>&1"
   EXIT_CODE=$?
   # NOTE: Do NOT re-enable set -e here. The subshell runs with set +e
   # (line 631) intentionally — post-spawn commands like kill/wait may fail

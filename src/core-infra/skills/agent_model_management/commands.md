@@ -101,7 +101,7 @@ agictl model registry list
 - `model hf inspect` says what a Hugging Face source is and whether it can run here. It downloads nothing.
 - `model registry add <name> --repo <repo> --file <file.gguf> --size <bytes>`, `registry update <name>` and `registry remove <name>` keep the list of download sources. They download nothing.
 - Downloading, removing or switching a local model changes the machine (`model add`, `model remove`, `model activate`, `model sycl import`, `model sycl remove`, `model media import`). These need root. The Primary User does them in agitop (Model Manager). You run one only when they asked for it and Autonomous Mode has given you `sudo`.
-- Local image and video bundles: `agictl model media recipes`, `agictl model media runtime`, `agictl model media usage <name>`. How to use one: `local_media`.
+- Local image and video bundles: `agictl model media installed` (what is on this machine, and each model's part of the skill), `agictl model media recipes`, `agictl model media runtime`, `agictl model media usage <name>`. How to use one: `local_media`.
 
 ## After a change
 

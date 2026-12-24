@@ -6,6 +6,18 @@ All notable changes to this project are documented here. This changelog follows 
 
 From 3.5.24 on, each heading is the Versa AGi product version, the same number `agictl --version` and the installer show. Entries up to 0.15.0 used a separate milestone number.
 
+## [3.19.0] — 2026-12-23
+
+### Added
+
+- **Planned hours: an agent that is awake when you start.** Give an agent days of the week and one time of day, for example Monday to Friday at 07:00. On those days the system wakes it 5 minutes before and opens its chat with no message needed, so your first message is answered within seconds. The chat stays open for the chat listening time after the planned time. With the greeting on, the agent sends you one short message that it is here. Set it in agitop (the agent's window, **General**, **Planned hours**) or ask your Chief Orchestrator Agent (`agictl agent set-hours <agent> --days mon-fri --time 07:00`; `--off` ends them). A planned wake is a full working cycle: the agent answers its messages and does its due tasks as on any wake, and a task that comes due while it waits with nobody chatting is given to it at once. No agent has planned hours until you set them. They wake no agent while chat listening is Off.
+
+### Changed
+
+- **Each local media model has its own guidance again.** An agent that makes a picture or a film with a model on your machine first asks which models are installed there (`agictl model media installed`) and reads the part written for the one it will use: what the model is good at, how to brief it, its sizes and its licence. Qwen-Image-2512, FLUX.1-dev and LTX-2.5 Distilled each ship with their part; the steps all models share stay in one skill. A model is named to an agent only where it is installed.
+- **An agent that wakes for your message answers sooner.** The summary of older conversation is now written when a cycle closes. Before, it was written when the next cycle started, and every wake waited for it, about 30 seconds, before the agent took its first step. A wake writes the summary itself only when the cycle before it ended without one, for example after a crash or a power loss.
+- **Reply first is kept by the system.** An agent has always been told to answer a person before it starts the work. When a person has waited about 20 seconds of the agent's work with no message, the agent is now reminded once to send a short line: that it has the message and what it is doing. An answer that is ready sooner goes out as it is. The agents' instructions name a question that has to be looked up, beside a request for work.
+
 ## [3.18.3] — 2026-12-23
 
 ### Changed

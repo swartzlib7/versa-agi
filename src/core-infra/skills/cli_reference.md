@@ -24,7 +24,7 @@
 | `browser` | `browser_automation` |
 | `knowledge` | `knowledge_search` |
 | `organization` | `organization` |
-| `system live-chat`, `agent set-timeout` | `versa_agi_operations_guide` |
+| `system live-chat`, `agent set-timeout`, `agent set-hours` | `versa_agi_operations_guide` |
 | `system config`, `system sync-instance`, `system sync-profiles`, `system vacuum`, `system lifeline`, `system workspace-link`, `agent ide` | `cli_reference/system` |
 
 In an IDE session there is no `agictl_load_skill`: read the file (`cat .agent/skills/<name>.md`, or `cat .agent/skills/<skill>/<file>.md` for a part).

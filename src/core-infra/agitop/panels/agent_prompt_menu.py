@@ -270,6 +270,59 @@ class AgentPromptMenu(ModalScreen):
                                         f"{_ba_label} Browser Automation",
                                         variant=_ba_variant, id="btn-agent-browser-toggle",
                                     )
+                            # Planned hours (state_live_chat.md P10): days, time and greeting.
+                            if self.agent_name != agent_paths.SYSTEM_ROW:
+                                import planned_hours
+                                _hours_note = (
+                                    "[dim]The agent is woken 5 minutes before the time and its chat stays "
+                                    "open for the chat listening time. Leave days and time empty for none.[/]"
+                                )
+                                try:
+                                    from agitop.panels.system_settings_modal import _live_chat_minutes
+                                    if _live_chat_minutes() <= 0:
+                                        _hours_note = (
+                                            "[yellow]Live Chat is off, so planned hours do not wake the agent. "
+                                            "Set Chat listening in System Settings.[/]"
+                                        )
+                                except Exception:
+                                    pass
+                                with Horizontal(classes="setup-form-row"):
+                                    with Vertical(classes="setup-form-col"):
+                                        yield Static("[cyan]Planned hours: days[/] — awake and listening on these days")
+                                        yield Input(
+                                            value=planned_hours.entry_days(
+                                                planned_hours.stored_days(agent.get("ready_days"))),
+                                            placeholder="e.g. mon-fri, or mon,wed,fri (empty = none)",
+                                            id="input-ready-days",
+                                        )
+                                        yield Static(
+                                            "[dim]A run of days with a dash: mon-fri. Single days with "
+                                            "commas: mon,wed,fri. Or one word: weekdays, weekend, daily.[/]",
+                                            id="planned-hours-days-tip",
+                                        )
+                                    with Vertical(classes="setup-form-col"):
+                                        yield Static("[cyan]Planned hours: time[/] — this computer's time, 24-hour clock")
+                                        yield Input(
+                                            value=agent.get("ready_time") or "",
+                                            placeholder="e.g. 07:00", id="input-ready-time",
+                                        )
+                                        yield Static(
+                                            "[dim]Hours and minutes with a colon: 07:00 or 17:30. One time for all the days.[/]",
+                                            id="planned-hours-time-tip",
+                                        )
+                                with Horizontal(classes="setup-form-row"):
+                                    with Vertical(classes="setup-form-col"):
+                                        yield Static(
+                                            "[cyan]Planned hours: greeting[/] — one short message to the "
+                                            "Primary User when the agent is awake"
+                                        )
+                                        yield Select(
+                                            [("On", 1), ("Off", 0)],
+                                            value=0 if agent.get("ready_greeting") == 0 else 1,
+                                            id="select-ready-greeting", allow_blank=False,
+                                        )
+                                    with Vertical(classes="setup-form-col"):
+                                        yield Static(_hours_note, id="planned-hours-note")
                         with Horizontal(classes="agent-tab-actions"):
                             yield Button(
                                 "Save", variant="success", id="btn-agent-general-save",
