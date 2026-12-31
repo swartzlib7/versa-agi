@@ -499,6 +499,26 @@ VERSAVOICE_DELEGATING = (
     "When it gives a result to tell them, tell them now, in your own words."
 )
 
+# The card's {ENDING}: how a call ends. On GPT-Live the voice says goodbye and then hands the
+# end over. On VersaVoice AI's voice the function's result always brings one more spoken
+# turn, so the function comes first and the goodbye after it; and the voice does not judge
+# by itself that a call is over (§3.17, LVC-112).
+CARD_ENDING = (
+    "Ending the call: when the reason for the call is handled and they have nothing else, or "
+    'they say goodbye, say a short goodbye and then delegate "end the call" to the backend. '
+    "Only the backend can hang up; never say you will hang up without delegating it."
+)
+VERSAVOICE_CARD_ENDING = (
+    f"Ending the call: only the backend can hang up, and it does so when you call {ASK_COA} "
+    'with the request "end the call". Call it when they say goodbye, or say that they are done '
+    "or have nothing else. Call it first: no goodbye before it, and say nothing while it works. "
+    "Its result tells you to say goodbye: say one short goodbye then, and nothing after it. You "
+    "do not decide that a call is over. When what they wanted is handled, you may ask once "
+    "whether there is anything else, and then you listen. Never say that the call is ending, "
+    "that you are signing off or that you are wrapping up, unless that result has just told "
+    "you so."
+)
+
 # Gemini Live says nothing until it is given a turn: the call's opening is asked for, as the
 # first thing the phone hands the voice (§3.17, LVC-82).
 VERSAVOICE_OPENING = (
@@ -527,15 +547,17 @@ OPENING_FROM_APP = (
     "sentence long. Then ask what they need, and listen."
 )
 # The voice is told that the call closes, so it ends with a goodbye and starts nothing new
-# (§3.17, LVC-83).
+# (§3.17, LVC-83). After closing words it does not check that they answered what was needed,
+# and after a goodbye it does not ask whether there is anything else (LVC-112).
 ENDING_NOTE = "COA is ending the call now."
 VERSAVOICE_ENDING_AFTER_WORDS = (
-    "The call closes as soon as you have said this. End with a short goodbye. Ask nothing and "
-    "start nothing new."
+    "These are COA's closing words: the call closes as soon as you have said them. Say them, "
+    "end with a short goodbye, and stop. Do not check whether this answers what they needed, "
+    "ask nothing, and start nothing new."
 )
 VERSAVOICE_ENDING_NOW = (
-    f"{ENDING_NOTE} If you have not said goodbye yet, say one short goodbye. Ask nothing and "
-    "start nothing new."
+    f"{ENDING_NOTE} Say one short goodbye, unless you have just said one. Then stop: ask "
+    "nothing, start nothing new, and do not ask whether there is anything else."
 )
 
 
@@ -588,6 +610,7 @@ def voice_instructions(agent_label: str, pu_name: str, reason: str, *,
         "{STYLE_NOTES}": f" {who}'s preferences: {style_notes}" if style_notes else "",
         "{LANGUAGE_RULE}": language_rule(language),
         "{BACKEND}": backend or DEFAULT_BACKEND,
+        "{ENDING}": VERSAVOICE_CARD_ENDING if route == VERSAVOICE_ROUTE else CARD_ENDING,
         "{DELEGATING}": f"\n\n{VERSAVOICE_DELEGATING}" if route == VERSAVOICE_ROUTE else "",
     }
     for key, value in values.items():

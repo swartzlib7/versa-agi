@@ -544,8 +544,44 @@ class TestTheOpenAiRouteStaysAsItIs(_Call):
         self.assertNotIn(lc.COA_MARK, shipped)
         self.assertNotRegex(shipped, r"\{[A-Z_]+\}")
         on_versavoice = lc.voice_instructions("Nova", "Jo", "x", route=lc.VERSAVOICE_ROUTE)
-        self.assertEqual(on_versavoice.replace(f"\n\n{lc.VERSAVOICE_DELEGATING}", ""), shipped)
+        # The two cards differ in how a call ends and in how a request is handed over, and
+        # in nothing else.
+        self.assertEqual(on_versavoice.replace(f"\n\n{lc.VERSAVOICE_DELEGATING}", "")
+                         .replace(lc.VERSAVOICE_CARD_ENDING, lc.CARD_ENDING), shipped)
         self.assertNotRegex(on_versavoice, r"\{[A-Z_]+\}")
+
+    def test_the_card_for_openai_ends_a_call_as_it_always_did(self):
+        # Written out here, not taken from the code: not one letter of it changes (LVC-112).
+        shipped = lc.voice_instructions("Nova", "Jo", "x")
+        self.assertIn(
+            "\nEnding the call: when the reason for the call is handled and they have nothing "
+            'else, or they say goodbye, say a short goodbye and then delegate "end the call" to '
+            "the backend. Only the backend can hang up; never say you will hang up without "
+            "delegating it.\n\nApprovals cannot be given by voice.", shipped)
+        self.assertEqual(shipped.count("Ending the call:"), 1)
+
+    def test_on_versavoice_the_function_comes_before_the_goodbye(self):
+        # The voice said a call was ending and handed nothing over, said goodbye twice, and
+        # asked "anything else?" after a goodbye (met by the Primary User 2026-12-31, LVC-112).
+        card = lc.voice_instructions("Nova", "Jo", "x", route=lc.VERSAVOICE_ROUTE)
+        self.assertEqual(card.count("Ending the call:"), 1)
+        self.assertNotIn("say a short goodbye and then delegate", card)
+        self.assertNotIn("when the reason for the call is handled and they have nothing else",
+                         card)
+        self.assertIn('you call ask_coa with the request "end the call"', card)
+        self.assertIn("Call it first: no goodbye before it, and say nothing while it works.",
+                      card)
+        self.assertIn("You do not decide that a call is over.", card)
+        self.assertIn("Never say that the call is ending", card)
+        # The paragraph on the function follows it, as before.
+        self.assertIn(f"{lc.VERSAVOICE_CARD_ENDING}\n\n{lc.VERSAVOICE_DELEGATING}", card)
+
+    def test_the_closing_notes_stop_the_voice_after_its_goodbye(self):
+        self.assertTrue(lc.VERSAVOICE_ENDING_NOW.startswith(lc.ENDING_NOTE))
+        self.assertIn("do not ask whether there is anything else", lc.VERSAVOICE_ENDING_NOW)
+        self.assertIn("These are COA's closing words", lc.VERSAVOICE_ENDING_AFTER_WORDS)
+        self.assertIn("Do not check whether this answers what they needed",
+                      lc.VERSAVOICE_ENDING_AFTER_WORDS)
 
     def test_a_request_message_with_no_wording_is_todays(self):
         segments = [{"speaker": "pu", "text": "Check task 12.", "start_ms": None, "end_ms": None}]
@@ -1022,7 +1058,7 @@ class TestEndingTheCall(_Call):
         ended = rt.next_injection("END CALL")
         self.assertEqual(vv.kinds(), ["function_result", "end"])
         self.assertEqual(vv.results()[0]["result"], {"guidance": lc.VERSAVOICE_ENDING_NOW})
-        self.assertIn("If you have not said goodbye yet, say one short goodbye",
+        self.assertIn("Say one short goodbye, unless you have just said one",
                       lc.VERSAVOICE_ENDING_NOW)
         self.assertIn("You: I am dropping the call now. Talk soon, Jo.", ended)
         # The goodbye was waited for: the hang-up did not come while it was being said.

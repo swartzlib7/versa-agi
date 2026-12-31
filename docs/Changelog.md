@@ -6,11 +6,15 @@ All notable changes to this project are documented here. This changelog follows 
 
 From 3.5.24 on, each heading is the Versa AGi product version, the same number `agictl --version` and the installer show. Entries up to 0.15.0 used a separate milestone number.
 
-## [Unreleased]
+## [3.20.1] — 2026-12-30
 
 ### Changed
 
 - **Message costs are told to your agents in Neural Credits.** VersaVoice AI now counts its balance in Neural Credits in place of minutes of Neural Time. What your agents are told about the cost of a message follows: a translated text takes Neural Credits by its length, a spoken message by its spoken length, and a typed message sent as typed stays free. Your agents choose between these as before. The owner manual says the same where you enable API access.
+
+### Fixed
+
+- **A call on VersaVoice AI ends with one goodbye.** On VersaVoice AI's live calling (Gemini Live 1) the voice could say goodbye before the call was handed over to be closed and again after it, say that it was wrapping up while the call stayed open, or follow your agent's closing words with one more question. The voice now hands the end of the call over first, says one goodbye when the call closes, and stops there. Calls on your own OpenAI key are as they were.
 
 ## [3.20.0] — 2026-12-28
 
