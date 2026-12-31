@@ -110,6 +110,16 @@ class TheFingerprint(unittest.TestCase):
             (_system(settings=dict(settings, **{"live_chat.idle_minutes": 30})), _agents()),
             (_system(settings=dict(settings, **{"versavoice.sync_interval": "6hr"})), _agents()),
             (_system(liveCallBlocked="no call model set"), _agents()),
+            # What calls run on: the choice, and what each of the two can do here.
+            (_system(settings=dict(settings, **{"live_call.voice_route": "openai"})), _agents()),
+            (_system(liveCallVoice={"route": "versavoice", "routes": {
+                "versavoice": {"usable": True, "reason": ""}, "openai": {"usable": True, "reason": ""}}}), _agents()),
+            (_system(liveCallVoice={"route": "versavoice", "routes": {
+                "versavoice": {"usable": True, "reason": ""}, "openai": {"usable": False, "reason": "no_key"}}}),
+             _agents()),
+            (_system(liveCallVoice={"route": "openai", "routes": {
+                "versavoice": {"usable": False, "reason": "not_offered"}, "openai": {"usable": True, "reason": ""}}}),
+             _agents()),
             (_system(version="3.14.5"), _agents()),
             (_system(), _agents(inactive=True)),
             (_system(), _agents(status="circuit_breaker")),
@@ -185,11 +195,17 @@ class TheCommand(unittest.TestCase):
         self.api = []
         self.payload = {"system": _system(), "agents": _agents(), "coaAutonomous": False}
         self.put_ok = True
+        self.put_more = {}
+        # VersaVoice AI's answer on its live calling, as the machine keeps it.
+        self.offer = os.path.join(self.folder.name, "offer")
+        kept = patch.dict(os.environ, {"AGICTL_VV_VOICE_OFFER": self.offer})
+        kept.start()
+        self.addCleanup(kept.stop)
 
     def _api(self, path, token, method="GET", body=None, **kw):
         self.api.append((method, path))
         if method == "PUT":
-            return {"success": self.put_ok, "counts": {}}
+            return {"success": self.put_ok, "counts": {}, **self.put_more}
         return {"decisions": []}
 
     def _invoke(self, *args, interval="1hr", token="tok", now_state=None):
@@ -242,6 +258,33 @@ class TheCommand(unittest.TestCase):
         _, out = self._invoke("--if-changed")
         self.assertEqual(out, {"success": True, "changed": False})
         self.assertEqual(self.api, [])
+
+    def test_every_sync_keeps_versavoice_ais_answer_on_its_live_calling(self):
+        import live_call_config as lcc
+        self.put_more = {"liveCallVoice": {"offered": True, "reason": "", "thinkingLevels": ["low", "medium"],
+                                           "model": "gemini-live-1", "modelName": "Gemini Live 1"}}
+        code, _ = self._invoke()
+        self.assertEqual(code, 0)
+        kept = lcc.read_voice_offer(self.offer)
+        self.assertEqual((kept.offered, kept.model_name, kept.thinking_levels),
+                         (True, "Gemini Live 1", ("low", "medium")))
+        self.put_more = {"liveCallVoice": {"offered": False, "reason": "not_open"}}
+        self._invoke()
+        self.assertIs(lcc.read_voice_offer(self.offer).offered, False)
+
+    def test_a_versavoice_api_that_says_nothing_about_it_leaves_what_is_kept(self):
+        import live_call_config as lcc
+        self._invoke()
+        self.assertFalse(os.path.exists(self.offer))
+        lcc.write_voice_offer({"offered": True, "reason": ""}, self.offer)
+        self._invoke()
+        self.assertIs(lcc.read_voice_offer(self.offer).offered, True)
+
+    def test_a_sync_that_failed_keeps_nothing(self):
+        self.put_ok = False
+        self.put_more = {"liveCallVoice": {"offered": True, "reason": ""}}
+        self._invoke()
+        self.assertFalse(os.path.exists(self.offer))
 
     def test_a_failed_send_is_tried_again_after_five_minutes_not_every_minute(self):
         self.put_ok = False

@@ -8,7 +8,7 @@ title: Versa AGi Manual
 <p class="cover-motto">&#45; built to fulfill expectations &#45;</p>
 <h1 class="cover-title">Your agents.<br>Your machine.</h1>
 <p class="cover-sub">The manual for the Primary User: the person who owns the machine, sponsors the agents, and stays in charge.</p>
-<p class="cover-meta">Training and reference edition · Version 3.19.0 · December 2026</p>
+<p class="cover-meta">Training and reference edition · Version 3.20.0 · December 2026</p>
 </div>
 
 ## At a glance
@@ -218,8 +218,8 @@ In a chat with an agent, the top line of the chat shows where it is, in one word
 
 - **You come first.** If the agent is chatting with someone else when you write, it tells them it will be right back, answers you, then returns to them.
 - **More than one person.** Several people can chat with the same agent at once. Each sees the status in their own chat with the agent. You can ask the agent to bring someone in; their replies reach the same session. The agent keeps each conversation separate and shares one person's matters with another only when that serves your purpose.
-- **Tasks wait.** Tasks that fall due during a chat wait until it ends. The agent is woken for them afterwards.
-- **The time limit still holds.** Every cycle has a time limit (Part 5). At about 15 minutes left the agent is told to keep chatting; at about 8 minutes left the chat closes and the agent hands off. A slow model reaches both points earlier. Your next message starts a new cycle. For a longer chat, raise the agent's time limit (Part 5), or ask your Chief Orchestrator Agent to raise it; a chat still closes after the listening time with no new message.
+- **Tasks do not wait.** A task that falls due during a chat is handed to the agent between its replies. The agent does it without announcing it in the chat and without reporting the outcome there. You hear of it only when the task is something to tell you, such as a reminder, or when it keeps you waiting: your next message still reaches the agent while it works, and it then answers you first, or tells you in one line that it will be right back.
+- **A chat in use is not cut by the time limit.** Every cycle has a time limit (Part 5). Each message you send, and each call, starts its count again, so the limit is not reached while you keep talking with the agent. The agent's own messages do not start it again. One cycle is never longer than 4 hours: at about 15 minutes before that the agent is told to keep chatting, and at about 8 minutes before it the chat closes and the agent hands off. A slow model reaches both points earlier. Your next message starts a new cycle with the conversation carried over. A chat still closes after the listening time with no new message.
 - **Twenty at a time.** At most 20 of your agents listen at once (5 on a machine where the link to VersaVoice AI is down or switched off). Any others answer once per cycle, as before.
 - **Live Link: no waiting for the next fetch.** This is optional. Setup asks **Enable Live Link?** and offers Yes on a new install; in agitop it has its own tab, **Settings → Live Link**. With it on, your machine keeps one outbound request open to VersaVoice AI and is told the moment an agent has a new message. A resting agent starts waking at once, and an agent that is here reads your message at once. Your machine still accepts no connection from outside. If that link is down, messages arrive by the regular fetch: up to a minute for a resting agent, up to 10 seconds in a chat. agitop shows the link on its **LINK** line under System: up, down with the reason, or off.
 
@@ -246,7 +246,7 @@ Your Chief Orchestrator Agent can call you in the VersaVoice app when talking se
 <li>If you do not join in time, the agent sends a chat message instead.</li>
 </ol>
 
-A call lasts at most the length you set: 5, 10, 15, 25, 45, or 60 minutes (a 60-minute call closes just under the hour). On a call longer than 5 minutes, the voice tells you when about five minutes are left, then carries on; near the end it wraps up. A call placed late in an agent's work cycle is limited to the time left before that cycle's time limit (less a 3-minute margin); with under 5 minutes left the agent offers to call after its next wake instead.
+A call lasts at most the length you set: 5, 10, 15, 25, 45, or 60 minutes (a 60-minute call closes just under the hour). On a call longer than 5 minutes, the voice tells you when about five minutes are left, then carries on; near the end it wraps up. A call starts the cycle's time limit again, so a call gets its full length. Only near the longest cycle, 4 hours, is a call limited to the time left (less a 3-minute margin); with under 5 minutes left the agent offers to call after its next wake instead.
 
 On a call you can ask for anything your agent can do by chat: look something up on the web, answer from the documents you gave it, look at a picture or a screenshot and talk it through with you, check or change your tasks, send a message. For pictures the call model must be one that takes pictures; if it is not, the agent says so and can look after the call. The voice hands those to the agent and does not answer them from its own knowledge. Ask "what did you change?" at any point and it can tell you what the agent did for each request.
 
@@ -440,6 +440,10 @@ The full comparison is at versavoice.ai/versa-agi-comparison.html.
 
 ## How do I get started? {#part-4 data-part="4"}
 
+<div class="callout">
+<p><strong>Who installs Versa AGi.</strong> The person or team that sets up the computer the agents live on: you, for your own system, or the team that runs it for a business. If your business gave you a seat, you install nothing from this part. All you need is the VersaVoice AI app, on your phone or in a browser at <a href="https://versavoice.app">versavoice.app</a>. Your business's team sets up Versa AGi and the agents you work with.</p>
+</div>
+
 ### Before you install: your VersaVoice token
 
 Versa AGi runs under your VersaVoice AI account. All your agents share your API token, so have it ready.
@@ -447,7 +451,7 @@ Versa AGi runs under your VersaVoice AI account. All your agents share your API 
 <ol class="day">
 <li>Install VersaVoice AI and sign in. See the VersaVoice AI manual if you are new.</li>
 <li>Open the <strong>Versa AGi</strong> tab → <strong>Setup</strong> and turn on <strong>Enable</strong>.</li>
-<li>Read <strong>Enable API Access</strong> and accept it. Messages through the API use your Neural Time, and you are responsible for what your token does.</li>
+<li>Read <strong>Enable API Access</strong> and accept it. Messages through the API take Neural Credits from your balance, and you are responsible for what your token does.</li>
 <li>Tap <strong>Generate Token</strong>, then <strong>Copy Token</strong>, and keep it somewhere safe. It is shown only once. <strong>Status</strong> then reads <strong>Active</strong>.</li>
 </ol>
 
@@ -631,7 +635,7 @@ Planned hours wake no agent while chat listening is Off, and none that is disabl
 <figcaption>The Chief Orchestrator Agent's window. The tabs along the top hold its logs, prompt, and pairing.</figcaption>
 </figure>
 
-On **Technical**, **Time limit** is the longest one cycle may run: 30 to 240 minutes, 90 by default on a new installation (agents made before 3.9.0 keep the limit they have). Other values are refused. You can also ask your Chief Orchestrator Agent to change it, for itself or for a subagent; the new limit holds from that agent's next cycle. An update moves any older value outside the range to the nearest end of it.
+On **Technical**, **Time limit** is the longest one cycle may run: 30 to 240 minutes, 90 by default on a new installation (agents made before 3.9.0 keep the limit they have). Other values are refused. A message or a call from a person starts the count again, up to 4 hours for one cycle (Part 2, Live Chat). You can also ask your Chief Orchestrator Agent to change it, for itself or for a subagent; the new limit holds from that agent's next cycle. An update moves any older value outside the range to the nearest end of it.
 
 - **Before the limit.** The agent is told to wrap up at 15 minutes left, and to close at 8 minutes left. A slow model is told earlier.
 - **At the limit.** If the agent has not closed its cycle, the system closes it and writes a short summary and a handoff. The agent's next cycle starts on the scheduler's next pass and carries on in the same conversation.
@@ -768,7 +772,7 @@ The voice runs on GPT-Live, so Live Call needs an OpenAI key and a call model. U
 <figcaption>Settings → Live Call.</figcaption>
 </figure>
 
-**Live Chat** holds one setting, **Chat listening (minutes)**: how long an agent stays in a chat after the last message. Off, 5, 10, 15, 30, or 45; 30 on a new install. Off means the agent answers once per cycle, as before. Only you can change it. While a chat is open the agent's due tasks wait and other agents are answered after you, which is why a quiet chat closes after this time and does not wait for the time limit.
+**Live Chat** holds one setting, **Chat listening (minutes)**: how long an agent stays in a chat after the last message. Off, 5, 10, 15, 30, or 45; 30 on a new install. Off means the agent answers once per cycle, as before. Only you can change it. While a chat is open, other agents are answered after you, and a task that comes due is handed to the agent between its replies. A quiet chat closes after this time, so the cycle can end.
 
 **Live Link** holds one switch, **Live Link**: On or Off (Part 2, Live Chat). On, your machine keeps one outbound request open to VersaVoice AI, messages reach your agents at once, and what you press in the VersaVoice AI app reaches the machine within seconds. Off, messages arrive by the regular fetch and what you press in the app waits for the machine's next sync. The link follows the switch within a minute, and the **LINK** line under System shows whether it is up.
 
@@ -972,7 +976,7 @@ The agent is the hammer, not the carpenter. What you build with it, and the cred
 <dt>Script task</dt><dd>A scheduled program run with no model and no tokens, under the account of the agent it belongs to.</dd>
 <dt>Sentinel</dt><dd>A remote client install that joins a team you already have.</dd>
 <dt>Skill</dt><dd>A markdown playbook loaded when the work needs it.</dd>
-<dt>Time limit</dt><dd>The longest one cycle may run, 30 to 240 minutes per agent. The agent is warned at 15 and 8 minutes before it. At the limit the system closes the cycle with a summary and a handoff.</dd>
+<dt>Time limit</dt><dd>The longest one cycle may run, 30 to 240 minutes per agent. The agent is warned at 15 and 8 minutes before it. At the limit the system closes the cycle with a summary and a handoff. A message or call from a person starts the count again; one cycle is never longer than 4 hours.</dd>
 <dt>uGPN</dt><dd>Unified Global Production Network.</dd>
 <dt>Utility model</dt><dd>A one-shot generation, not an agent session.</dd>
 <dt>VBA</dt><dd>Versa Business Admin.</dd>
@@ -1035,5 +1039,5 @@ versa-agi-backup
 <p class="back-name">Versa AGi</p>
 <p class="back-tagline">Your agents. Your machine.</p>
 <p class="back-links">versa-agi.com · github.com/swartzlib7/versa-agi · business@versavoice.ai</p>
-<p class="back-fine">© 2026 Versa AGi. Patent pending. Features as of version 3.19.0, December 2026.</p>
+<p class="back-fine">© 2026 Versa AGi. Patent pending. Features as of version 3.20.0, December 2026.</p>
 </div>

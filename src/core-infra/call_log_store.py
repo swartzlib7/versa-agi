@@ -60,6 +60,7 @@ _UPDATABLE = {
     "joined_at",
     "ended_at",
     "voice_seconds",
+    "voice_model",
     "transcript_json",
     "delegations_json",
     "summary",

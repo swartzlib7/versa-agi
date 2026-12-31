@@ -149,6 +149,37 @@ class TestReconcilePreservesSiteDefaults(unittest.TestCase):
             self.assertEqual(value, stored)
             self.assertEqual(moved, {})
 
+    def test_update_keeps_the_live_call_switch_and_brings_the_calls_service(self) -> None:
+        """state_live_voice_call.md §3.17. Stock has Live Call on (D55), and a machine
+        that exists keeps its switch. A machine from before the setting gets the two new
+        keys with their stock values (D47, D53); a stored choice is carried."""
+        with open(STOCK_SETUP, encoding="utf-8") as fh:
+            body = fh.read()
+        for line in ("\nlive_call=true\n", "\nvoice_route=versavoice\n", "\nvoice_thinking=medium\n"):
+            self.assertEqual(body.count(line), 1, line)
+        before = (body.replace("\nlive_call=true\n", "\nlive_call=false\n")
+                  .replace("\nvoice_route=versavoice\n", "\n")
+                  .replace("\nvoice_thinking=medium\n", "\n"))
+        with tempfile.TemporaryDirectory() as tmp:
+            deployed = os.path.join(tmp, "setup.ini")
+            with open(deployed, "w", encoding="utf-8") as fh:
+                fh.write(before)
+            self.assertEqual(_ini_get(deployed, "live_call", "voice_route"), "")
+            _reconcile_setup_ini(STOCK_SETUP, deployed)
+            self.assertEqual(_ini_get(deployed, "features", "live_call"), "false")
+            self.assertEqual(_ini_get(deployed, "live_call", "voice_route"), "versavoice")
+            self.assertEqual(_ini_get(deployed, "live_call", "voice_thinking"), "medium")
+        chosen = (body.replace("\nvoice_route=versavoice\n", "\nvoice_route=openai\n")
+                  .replace("\nvoice_thinking=medium\n", "\nvoice_thinking=low\n"))
+        with tempfile.TemporaryDirectory() as tmp:
+            deployed = os.path.join(tmp, "setup.ini")
+            with open(deployed, "w", encoding="utf-8") as fh:
+                fh.write(chosen)
+            _reconcile_setup_ini(STOCK_SETUP, deployed)
+            self.assertEqual(_ini_get(deployed, "features", "live_call"), "true")
+            self.assertEqual(_ini_get(deployed, "live_call", "voice_route"), "openai")
+            self.assertEqual(_ini_get(deployed, "live_call", "voice_thinking"), "low")
+
 
 class TestStockChatPickParse(unittest.TestCase):
     def test_pick_lib_exists(self) -> None:

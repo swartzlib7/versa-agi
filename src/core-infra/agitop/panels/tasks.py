@@ -18,8 +18,9 @@ from textual import on
 from textual.app import ComposeResult
 from textual.screen import ModalScreen
 from textual.containers import Vertical, VerticalScroll, Horizontal
-from textual.widgets import DataTable, Static, Button, Select, Input, TextArea, TabbedContent, TabPane, Checkbox, RadioSet, RadioButton
+from textual.widgets import DataTable, Static, Button, Select, Input, TextArea, TabbedContent, TabPane, Checkbox, RadioSet
 from agitop.widgets.clear_checkbox import ClearCheckbox
+from agitop.widgets.clear_radio_button import ClearRadioButton
 from textual.widget import Widget
 from rich.markup import escape
 
@@ -827,18 +828,18 @@ class TaskEditModal(ModalScreen):
                                 with Vertical(id="task-utility-header"):
                                     yield Static("[bold cyan]Execution mode[/]")
                                     mode_buttons = [
-                                        RadioButton(
+                                        ClearRadioButton(
                                             "Standard",
                                             id="mode-standard",
                                             value=not is_utility and not is_script,
                                         )
                                     ]
                                     if UTILITY_MODELS_UI_VISIBLE:
-                                        mode_buttons.append(RadioButton(
+                                        mode_buttons.append(ClearRadioButton(
                                             "Utility Model", id="mode-utility", value=is_utility,
                                         ))
                                     if SCRIPT_TASKS_UI_VISIBLE:
-                                        mode_buttons.append(RadioButton(
+                                        mode_buttons.append(ClearRadioButton(
                                             "Script", id="mode-script", value=is_script,
                                         ))
                                     yield RadioSet(*mode_buttons, id="task-edit-mode")

@@ -60,6 +60,11 @@ Checkbox.-on > .toggle--button, ClearCheckbox.-on > .toggle--button {
     background: $surface-lighten-2;
 }
 
+/* A radio choice that cannot be picked is greyed, mark and words. */
+ClearRadioButton:disabled > .toggle--label {
+    color: $text-disabled;
+}
+
 /* Dismiss actions: Close, Cancel */
 .dismiss-btn {
     background: $surface-lighten-2;

@@ -48,6 +48,7 @@ LISTEN_MINUTES = (0, 5, 10, 15, 30, 45)  # agent_limits.LISTEN_MINUTES_CHOICES
 SYNC_INTERVALS = ("off", "5min", "15min", "30min", "1hr", "3hr", "6hr", "12hr", "1d", "2d", "1w")
 CALL_MINUTES = (5, 10, 15, 25, 45, 60)  # live_call_config.MAX_MINUTES_CHOICES
 CALLS_PER_CYCLE = (1, 5)                # live_call_config.CALLS_PER_CYCLE_RANGE
+VOICE_ROUTES = ("versavoice", "openai")  # live_call_config.VOICE_ROUTES
 # The settings the app may change, and what a value must be.
 SETTINGS = {
     "features.live_link": "bool",
@@ -56,6 +57,8 @@ SETTINGS = {
     # Longest Live Call and calls per cycle, as agitop offers them (System Settings, Live Call).
     "live_call.max_minutes": "call_minutes",
     "live_call.calls_per_cycle": "call_count",
+    # What calls run on: VersaVoice AI, or the owner's own OpenAI key (agitop's "Calls run on").
+    "live_call.voice_route": "voice_route",
     "versavoice.sync_interval": "interval",
 }
 # COA's name in the registry (agent_paths.COA), whatever its account is called.
@@ -81,6 +84,8 @@ def _setting_value(rule: str, value):
         return str(value) if ok else None
     if rule == "interval":
         return value if value in SYNC_INTERVALS else None
+    if rule == "voice_route":
+        return value if isinstance(value, str) and value in VOICE_ROUTES else None
     whole = isinstance(value, int) and not isinstance(value, bool)
     if rule == "call_minutes":
         return str(value) if whole and value in CALL_MINUTES else None
@@ -89,12 +94,14 @@ def _setting_value(rule: str, value):
     return None
 
 
-def commands_for(request: dict, agents: dict, live_call_blocked: str = ""):
+def commands_for(request: dict, agents: dict, live_call_blocked: str = "", voice_routes=None):
     """([argv, …], "") for a request, or (None, why not).
 
     `agents` maps each registry name to {"protected": bool}. An argv is what
     follows `agictl` on the command line. `live_call_blocked` is why Live Call
     cannot run on this machine ("" when it can): it is then not switched on.
+    `voice_routes` says for each thing calls can run on why it cannot be used
+    here ("" when it can): one that cannot is not chosen.
     """
     kind = request.get("kind")
     if kind not in KINDS:
@@ -136,6 +143,8 @@ def commands_for(request: dict, agents: dict, live_call_blocked: str = ""):
         return None, "That value does not fit this setting."
     if key == "features.live_call" and text == "true" and live_call_blocked:
         return None, f"Live Call is not set up on this machine: {live_call_blocked}. Set it up in agitop."
+    if key == "live_call.voice_route" and (voice_routes or {}).get(text):
+        return None, str(voice_routes[text])[:300]
     section, name = key.split(".", 1)
     return [["system", "config", "set-ini", section, name, text]], ""
 
@@ -163,7 +172,8 @@ def save_done(path: str, done: dict) -> None:
     os.replace(tmp, path)
 
 
-def apply(requests, agents: dict, run, done_path: str, live_call_blocked: str = "") -> list:
+def apply(requests, agents: dict, run, done_path: str, live_call_blocked: str = "",
+          voice_routes=None) -> list:
     """Apply each open request once. Returns [{id, status, message}] to report.
 
     `run(argv)` runs one agictl command and returns (ok, message).
@@ -187,7 +197,7 @@ def apply(requests, agents: dict, run, done_path: str, live_call_blocked: str = 
         if not isinstance(age, (int, float)) or isinstance(age, bool) or age > MAX_AGE_SECONDS or age < -300:
             result = {"status": "expired", "message": "The machine received this more than an hour after it was asked."}
         else:
-            commands, why = commands_for(request, agents, live_call_blocked)
+            commands, why = commands_for(request, agents, live_call_blocked, voice_routes)
             if commands is None:
                 result = {"status": "failed", "message": why}
             else:
@@ -361,7 +371,9 @@ def shown_state_fingerprint(system: dict, agents: list) -> str:
     setting: credit, the link's detail text, and an agent going from resting
     to working and back (only a status in STANDING_STATUSES counts). IDE mode
     is in: it and its loop change only when someone turns them on or off, or
-    the loop runs out. So is each agent's External Comms (RL-38).
+    the loop runs out. So is each agent's External Comms (RL-38), and what
+    calls run on with what each of the two can do here (`liveCallVoice`): that
+    changes when the choice, the OpenAI key or VersaVoice AI's answer does.
     """
     import hashlib
     system = system if isinstance(system, dict) else {}
@@ -386,6 +398,7 @@ def shown_state_fingerprint(system: dict, agents: list) -> str:
         "link": link.get("state"),
         "settings": system.get("settings"),
         "liveCallBlocked": system.get("liveCallBlocked"),
+        "liveCallVoice": system.get("liveCallVoice"),
         "ide": system.get("ide"),
         "agents": sorted(rows, key=lambda row: row[0]),
     }

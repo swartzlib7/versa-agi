@@ -19,7 +19,7 @@
   </p>
   <p>
     <!-- VERSION -->
-    <img src="https://img.shields.io/badge/version-3.19.0-FF9800" alt="Versa AGi version 3.19.0">
+    <img src="https://img.shields.io/badge/version-3.20.0-FF9800" alt="Versa AGi version 3.20.0">
     <!-- /VERSION -->
   </p>
   <p align="center">
@@ -210,7 +210,7 @@ When a person writes to an agent in the VersaVoice app, the agent's cycle stays 
 
 **After an interruption:** a cycle cut off by a power loss, a shutdown, a stall or a crash is closed out by Lifeline, and the agent's next wake tells it to check the last thing it was doing before it carries on.
 
-**How long a chat can last:** until nobody has written for the listening time, or until shortly before the agent's time limit (30 to 240 minutes, default 90). You can ask your Chief Orchestrator Agent to change a time limit; it holds from the agent's next cycle.
+**How long a chat can last:** until nobody has written for the listening time. The agent's time limit (30 to 240 minutes, default 90) counts again from each message or call from a person, so a chat that is in use is not cut by it. One cycle is never longer than 4 hours: there the agent hands off, and your next message starts a new cycle with the conversation carried over. A task that comes due during a chat is handed to the agent between its replies; it does the task without a word about it in the chat, unless the task is something to tell you. You can ask your Chief Orchestrator Agent to change a time limit; it holds from the agent's next cycle.
 
 **In the app:** a status line above the recording box in each agent chat (resting, waking, working, here); a status icon and an **ACTIVITY** section on each agent card (all-time cycles, 48-hour busy graph, last 20 cycles with details, outcomes, what woke it, cycle lengths).
 
@@ -282,7 +282,7 @@ New here? Start with the **[Versa AGi Manual](https://versavoice.ai/manual/versa
 | **Concurrent spawns** | 3 per Lifeline tick | Configurable; excess queued |
 | **Local AI concurrency** | `sycl_parallel` slots | Prevents inference OOM |
 | **Active agents** | Unlimited | Soft gate — warns |
-| **Agent cycle time (Time limit)** | 30–240 min per agent (default 90) | Warnings at 15 and 8 min left, earlier for a slow model. At the limit the cycle is closed with a summary and a handoff, and the next cycle carries on in the same thread |
+| **Agent cycle time (Time limit)** | 30–240 min per agent (default 90) | Warnings at 15 and 8 min left, earlier for a slow model. At the limit the cycle is closed with a summary and a handoff, and the next cycle carries on in the same thread. A message or call from a person starts the count again; a cycle is never longer than 4 hours |
 | **Wait for one model reply** | 10 min (20 on a local model) | Cycle stopped; counts toward the circuit breaker |
 | **Same tool call with the same result** | 6 times within the last 20 tool calls | Agent told at 3, cycle stopped at 6; counts toward the circuit breaker |
 | **Cycle output (runaway)** | 2500 lines or 2048 KB in 15 min, per agent | Cycle stopped, the agent's tasks frozen, Primary User told |

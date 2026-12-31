@@ -465,14 +465,16 @@ output_tail_lines=20
 #     business_admin (coa_only).
 #   utility_models_ui / script_tasks_ui / output_routing_ui — stock ON (product
 #   defaults). Fresh install prompts [Y/n]; --update carries the site's value.
-#   live_call — stock OFF; COA may place a live voice call to the Primary User
-#     (GPT-Live voice on the OpenAI provider; call turns on [live_call] call_model).
+#   live_call — stock ON for a new install (it was off); an existing install keeps
+#     the answer it gave. COA may place a live voice call to the Primary User. The
+#     voice runs on VersaVoice AI or on the owner's own OpenAI key ([live_call]
+#     voice_route); call turns run on [live_call] call_model.
 organization_ui=false
 business_admin=false
 utility_models_ui=true
 script_tasks_ui=true
 output_routing_ui=true
-live_call=false
+live_call=true
 #   live_link — stock ON from 3.14.0 (it was off); asked at install / --update,
 #     switched in agitop. An existing install keeps the answer it gave
 #     (System Settings → Live Chat). The machine keeps one outbound HTTPS request
@@ -501,6 +503,16 @@ url=
 # Live Call, or setup. PU-owned; reconcile carries values forward.
 # call_model — catalog key from models.ini [catalog_live_call] (call-capable),
 #   whose provider is keyed. Empty = no call tool.
+# voice_route — the service a call's voice runs on: versavoice or openai.
+#   versavoice — VersaVoice AI's live calling, paid from the Primary User's
+#     VersaVoice AI balance. Needs no key on this machine.
+#   openai — GPT-Live on the OpenAI provider's key of this machine, paid on that
+#     OpenAI account.
+#   Where the chosen one cannot be used (VersaVoice AI's live calling is not offered
+#   to the account; no OpenAI key here), a call runs on the other one, and agitop
+#   says so. A call to a connection always runs on the OpenAI key.
+# voice_thinking — how much the voice thinks before it speaks, on VersaVoice AI's
+#   live calling: minimal, low, medium or high. More thinking answers a little later.
 # voice_model — GPT-Live voice model id on the OpenAI provider. When OpenAI retires
 #   the one stored here, a setup run writes its successor.
 # max_minutes — longest call: 5, 10, 15, 25, 45 or 60. The voice says when 5 minutes
@@ -518,6 +530,8 @@ url=
 # COA may change call_model and reasoning_effort when the Primary User asks
 #   (agictl model live-call use). Everything else here is Primary User only.
 call_model=
+voice_route=versavoice
+voice_thinking=medium
 voice_model=gpt-live-1.2
 max_minutes=25
 join_timeout_seconds=45

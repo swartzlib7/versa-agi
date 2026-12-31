@@ -2156,6 +2156,8 @@ def _vv_machine_state():
     """
     import vv_requests
     state = {"version": _product_version(), "requests": list(vv_requests.KINDS)}
+    # This version answers a call the Primary User starts in the app (LVC-59).
+    state["appCalls"] = True
     try:
         import lifeline_switch
         import system_accounts
@@ -2178,13 +2180,9 @@ def _vv_machine_state():
     except Exception:
         pass
     try:
-        # The two Live Call settings the app may change, as this machine reads them.
-        import live_call_config as lcc
-        call = lcc.read_settings()
-        state.setdefault("settings", {}).update({
-            "live_call.max_minutes": int(call.max_minutes),
-            "live_call.calls_per_cycle": int(call.calls_per_cycle),
-        })
+        call_settings, call_voice = _vv_live_call_state()
+        state.setdefault("settings", {}).update(call_settings)
+        state["liveCallVoice"] = call_voice
     except Exception:
         pass
     blocked = _vv_live_call_blocked()
@@ -2197,6 +2195,21 @@ def _vv_machine_state():
     except Exception:
         pass
     return state
+
+
+def _vv_live_call_state():
+    """The Live Call settings the app may change, and what calls run on, as this machine reads them.
+
+    The second part is what calls run on now and what each of the two can do here
+    (state_live_voice_call.md §3.17). No time is in it: it is compared every minute.
+    """
+    import live_call_config as lcc
+    call = lcc.read_settings()
+    return ({
+        "live_call.max_minutes": int(call.max_minutes),
+        "live_call.calls_per_cycle": int(call.calls_per_cycle),
+        "live_call.voice_route": call.voice_route,
+    }, lcc.voice_routing(call).app_view())
 
 
 def _vv_shown_state_path():
@@ -2234,12 +2247,33 @@ def _vv_remember_shown_state(sent=None, tried=None):
     return vv_requests.write_shown_state(path, state)
 
 
+def _vv_keep_voice_offer(sent):
+    """Keep VersaVoice AI's answer on its live calling for the gate, agitop and the app's row."""
+    try:
+        import live_call_config
+        return live_call_config.write_voice_offer(sent)
+    except Exception:
+        return False
+
+
 def _vv_live_call_blocked():
     """Why Live Call cannot run here (no OpenAI key, no call model …), "" when it can, None when not known."""
     try:
         import live_call_config as lcc
         import vv_requests
         return vv_requests.live_call_blocked(lcc.evaluate_gate(lcc.CALL_AGENT).reasons)
+    except Exception:
+        return None
+
+
+def _vv_voice_routes():
+    """For each thing calls can run on, why it cannot be used here ("" when it can); None when not known."""
+    try:
+        import live_call_config as lcc
+        routing = lcc.voice_routing()
+        return {state.route: "" if state.usable else
+                f"Calls cannot run on {state.words('in_use')} on this machine: {state.words('unusable')}."
+                for state in (routing.versavoice, routing.openai)}
     except Exception:
         return None
 
@@ -2290,7 +2324,8 @@ def _vv_apply_app_requests_as_root(encoded, token):
     done_path = os.path.join(os.path.dirname(os.path.abspath(tasks_db)), vv_requests.DONE_FILE)
     counts = {}
     for result in vv_requests.apply(requests_open, agents, _vv_run_request_command, done_path,
-                                    live_call_blocked=_vv_live_call_blocked() or ""):
+                                    live_call_blocked=_vv_live_call_blocked() or "",
+                                    voice_routes=_vv_voice_routes()):
         counts[result["status"]] = counts.get(result["status"], 0) + 1
         api_request(f"/agi/instances/{encoded}/requests/{quote_request_id(result['id'])}/result", token,
                     method="POST", body={"status": result["status"], "message": result["message"]}, quiet=True)
@@ -2762,6 +2797,9 @@ def system_sync_instance(status_only, skip_coa_autonomous_apply, if_changed):
     if not put or not put.get("success"):
         json_response(False, error="instance upsert failed", response=put)
         sys.exit(1)
+    # Whether VersaVoice AI's live calling is offered to the owner's account comes down
+    # with every sync (state_live_voice_call.md §3.17). An older VersaVoice API sends none.
+    _vv_keep_voice_offer(put.get("liveCallVoice"))
 
     since = vv.get("package_decisions_since") or ""
     dec_path = f"/agi/instances/{encoded}/package-decisions"

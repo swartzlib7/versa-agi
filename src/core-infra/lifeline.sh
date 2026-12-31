@@ -194,6 +194,13 @@ fi
 #            last alive (state_host_services.md §1.6.3).
 #   Sleep:   more than a minute between two polls means the machine slept.
 #            The stall timer then counts from that poll (§1.6.5).
+#   Limit:   the cycle's time limit plus the grace (state_live_chat.md P11
+#            rule 9). $9 is the file Lifeline writes at the spawn: the limit
+#            and the longest cycle, in epoch seconds. $10 is the file the
+#            harness writes when a person in the cycle moves the limit:
+#            "<cycleId> <epoch>". The later of the two holds, never past the
+#            longest cycle. After a sleep the grace counts from the wake, so
+#            the harness can close the cycle itself.
 # VERSA_MONITOR_POLL_SECONDS / VERSA_MONITOR_SAMPLE_POLLS / VERSA_MONITOR_SLEEP_GAP
 # exist for the tests.
 monitor_runaway() {
@@ -205,8 +212,13 @@ monitor_runaway() {
   local heartbeat_file="${6:-}"
   local stall_limit="${7:-0}"
   local alive_file="${8:-}"
+  local limit_start_file="${9:-}"
+  local limit_file="${10:-}"
+  local limit_cycle="${11:-}"
+  local limit_grace="${12:-300}"
   local sentinel="/tmp/versa-agi-runaway-${agent_name}"
   local stall_sentinel="/tmp/versa-agi-stall-${agent_name}"
+  local timeout_sentinel="/tmp/versa-agi-timeout-${agent_name}"
   local size_threshold_bytes=$((size_threshold_kb * 1024))
   local poll_seconds="${VERSA_MONITOR_POLL_SECONDS:-10}"
   local sample_polls="${VERSA_MONITOR_SAMPLE_POLLS:-6}"
@@ -222,7 +234,7 @@ monitor_runaway() {
   # Seconds between two polls (normally 10) that mean the machine slept.
   local sleep_gap="${VERSA_MONITOR_SLEEP_GAP:-70}"
 
-  rm -f "${sentinel}" "${stall_sentinel}" 2>/dev/null
+  rm -f "${sentinel}" "${stall_sentinel}" "${timeout_sentinel}" 2>/dev/null
   while true; do
     sleep "${poll_seconds}"
     polls=$((polls + 1))
@@ -295,6 +307,39 @@ monitor_runaway() {
         pkill -u "${agent_user}" -f "harness.agent_harness" 2>/dev/null || true
         log "STALL: ${agent_name} — no heartbeat for ${age}s (limit ${stall_limit}s) — agent stopped"
         exit 0
+      fi
+    fi
+
+    # Check 4: the time limit in force plus the grace. The harness closes the
+    # cycle at the limit itself; this stops one that did not.
+    if [ -n "${limit_start_file}" ] && [ -r "${limit_start_file}" ]; then
+      local limit_first="" limit_ceiling="" limit_now moved_cycle="" moved_to="" stop_at
+      read -r limit_first limit_ceiling _ < "${limit_start_file}" 2>/dev/null || true
+      if [[ "${limit_first}" =~ ^[0-9]+$ ]] && [[ "${limit_ceiling}" =~ ^[0-9]+$ ]]; then
+        limit_now="${limit_first}"
+        if [ -n "${limit_file}" ] && [ -r "${limit_file}" ]; then
+          read -r moved_cycle moved_to _ < "${limit_file}" 2>/dev/null || true
+          if [ "${moved_cycle}" = "${limit_cycle:--}" ] && [[ "${moved_to}" =~ ^[0-9]{1,12}$ ]] \
+             && [ "${moved_to}" -gt "${limit_now}" ]; then
+            limit_now="${moved_to}"
+          fi
+        fi
+        if [ "${limit_now}" -gt "${limit_ceiling}" ]; then limit_now="${limit_ceiling}"; fi
+        stop_at=$(( limit_now + limit_grace ))
+        if [ "${resumed}" -gt 0 ] && [ "${stop_at}" -lt $(( resumed + limit_grace )) ]; then
+          stop_at=$(( resumed + limit_grace ))
+        fi
+        if [ "${poll_now}" -ge "${stop_at}" ]; then
+          local limit_text
+          limit_text="time limit $(date -d "@${limit_now}" +%H:%M 2>/dev/null || echo "${limit_now}")"
+          if [ "${limit_now}" -gt "${limit_first}" ]; then
+            limit_text="${limit_text}, moved from $(date -d "@${limit_first}" +%H:%M 2>/dev/null || echo "${limit_first}") by a person in the cycle"
+          fi
+          echo "${limit_text} + $(( limit_grace / 60 ))m grace" > "${timeout_sentinel}"
+          pkill -u "${agent_user}" -f "harness.agent_harness" 2>/dev/null || true
+          log "MONITOR: ${agent_name} — still running past its ${limit_text} plus the grace — agent stopped"
+          exit 0
+        fi
       fi
     fi
   done
@@ -808,6 +853,19 @@ _vv_link_up() {
   stamp=$(stat -c %Y "${LINK_STATE_FILE}" 2>/dev/null || echo 0)
   now=$(date +%s)
   [ $(( now - stamp )) -le 120 ] && [ "$(head -c 3 "${LINK_STATE_FILE}" 2>/dev/null)" = "up " ]
+}
+
+# A call the Primary User started in the VersaVoice app waits for COA
+# (state_live_voice_call.md §3.17, LVC-59). The link service writes the file; the
+# call can be answered for 60 seconds, and VersaVoice AI closes it after that. A
+# file under 75 seconds old is a call COA is woken for; its harness reads the
+# call's own time and answers before the model's first step.
+_call_waiting() {
+  local file="$1" stamp now
+  [ -f "${file}" ] || return 1
+  stamp=$(stat -c %Y "${file}" 2>/dev/null || echo 0)
+  now=$(date +%s)
+  [ $(( now - stamp )) -lt 75 ]
 }
 
 # Reply drafts are parked: off unless `[features] reply_drafts=true` (see the
@@ -1715,6 +1773,16 @@ ${AGENT_REGISTRY_CONTENT}
     WAKE_REASON="${UNPROCESSED} unprocessed message(s)"
   fi
 
+  # The Primary User is calling COA from the VersaVoice app (LVC-59).
+  if [ "${AGENT_NAME}" = "coa" ] && _call_waiting "${AGENT_STATE_DIR}/call_waiting"; then
+    SHOULD_WAKE="true"
+    if [ -z "${WAKE_REASON}" ]; then
+      WAKE_REASON="the Primary User is calling from the VersaVoice app"
+    else
+      WAKE_REASON="the Primary User is calling from the VersaVoice app + ${WAKE_REASON}"
+    fi
+  fi
+
   # Harness step-budget stop (exit 53) queues a one-shot continuation wake.
   if [ "${SHOULD_WAKE}" = "false" ] && [ -f "${STEP_RESUME_SENTINEL}" ]; then
     SHOULD_WAKE="true"
@@ -2047,7 +2115,11 @@ ${AGENT_LABEL} may pick one back up when the work is still needed. To restart on
   if [ "${AGENT_TIMEOUT_MIN}" -lt 30 ]; then AGENT_TIMEOUT_MIN=30; fi
   if [ "${AGENT_TIMEOUT_MIN}" -gt 240 ]; then AGENT_TIMEOUT_MIN=240; fi
   TIMEOUT_GRACE_MIN=5
-  TIMEOUT_DURATION="$(( AGENT_TIMEOUT_MIN + TIMEOUT_GRACE_MIN ))m"
+  # The longest cycle (state_live_chat.md P11 rule 11). A person in the cycle
+  # moves the time limit, never past this. `timeout` holds this stop; the
+  # monitor stops the harness at the limit in force plus the grace.
+  LONGEST_CYCLE_MIN=240
+  TIMEOUT_DURATION="$(( LONGEST_CYCLE_MIN + TIMEOUT_GRACE_MIN ))m"
   # Stall limit (state_long_cycles.md §1.2 rule 3): 10 minutes, 20 on a local model.
   STALL_LIMIT_SECONDS=600
   if [ "${IS_LOCAL_MODEL}" = true ]; then STALL_LIMIT_SECONDS=1200; fi
@@ -2057,7 +2129,10 @@ ${AGENT_LABEL} may pick one back up when the work is still needed. To restart on
   RESULT_FILE="${CYCLES_DIR}/result_$(date +%s).json"
   RUNAWAY_SENTINEL="/tmp/versa-agi-runaway-${AGENT_NAME}"
   STALL_SENTINEL="/tmp/versa-agi-stall-${AGENT_NAME}"
+  TIMEOUT_SENTINEL="/tmp/versa-agi-timeout-${AGENT_NAME}"
   HEARTBEAT_FILE="${CYCLES_DIR}/heartbeat"
+  # The time limit once a person in the cycle has moved it: written by the harness.
+  LIMIT_FILE="${CYCLES_DIR}/limit"
 
   log "SPAWN: ${AGENT_NAME} as user ${AGENT_USER} (reason: ${WAKE_REASON}, time limit: ${AGENT_TIMEOUT_MIN}m + ${TIMEOUT_GRACE_MIN}m grace, stall limit: $(( STALL_LIMIT_SECONDS / 60 ))m, runaway limit: ${RUNAWAY_LIMIT} lines / ${RUNAWAY_SIZE_LIMIT}KB per 15 min)"
 
@@ -2853,7 +2928,7 @@ ${IDE_RESUME_CONTEXT}"
 The Primary User set planned hours for you: you are to be awake and available from ${PLANNED_TIME}. That is one reason this cycle started.
 This is a full work cycle. Planned hours add to your work and replace none of it: answer the messages in your inbox, work the tasks that are due, and follow your duties and the task protocol, as in any cycle.
 ${_planned_greeting}
-When that work is done, your chat stays open for the chat listening time. A message from a person reaches you at once and comes first. Other mail is handed to you as it arrives, and so is a task that comes due while nobody is chatting: handle each as in any cycle. When nobody writes, you are told when the chat closes; do not write to ask whether anyone is there, and send no second greeting."
+When that work is done, your chat stays open for the chat listening time. A message from a person reaches you at once and comes first. Other mail is handed to you as it arrives, and so is a task that comes due: handle each as in any cycle. When nobody writes, you are told when the chat closes; do not write to ask whether anyone is there, and send no second greeting."
   fi
 
   # Spawn LangChain harness as the agent's OS user.
@@ -3080,10 +3155,15 @@ When that work is done, your chat stays open for the chat listening time. A mess
     # Stall timer (state_long_cycles.md §1.2): the file the harness touches, and
     # whether its steps are timed as a local model's.
     echo "export VERSA_HEARTBEAT_FILE='${HEARTBEAT_FILE}'"
+    # The file the harness writes the time limit to when a person in the cycle
+    # moves it (state_live_chat.md P11 rule 9).
+    echo "export VERSA_LIMIT_FILE='${LIMIT_FILE}'"
     echo ",${VERSA_LOCAL_MODELS:-}," | grep -q ",${AGENT_MODEL}," && echo "export VERSA_LOCAL_MODEL='1'"
     # `agictl agent chat-close` writes "<cycleId> <reason>" here (state_live_chat.md LCH-23).
     echo "export VERSA_CHAT_CLOSE_FILE='${AGENT_STATE_DIR}/chat_close'"
     echo "export VERSA_MAIL_SIGNAL_FILE='${AGENT_STATE_DIR}/mail_signal'"
+    # A call the Primary User started in the app, noted by the link service (LVC-59).
+    echo "export VERSA_CALL_WAITING_FILE='${AGENT_STATE_DIR}/call_waiting'"
     # The reply as it is written, for the "being written" bubble in the app
     # (state_realtime_link.md §2.2). The link service passes it on, so the
     # harness is given the file only while the link is up.
@@ -3232,7 +3312,14 @@ When that work is done, your chat stays open for the chat listening time. A mess
   # the cut-cycle checkpoint finds it when the cycle never got that far
   # (state_host_services.md §1.4.1 rule 6, §1.6.3).
   ACTIVITY_OPEN_MARKER="${AGENT_STATE_DIR}/activity_open"
-  monitor_runaway "${RESULT_FILE}" "${AGENT_USER}" "${AGENT_NAME}" "${RUNAWAY_LIMIT}" "${RUNAWAY_SIZE_LIMIT}" "${HEARTBEAT_FILE}" "${STALL_LIMIT_SECONDS}" "${ACTIVITY_OPEN_MARKER}" &
+  # The time limit (state_live_chat.md P11 rule 9): Lifeline writes the limit
+  # and the longest cycle to LIMIT_START_FILE at the spawn, below; the harness
+  # writes a moved limit to LIMIT_FILE. Neither is left from an earlier cycle.
+  LIMIT_START_FILE="${CYCLE_RUN_DIR}/limit_start"
+  rm -f "${LIMIT_START_FILE}" 2>/dev/null || true
+  sudo -u "${AGENT_USER}" rm -f "${LIMIT_FILE}" 2>/dev/null || true
+  monitor_runaway "${RESULT_FILE}" "${AGENT_USER}" "${AGENT_NAME}" "${RUNAWAY_LIMIT}" "${RUNAWAY_SIZE_LIMIT}" "${HEARTBEAT_FILE}" "${STALL_LIMIT_SECONDS}" "${ACTIVITY_OPEN_MARKER}" \
+    "${LIMIT_START_FILE}" "${LIMIT_FILE}" "${CURRENT_CYCLE_ID:-}" "$(( TIMEOUT_GRACE_MIN * 60 ))" &
   MONITOR_PID=$!
 
   # Set agent status to 'active' in DB so dashboard reflects running state
@@ -3357,9 +3444,15 @@ When that work is done, your chat stays open for the chat listening time. A mess
   fi
   # Same instant `timeout` starts counting from. DEADLINE_EPOCH is the time
   # limit: the harness warns before it and closes the cycle at it
-  # (state_long_cycles.md §1.3, §1.7). `timeout` fires 5 minutes later.
+  # (state_long_cycles.md §1.3, §1.7). A person in the cycle moves it, up to
+  # CEILING_EPOCH, the longest cycle (state_live_chat.md P11). The monitor
+  # stops a harness still running 5 minutes after the limit in force;
+  # `timeout` fires 5 minutes after the longest cycle.
   SPAWN_EPOCH=$(date +%s)
   DEADLINE_EPOCH=$(( SPAWN_EPOCH + AGENT_TIMEOUT_MIN * 60 ))
+  CEILING_EPOCH=$(( SPAWN_EPOCH + LONGEST_CYCLE_MIN * 60 ))
+  echo "${DEADLINE_EPOCH} ${CEILING_EPOCH}" > "${LIMIT_START_FILE}" 2>/dev/null \
+    || log "WARN: ${AGENT_NAME} — the time limit could not be written for the monitor; only the longest cycle (${LONGEST_CYCLE_MIN}m) stops this cycle"
   # Activity start (VersaVoice chat strip: agent working). Listening minutes
   # stay 0 until the listening window ships (state_live_chat.md P3).
   if [ "${FORCE_RUN}" = "true" ]; then
@@ -3397,7 +3490,7 @@ When that work is done, your chat stays open for the chat listening time. A mess
     ACTIVITY_PROOF_ARGS=(--proof-of-life)
   fi
   LISTEN_MINUTES=$(_vv_activity start --wake "${ACTIVITY_WAKE}" --listen-minutes "${LISTEN_SETTING}" \
-    --hard-cap-epoch "$(( DEADLINE_EPOCH + TIMEOUT_GRACE_MIN * 60 ))" --cycles-total "${ACTIVITY_CYCLES_TOTAL:-0}" \
+    --hard-cap-epoch "$(( CEILING_EPOCH + TIMEOUT_GRACE_MIN * 60 ))" --cycles-total "${ACTIVITY_CYCLES_TOTAL:-0}" \
     ${ACTIVITY_CHANNEL_ARGS[@]+"${ACTIVITY_CHANNEL_ARGS[@]}"} \
     ${ACTIVITY_LINK_ARGS[@]+"${ACTIVITY_LINK_ARGS[@]}"} \
     ${ACTIVITY_PROOF_ARGS[@]+"${ACTIVITY_PROOF_ARGS[@]}"})
@@ -3425,7 +3518,7 @@ When that work is done, your chat stays open for the chat listening time. A mess
   fi
   sudo -u "${AGENT_USER}" \
     timeout "${TIMEOUT_DURATION}" \
-      bash -c "source '${ENV_SCRIPT}' && cd '${AGENT_PATH}' && PYTHONUNBUFFERED=1 PYTHONPATH='/usr/local/lib/versa-agi' /usr/local/lib/versa-agi/venv/bin/python -m harness.agent_harness --agent '${AGENT_NAME}' --system-file '${SYSTEM_FILE}' --wake-file '${WAKE_FILE}' --model '${AGENT_MODEL}' --max-steps '${AGENT_MAX_TURNS:-50}' --tool-budget '${AGENT_TOOL_BUDGET:-6000}' --num-ctx '${AGENT_NUM_CTX:-0}' --deadline-epoch '${DEADLINE_EPOCH}' --listen-minutes '${LISTEN_MINUTES:-0}' --listen-planned '${PLANNED_EPOCH:-0}' --thread-id '${THREAD_ID}' --tasks-file '${TASKS_FILE}' --convo-file '${CONVO_FILE}' --games-file '${GAMES_FILE}' --resume-enabled '${RESUME_ON}' --resume-max-messages '${AGENT_RESUME_MAX_MSGS:-0}' --skill-mode '${AGENT_SKILL_MODE:-hybrid}' ${RESUME_FLAG} ${TRIAGE_ARGS} ${MODEL_PARAM_ARGS} ${ROUTING_ARGS} > '${RESULT_FILE}' 2>&1"
+      bash -c "source '${ENV_SCRIPT}' && cd '${AGENT_PATH}' && PYTHONUNBUFFERED=1 PYTHONPATH='/usr/local/lib/versa-agi' /usr/local/lib/versa-agi/venv/bin/python -m harness.agent_harness --agent '${AGENT_NAME}' --system-file '${SYSTEM_FILE}' --wake-file '${WAKE_FILE}' --model '${AGENT_MODEL}' --max-steps '${AGENT_MAX_TURNS:-50}' --tool-budget '${AGENT_TOOL_BUDGET:-6000}' --num-ctx '${AGENT_NUM_CTX:-0}' --deadline-epoch '${DEADLINE_EPOCH}' --limit-minutes '${AGENT_TIMEOUT_MIN}' --ceiling-epoch '${CEILING_EPOCH}' --listen-minutes '${LISTEN_MINUTES:-0}' --listen-planned '${PLANNED_EPOCH:-0}' --thread-id '${THREAD_ID}' --tasks-file '${TASKS_FILE}' --convo-file '${CONVO_FILE}' --games-file '${GAMES_FILE}' --resume-enabled '${RESUME_ON}' --resume-max-messages '${AGENT_RESUME_MAX_MSGS:-0}' --skill-mode '${AGENT_SKILL_MODE:-hybrid}' ${RESUME_FLAG} ${TRIAGE_ARGS} ${MODEL_PARAM_ARGS} ${ROUTING_ARGS} > '${RESULT_FILE}' 2>&1"
   EXIT_CODE=$?
   # NOTE: Do NOT re-enable set -e here. The subshell runs with set +e
   # (line 631) intentionally — post-spawn commands like kill/wait may fail
@@ -3445,7 +3538,7 @@ When that work is done, your chat stays open for the chat listening time. A mess
   fi
 
   rm -f "${ENV_SCRIPT}" "${TASKS_FILE}" "${CONVO_FILE}" "${GAMES_FILE}" "${ROUTING_FILE}" "${ROUTING_ATTACHMENTS_FILE}" \
-        "${SYSTEM_FILE}" "${WAKE_FILE}" "${SETTINGS_VIEW}"
+        "${SYSTEM_FILE}" "${WAKE_FILE}" "${SETTINGS_VIEW}" "${LIMIT_START_FILE}"
   # Keep a readable log copy alongside the result file
   cp "${RESULT_FILE}" "${RESULT_LOG}" 2>/dev/null || true
 
@@ -3482,6 +3575,16 @@ When that work is done, your chat stays open for the chat listening time. A mess
         log "WARN: Cannot notify — primary_user UID not found in system config"
       fi
     fi
+  fi
+
+  # ─── Time Limit Stop (state_live_chat.md P11 rule 9) ─────
+  # The monitor stopped a harness still running past the time limit in force
+  # plus the grace. Exit code 124, the same as `timeout` at the longest cycle.
+  TIMEOUT_INFO=""
+  if [ -f "${TIMEOUT_SENTINEL}" ]; then
+    TIMEOUT_INFO=$(cat "${TIMEOUT_SENTINEL}" 2>/dev/null || echo "unknown")
+    rm -f "${TIMEOUT_SENTINEL}"
+    EXIT_CODE=124
   fi
 
   # ─── Stall Handler (state_long_cycles.md §1.2 rule 4) ─────
@@ -3527,7 +3630,11 @@ When that work is done, your chat stays open for the chat listening time. A mess
   case ${EXIT_CODE} in
     0)   log "DONE: ${AGENT_NAME} completed successfully" ;;
     99)  log "HALTED: ${AGENT_NAME} frozen after runaway detection" ;;
-    124) log "TIMEOUT: ${AGENT_NAME} stopped by the backstop after ${TIMEOUT_DURATION} (time limit ${AGENT_TIMEOUT_MIN}m + grace)" ;;
+    124) if [ -n "${TIMEOUT_INFO}" ]; then
+           log "TIMEOUT: ${AGENT_NAME} stopped by the backstop (${TIMEOUT_INFO})"
+         else
+           log "TIMEOUT: ${AGENT_NAME} stopped by the backstop after ${TIMEOUT_DURATION} (the longest cycle, ${LONGEST_CYCLE_MIN}m + grace)"
+         fi ;;
     54)  log "LIMIT: ${AGENT_NAME} time limit reached — cycle closed by the harness (exit code 54)" ;;
     55)  log "LOOP: ${AGENT_NAME} stopped — the same tool call was repeated (exit code 55)" ;;
     97)  log "STALL: ${AGENT_NAME} stopped by the stall timer (${STALL_INFO}) (exit code 97)" ;;

@@ -183,7 +183,8 @@ class TestFrameAtTheCloseWiring(unittest.TestCase):
                       "not (budget_hard_stop or limit_stop or loop_stop or refusal_stop)",
                       "not (shutdown_told or sleep_told)", "not _near_limit"):
             self.assertIn(words, self.close, words)
-        self.assertIn("float(args.deadline_epoch) - CLOSE_FRAME_MARGIN_SECONDS", self.close)
+        # The limit in force, which a person in the cycle may have moved (state_live_chat.md P11).
+        self.assertIn("float(_CYCLE_LIMIT.deadline) - CLOSE_FRAME_MARGIN_SECONDS", self.close)
 
     def test_a_failed_summary_does_not_fail_the_close(self):
         self.assertIn("except Exception as exc:", self.close)

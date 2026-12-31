@@ -79,6 +79,28 @@ class TestWindow(unittest.TestCase):
         self.assertFalse(w.should_wait())
         self.assertNotIn("VERSA_LISTENING", env)
 
+    def test_a_call_from_the_app_opens_the_window_as_a_message_does(self):
+        # state_live_voice_call.md LVC-91: after a call the person started, the agent stays.
+        w, clock, env, _ = self._window(minutes=15)
+        self.assertTrue(w.note_person_called())
+        self.assertTrue(w.should_wait())
+        self.assertEqual(env["VERSA_LISTENING"], "open")
+        self.assertFalse(w.awaiting)
+        self.assertIsNone(w.close_reason())
+        # The quiet time counts from the call's end.
+        clock.now += 10 * 60
+        w.note_activity()
+        clock.now += 14 * 60
+        self.assertIsNone(w.close_reason())
+        clock.now += 60
+        self.assertEqual(w.close_reason(), "idle")
+
+    def test_a_call_opens_nothing_with_no_listening_time(self):
+        w, _, env, _ = self._window(minutes=0)
+        self.assertFalse(w.note_person_called())
+        self.assertFalse(w.should_wait())
+        self.assertNotIn("VERSA_LISTENING", env)
+
     def test_agent_mail_does_not_open(self):
         w, _, _, _ = self._window()
         self.assertFalse(w.note_rows([_row("sub_clerk"), _row("clerk", "internal")]))
@@ -178,7 +200,11 @@ class TestPromptCopy(unittest.TestCase):
         self.assertEqual(a, conversations_block("Steven"))
         self.assertIn("Just a second — Steven sent me a message", a)
         self.assertIn("next spawn", a)
-        self.assertIn("Lifeline will wake you", a)
+        # A due task no longer waits for the end of the chat (state_live_chat.md P11 rule 7).
+        self.assertNotIn("Lifeline will wake you", a)
+        self.assertIn("5. A task that falls due while your chat is open is handed to you when your turn "
+                      "ends. Work on it without announcing it in the chat. Tell a person about it only "
+                      "when the task says to, or when it keeps them waiting for your reply.", a)
         self.assertIn("the Primary User comes first".split()[1], a)
 
     def test_coa_is_told_when_a_chat_closes_and_where_to_look(self):
@@ -188,6 +214,9 @@ class TestPromptCopy(unittest.TestCase):
         self.assertEqual(plain, conversations_block("Steven", coa=False, minutes=15))
         coa = conversations_block("Steven", coa=True, minutes=15)
         self.assertIn("7. This chat closes when nobody has written for 15 minutes", coa)
+        # P11: what moves the time limit, and the longest cycle.
+        self.assertIn("Your time limit counts again from each message or call from a person; a cycle "
+                      "is never longer than 4 hours.", coa)
         self.assertIn("versa_agi_operations_guide.md", coa)
         self.assertTrue(coa.rstrip().endswith("── END CONVERSATIONS ──"))
         self.assertEqual(coa, conversations_block("Steven", coa=True, minutes=15))
@@ -282,9 +311,15 @@ class TestCallClamp(unittest.TestCase):
         self.ah = ah
         self.time = _time
         self.placed = []
+        self.minutes_now = 15      # the longest call as the settings file holds it now
         test = self
 
         class Runtime:
+            def settings_now(self):
+                return {"success": True, "voice_route": "openai", "reasons": [],
+                        "max_minutes": test.minutes_now, "join_timeout_seconds": 45,
+                        "calls_per_cycle": 1}
+
             def place(self, reason, settings, **kw):
                 test.placed.append(settings.max_minutes)
                 return {"success": True, "status": "connected"}
@@ -297,16 +332,53 @@ class TestCallClamp(unittest.TestCase):
             settings = LiveCallSettings(enabled=True, call_model="m", voice_model="v",
                                         max_minutes=15, join_timeout_seconds=45)
 
-        self.saved = (ah._LIVE_CALL_RUNTIME, ah._LIVE_CALL_GATE, ah._HARNESS_DEADLINE_EPOCH)
+        self.saved = (ah._LIVE_CALL_RUNTIME, ah._LIVE_CALL_GATE, ah._CYCLE_LIMIT)
         ah._LIVE_CALL_RUNTIME, ah._LIVE_CALL_GATE = Runtime(), Gate()
 
     def tearDown(self):
         if hasattr(self, "saved"):
-            self.ah._LIVE_CALL_RUNTIME, self.ah._LIVE_CALL_GATE, self.ah._HARNESS_DEADLINE_EPOCH = self.saved
+            self.ah._LIVE_CALL_RUNTIME, self.ah._LIVE_CALL_GATE, self.ah._CYCLE_LIMIT = self.saved
 
     def _call(self, minutes_left):
-        self.ah._HARNESS_DEADLINE_EPOCH = self.time.time() + minutes_left * 60 if minutes_left else None
+        from harness.cycle_limit import CycleLimit
+        self.ah._CYCLE_LIMIT = CycleLimit(self.time.time() + minutes_left * 60 if minutes_left else None)
         return json.loads(self.ah.agictl_call_pu.func(reason="x"))
+
+    def _movable(self, minutes_left, limit_minutes=90, ceiling_minutes=200):
+        """A cycle whose limit a person moves (state_live_chat.md P11)."""
+        from harness.cycle_limit import CycleLimit
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        now = self.time.time()
+        self.ah._CYCLE_LIMIT = CycleLimit(
+            now + minutes_left * 60, limit_minutes, now + ceiling_minutes * 60,
+            path=os.path.join(tmp.name, "limit"), cycle_id="coa-7")
+        return self.ah._CYCLE_LIMIT
+
+    def test_a_call_with_a_person_gets_its_full_length_and_moves_the_limit(self):
+        # 7 minutes left was "no time" before; the call moves the limit by the agent's 90 minutes.
+        limit = self._movable(7)
+        first = limit.deadline
+        self.assertEqual(json.loads(self.ah.agictl_call_pu.func(reason="x"))["status"], "connected")
+        self.assertEqual(self.placed, [15])
+        self.assertGreater(limit.deadline, first + 80 * 60)
+        with open(limit.path, encoding="utf-8") as handle:
+            self.assertEqual(handle.read().split(), ["coa-7", str(int(limit.deadline))])
+
+    def test_a_call_that_does_not_connect_moves_nothing(self):
+        limit = self._movable(40)
+        first = limit.deadline
+        self.ah._LIVE_CALL_RUNTIME.place = lambda reason, settings, **kw: {"success": True, "status": "missed"}
+        self.assertEqual(json.loads(self.ah.agictl_call_pu.func(reason="x"))["status"], "missed")
+        self.assertEqual(limit.deadline, first)
+        self.assertFalse(os.path.exists(limit.path))
+
+    def test_near_the_longest_cycle_a_call_is_cut_and_then_refused(self):
+        self._movable(7, ceiling_minutes=12)      # the limit can move to 12 minutes from now, no further
+        self.assertEqual(json.loads(self.ah.agictl_call_pu.func(reason="x"))["status"], "connected")
+        self.assertEqual(self.placed, [8])        # 12 min − 3 min margin, whole minutes
+        self._movable(5, ceiling_minutes=7)
+        self.assertEqual(json.loads(self.ah.agictl_call_pu.func(reason="x"))["status"], "no_time")
 
     def test_plenty_of_time_keeps_setting(self):
         self.assertEqual(self._call(40)["status"], "connected")
@@ -324,6 +396,147 @@ class TestCallClamp(unittest.TestCase):
     def test_no_deadline_keeps_setting(self):
         self._call(None)
         self.assertEqual(self.placed, [15])
+
+    def test_the_longest_call_saved_during_the_cycle_is_the_one_cut(self):
+        # The cycle began with 15 minutes; 45 was saved since. With 40 minutes left the
+        # call gets the time left, not the old 15.
+        self.minutes_now = 45
+        self.assertEqual(self._call(40)["status"], "connected")
+        self.assertEqual(self.placed, [36])  # 40 min − 3 min margin, whole minutes
+        self.placed.clear()
+        self.minutes_now = 10
+        self._call(40)
+        self.assertEqual(self.placed, [10])
+
+    def test_too_late_is_refused_before_anything_is_asked(self):
+        asked = []
+        self.ah._LIVE_CALL_RUNTIME.settings_now = lambda: asked.append(1) or {}
+        self.assertEqual(self._call(7)["status"], "no_time")
+        self.assertEqual(asked, [])
+
+
+class TestCallRoute(unittest.TestCase):
+    """What holds for a call is asked of the call bridge when the call is placed: the
+    service, the longest call, the ring time and the calls per cycle
+    (state_live_voice_call.md §3.17, LVC-80, LVC-81). The bridge's own answers are tested in
+    test_live_call_versavoice_cli."""
+
+    def setUp(self):
+        try:
+            import harness.agent_harness as ah
+        except ImportError as e:  # agitop venv has no langchain
+            self.skipTest(f"harness deps missing: {e}")
+        import live_call_config
+        self.ah, self.lcc = ah, live_call_config
+        self.routed = dict(self.NOW)
+        self.asked = 0
+        self.placed = []
+        self.limits = []
+        self.services = []
+        test = self
+
+        class Runtime:
+            def settings_now(self):
+                test.asked += 1
+                return test.routed
+
+            def place(self, reason, settings, **kw):
+                test.placed.append(kw.get("voice_route"))
+                test.services.append(kw.get("voice_services"))
+                test.limits.append((settings.max_minutes, settings.join_timeout_seconds,
+                                    settings.calls_per_cycle))
+                return {"success": True, "status": "connected"}
+
+            def shutdown(self, *a):
+                pass
+
+        from harness.cycle_limit import CycleLimit
+        self.saved = (ah._LIVE_CALL_RUNTIME, ah._LIVE_CALL_GATE, ah._CYCLE_LIMIT)
+        ah._LIVE_CALL_RUNTIME, ah._CYCLE_LIMIT = Runtime(), CycleLimit(None)
+        # The settings as they were when the cycle began: VersaVoice AI chosen.
+        ah._LIVE_CALL_GATE = type("Gate", (), {"ok": True, "settings": live_call_config.LiveCallSettings(
+            enabled=True, call_model="m", voice_model="gpt-live-1.2", max_minutes=15,
+            join_timeout_seconds=45, voice_route="versavoice")})
+
+    def tearDown(self):
+        if hasattr(self, "saved"):
+            self.ah._LIVE_CALL_RUNTIME, self.ah._LIVE_CALL_GATE, self.ah._CYCLE_LIMIT = self.saved
+
+    # What the settings file holds when the call is placed. The cycle began with a longest
+    # call of 15 minutes, a ring time of 45 seconds and 1 call per cycle (the gate below).
+    NOW = {"success": True, "voice_route": "versavoice", "reasons": [],
+           "max_minutes": 15, "join_timeout_seconds": 45, "calls_per_cycle": 1}
+
+    def _call(self, **routed):
+        self.routed = dict(self.NOW, **routed)
+        return json.loads(self.ah.agictl_call_pu.func(reason="x"))
+
+    def test_the_three_limits_saved_during_the_cycle_go_to_the_next_call(self):
+        self._call()
+        self._call(max_minutes=45, join_timeout_seconds=90, calls_per_cycle=4)
+        self.assertEqual(self.limits, [(15, 45, 1), (45, 90, 4)])
+        # The settings the cycle started with are left as they were.
+        self.assertEqual(self.ah._LIVE_CALL_GATE.settings.max_minutes, 15)
+
+    def test_a_limit_that_is_missing_or_no_number_places_no_call(self):
+        for broken in ({"max_minutes": None}, {"join_timeout_seconds": "soon"}):
+            out = self._call(**broken)
+            self.assertEqual((out["success"], out["status"]), (False, "failed"), broken)
+        with patch.object(self, "NOW", {k: v for k, v in self.NOW.items() if k != "calls_per_cycle"}):
+            out = self._call()
+        self.assertEqual(out["status"], "failed")
+        self.assertNotIn("calls_per_cycle", out["error"])
+        self.assertEqual(self.placed, [])
+
+    def test_the_route_the_bridge_names_goes_to_the_call(self):
+        for route in ("versavoice", "openai"):
+            self.placed.clear()
+            self.assertEqual(self._call(voice_route=route)["status"], "connected")
+            self.assertEqual(self.placed, [route])
+
+    def test_the_services_in_words_go_to_the_call(self):
+        # The call's answer names the service it runs on, from the bridge's words (LVC-84).
+        named = {"versavoice": "VersaVoice AI (Gemini Live 1)",
+                 "openai": "the Primary User's own OpenAI key (GPT-Live 1.2)"}
+        self._call(services=named)
+        self._call()                       # a bridge that names none: the call is still placed
+        self._call(services="VersaVoice AI")
+        self.assertEqual(self.services, [named, None, None])
+
+    def test_a_choice_saved_during_the_cycle_is_the_next_calls_route(self):
+        # The cycle began with VersaVoice AI chosen; "Calls run on" was then saved as the
+        # OpenAI key. The call after that runs on the key, in the same cycle.
+        self._call(voice_route="versavoice")
+        self._call(voice_route="openai")
+        self.assertEqual(self.placed, ["versavoice", "openai"])
+        self.assertEqual(self.asked, 2)     # asked at every call
+
+    def test_neither_route_no_call_is_placed(self):
+        out = self._call(voice_route="", reasons=["VersaVoice AI is not offered to this account yet",
+                                                  "OpenAI provider has no API key (GPT-Live)"])
+        self.assertEqual((out["success"], out["status"]), (False, "unavailable"))
+        self.assertIn("VersaVoice AI is not offered to this account yet; "
+                      "OpenAI provider has no API key (GPT-Live)", out["error"])
+        self.assertIn("Send a chat message instead", out["error"])
+        self.assertEqual(self.placed, [])
+
+    def test_a_voice_thinking_level_versavoice_ai_does_not_take(self):
+        out = self._call(voice_route="versavoice", reasons=["Voice thinking 'high' is not a level"])
+        self.assertEqual(out["status"], "unavailable")
+        self.assertIn("Voice thinking 'high'", out["error"])
+        self.assertEqual(self.placed, [])
+
+    def test_a_bridge_that_did_not_answer_places_no_call(self):
+        out = self._call(success=False, error="call bridge timed out", code="bridge_timeout")
+        self.assertEqual((out["success"], out["status"]), (False, "failed"))
+        self.assertNotIn("timed out", out["error"])
+        self.assertIn("Send a chat message instead", out["error"])
+        self.assertEqual(self.placed, [])
+
+    def test_a_route_that_is_neither_places_no_call(self):
+        out = self._call(voice_route="other")
+        self.assertEqual(out["status"], "failed")
+        self.assertEqual(self.placed, [])
 
 
 class TestShutdownNoticeWiring(unittest.TestCase):
@@ -766,20 +979,40 @@ class TestPlannedHoursWiring(unittest.TestCase):
 
     def test_the_wait_hands_over_mail_and_tasks_that_came_due(self):
         self.assertIn("listening, _inject_while_waiting, tick=_CACHE_KEEPALIVE.tick,", self.text)
-        self.assertIn("return _inject_midcycle_mail() or _inject_due_tasks()", self.text)
+        # A call the Primary User started in the app goes first (LVC-59).
+        self.assertIn("return _inject_waiting_call() or _inject_midcycle_mail() or _inject_due_tasks()",
+                      self.text)
 
-    def test_tasks_are_handed_over_only_while_nobody_is_chatting(self):
+    def test_tasks_are_handed_over_while_the_window_is_open(self):
+        # With nobody chatting (P10 rule 9) and with a person in the chat (P11 rule 6):
+        # between turns, never during a live call, never once a shutdown or sleep was told.
         body = self.text[self.text.index("def _inject_due_tasks() -> bool:"):
                          self.text.index("def _inject_while_waiting() -> bool:")]
-        self.assertLess(body.index("if not listening.unattended() or shutdown_told or sleep_told:"),
+        self.assertNotIn("listening.unattended()", body)
+        self.assertLess(body.index("if not listening.should_wait() or shutdown_told or sleep_told:"),
                         body.index("rows = _due_now()"))
-        self.assertIn("_unresolved_tool_call_ids(messages)", body)
+        self.assertLess(body.index("if live_runtime is not None and live_runtime.live:"),
+                        body.index("rows = _due_now()"))
+        self.assertIn("_in_call_turn() or _unresolved_tool_call_ids(messages)", body)
         self.assertIn("due_watch.forget(fresh)", body)
+        # One message for both: the task is not announced in the chat (the Primary User, 2026-12-30).
+        self.assertIn("due_message(fresh)", body)
         self.assertIn("[TASK DUE]", body)
 
+    def test_the_turn_for_a_handed_over_task_gets_the_full_step_allowance(self):
+        # P11 rule 8: as a turn a person starts.
+        body = self.text[self.text.index("def _inject_due_tasks() -> bool:"):
+                         self.text.index("def _inject_while_waiting() -> bool:")]
+        handed = body.index("messages.append(handed)")
+        self.assertIn("turn_base = step_count - call_steps", body[handed:])
+        self.assertIn("warned_80 = warned_end_off = False", body[handed:])
+
     def test_what_is_due_at_the_wake_is_not_news(self):
+        # In every cycle with a window, not only one opened for planned hours.
         opened = self.text.index("if listening.open_planned(args.listen_planned):")
-        self.assertIn("due_watch.news(_due_at_wake)", self.text[opened:opened + 900])
+        primed = self.text.index("if listening.enabled:\n        _due_at_wake = _due_now()", opened)
+        self.assertLess(primed - opened, 900)
+        self.assertIn("due_watch.news(_due_at_wake)", self.text[primed:primed + 200])
 
     def test_a_window_with_nobody_there_gets_the_working_cycles_time_warnings(self):
         self.assertIn("listening=listening.should_wait() and not listening.unattended())", self.text)

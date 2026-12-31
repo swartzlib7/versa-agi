@@ -7,6 +7,7 @@ import json
 import os
 import tempfile
 import unittest
+import unittest.mock
 
 CORE_INFRA = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 _spec = importlib.util.spec_from_file_location(
@@ -15,6 +16,20 @@ vv = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(vv)
 
 AGENTS = {"coa": {"protected": True}, "clerk": {"protected": False}}
+
+NEEDS_CLICK = unittest.skipUnless(
+    importlib.util.find_spec("click"),
+    "click is not installed in this interpreter; the agictl interpreter runs this test")
+
+
+def _cli():
+    """agictl's command module, loadable whichever test ran before this one."""
+    import sys
+    for folder in (os.path.join(CORE_INFRA, "agictl"), CORE_INFRA):
+        if folder not in sys.path:
+            sys.path.insert(0, folder)
+    import agictl.cli as cli
+    return cli
 
 
 def req(rid, kind, age=5, **more):
@@ -52,12 +67,12 @@ class TestKindToCommand(unittest.TestCase):
         self.assertIn("agent_comms", vv.KINDS)
 
     def test_live_call_is_not_switched_on_where_it_cannot_run(self):
-        # Live Call needs an OpenAI key and a call model on the machine.
+        # Live Call needs a call model on the machine, and something calls can run on.
         on = req("r", "setting", setting="features.live_call", value=True)
         off = req("r", "setting", setting="features.live_call", value=False)
-        commands, why = vv.commands_for(on, AGENTS, "OpenAI provider has no API key (GPT-Live voice)")
+        commands, why = vv.commands_for(on, AGENTS, "no call model set ([live_call] call_model)")
         self.assertIsNone(commands)
-        self.assertIn("OpenAI provider has no API key", why)
+        self.assertIn("no call model set", why)
         self.assertEqual(vv.commands_for(off, AGENTS, "no key")[0],
                          [["system", "config", "set-ini", "features", "live_call", "false"]])
         self.assertEqual(vv.commands_for(on, AGENTS, "")[0],
@@ -67,9 +82,83 @@ class TestKindToCommand(unittest.TestCase):
         self.assertEqual(vv.live_call_blocked(["Live Call is off ([features] live_call)"]), "")
         self.assertEqual(
             vv.live_call_blocked(["Live Call is off ([features] live_call)",
-                                  "OpenAI provider has no API key (GPT-Live voice)",
+                                  "VersaVoice AI is not offered to this account yet",
+                                  "OpenAI provider has no API key (GPT-Live)",
                                   "no call model set ([live_call] call_model)"]),
-            "OpenAI provider has no API key (GPT-Live voice); no call model set ([live_call] call_model)")
+            "VersaVoice AI is not offered to this account yet; OpenAI provider has no API key (GPT-Live); "
+            "no call model set ([live_call] call_model)")
+
+    def test_the_gates_own_words_for_off_are_the_ones_left_out(self):
+        import live_call_config as lcc
+        off = lcc.LiveCallSettings(enabled=False, call_model="", voice_model="gpt-live-1.2",
+                                   max_minutes=25, join_timeout_seconds=45)
+        reasons = lcc.evaluate_gate("coa", settings=off, catalog={}, key_check=lambda slug: False,
+                                    offer=lcc.VoiceOffer(False)).reasons
+        self.assertTrue(any(r.startswith("Live Call is off") for r in reasons))
+        self.assertEqual(vv.live_call_blocked(reasons),
+                         "VersaVoice AI is not offered to this account yet; "
+                         "OpenAI provider has no API key (GPT-Live); no call model set ([live_call] call_model)")
+
+    def test_what_calls_run_on_is_one_of_the_two(self):
+        import live_call_config as lcc
+        self.assertEqual(set(vv.VOICE_ROUTES), set(lcc.VOICE_ROUTES))
+        for route in vv.VOICE_ROUTES:
+            self.assertTrue(lcc.validate_setting("live_call", "voice_route", route)[0])
+            self.assertEqual(
+                vv.commands_for(req("r", "setting", setting="live_call.voice_route", value=route), AGENTS)[0],
+                [["system", "config", "set-ini", "live_call", "voice_route", route]])
+        for value in ("google", "OpenAI", "", True, 1, None, ["openai"]):
+            commands, why = vv.commands_for(req("r", "setting", setting="live_call.voice_route", value=value), AGENTS)
+            self.assertIsNone(commands, value)
+            self.assertEqual(why, "That value does not fit this setting.")
+
+    def test_one_that_cannot_be_used_here_is_not_chosen(self):
+        routes = {"versavoice": "", "openai": "Calls cannot run on your own OpenAI key on this machine: "
+                                              "OpenAI provider has no API key."}
+        commands, why = vv.commands_for(
+            req("r", "setting", setting="live_call.voice_route", value="openai"), AGENTS, "", routes)
+        self.assertIsNone(commands)
+        self.assertEqual(why, routes["openai"])
+        self.assertEqual(vv.commands_for(
+            req("r", "setting", setting="live_call.voice_route", value="versavoice"), AGENTS, "", routes)[0],
+            [["system", "config", "set-ini", "live_call", "voice_route", "versavoice"]])
+        # Not known what can be used (the routes could not be read): the machine's own check decides.
+        self.assertIsNotNone(vv.commands_for(
+            req("r", "setting", setting="live_call.voice_route", value="openai"), AGENTS, "", None)[0])
+
+    def test_apply_refuses_one_that_cannot_be_used_and_runs_nothing(self):
+        ran = []
+        routes = {"versavoice": "Calls cannot run on VersaVoice AI on this machine: not offered to this account yet.",
+                  "openai": ""}
+        with tempfile.TemporaryDirectory() as folder:
+            out = vv.apply([dict(req("r1", "setting", setting="live_call.voice_route", value="versavoice"),
+                                 ageSeconds=5),
+                            dict(req("r2", "setting", setting="live_call.voice_route", value="openai"),
+                                 ageSeconds=5)],
+                           AGENTS, lambda argv: (ran.append(argv), (True, ""))[1],
+                           os.path.join(folder, "done"), voice_routes=routes)
+        self.assertEqual([(o["id"], o["status"]) for o in out], [("r1", "failed"), ("r2", "done")])
+        self.assertEqual(out[0]["message"], routes["versavoice"])
+        self.assertEqual(ran, [["system", "config", "set-ini", "live_call", "voice_route", "openai"]])
+
+    @NEEDS_CLICK
+    def test_the_reasons_the_machine_gives_for_each(self):
+        cli = _cli()
+        import live_call_config as lcc
+        settings = lcc.LiveCallSettings(enabled=True, call_model="m", voice_model="gpt-live-1.2",
+                                        max_minutes=25, join_timeout_seconds=45)
+        for offered, keyed, expected in (
+                (True, True, {"versavoice": "", "openai": ""}),
+                (False, False, {
+                    "versavoice": "Calls cannot run on VersaVoice AI on this machine: "
+                                  "not offered to this account yet.",
+                    "openai": "Calls cannot run on your own OpenAI key on this machine: "
+                              "OpenAI provider has no API key."})):
+            routing = lcc.voice_routing(settings, offer=lcc.VoiceOffer(offered), key_check=lambda slug: keyed)
+            with unittest.mock.patch.object(lcc, "voice_routing", return_value=routing):
+                self.assertEqual(cli._vv_voice_routes(), expected)
+        with unittest.mock.patch.object(lcc, "voice_routing", side_effect=OSError("x")):
+            self.assertIsNone(cli._vv_voice_routes())
 
     def test_chat_listening_takes_only_the_values_agitop_offers(self):
         import agent_limits
@@ -134,6 +223,7 @@ class TestKindToCommand(unittest.TestCase):
         self.assertEqual(set(vv.SETTINGS), {
             "features.live_link", "features.live_call", "live_chat.idle_minutes",
             "versavoice.sync_interval", "live_call.max_minutes", "live_call.calls_per_cycle",
+            "live_call.voice_route",
         })
 
     def test_live_call_values_match_what_the_machine_accepts(self):
@@ -151,6 +241,33 @@ class TestKindToCommand(unittest.TestCase):
         block = source[source.index("def _vv_machine_state("):source.index("def _vv_live_call_blocked(")]
         self.assertIn('"live_call.max_minutes": int(call.max_minutes)', block)
         self.assertIn('"live_call.calls_per_cycle": int(call.calls_per_cycle)', block)
+
+    @NEEDS_CLICK
+    def test_the_machine_sends_up_what_calls_run_on(self):
+        cli = _cli()
+        import live_call_config as lcc
+        settings = lcc.LiveCallSettings(enabled=True, call_model="m", voice_model="gpt-live-1.2",
+                                        max_minutes=25, join_timeout_seconds=45, voice_route="openai")
+        routing = lcc.voice_routing(
+            settings, offer=lcc.VoiceOffer(True, "", "gemini-live-1", "Gemini Live 1", (), 1),
+            key_check=lambda slug: False)
+        with unittest.mock.patch.object(lcc, "read_settings", return_value=settings), \
+                unittest.mock.patch.object(lcc, "voice_routing", return_value=routing):
+            sent_settings, sent_voice = cli._vv_live_call_state()
+        self.assertEqual(sent_settings, {"live_call.max_minutes": 25, "live_call.calls_per_cycle": 5,
+                                         "live_call.voice_route": "openai"})
+        with open(os.path.join(CORE_INFRA, "agictl", "cli.py"), encoding="utf-8") as handle:
+            source = handle.read()
+        block = source[source.index("def _vv_machine_state("):source.index("def _vv_live_call_state(")]
+        self.assertIn("call_settings, call_voice = _vv_live_call_state()", block)
+        self.assertIn('state["liveCallVoice"] = call_voice', block)
+        self.assertEqual(sent_voice, {
+            "route": "versavoice",
+            "routes": {"versavoice": {"usable": True, "reason": "", "model": "gemini-live-1",
+                                      "modelName": "Gemini Live 1"},
+                       "openai": {"usable": False, "reason": "no_key", "model": "gpt-live-1.2",
+                                  "modelName": "GPT-Live 1.2"}},
+        })
 
     def test_only_the_listed_settings_with_values_that_fit(self):
         good = (("features.live_link", True, ["features", "live_link", "true"]),
@@ -175,6 +292,7 @@ class TestKindToCommand(unittest.TestCase):
                ("live_call.calls_per_cycle", 0), ("live_call.calls_per_cycle", 6),
                ("live_call.calls_per_cycle", "3"), ("live_call.calls_per_cycle", True),
                ("live_call.call_model", "x"), ("live_call.voice_model", "x"),
+               ("live_call.voice_thinking", "low"), ("live_call.voice_route", "gemini"),
                ("live_call.join_timeout_seconds", 45),
                (None, True), ("features", True))
         for key, value in bad:

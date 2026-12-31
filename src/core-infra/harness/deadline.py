@@ -5,6 +5,9 @@ closes the cycle there; Lifeline's ``timeout`` is a backstop 5 minutes later.
 The agent is told nothing at the start (no pressure). It gets two messages,
 each once: wrap up, then close now. Both come earlier for an agent whose
 steps are slow.
+
+A person in the cycle moves the limit (state_live_chat.md P11, ``cycle_limit``).
+The warnings then start again, counted from the moved limit.
 """
 
 from __future__ import annotations
@@ -78,6 +81,15 @@ class DeadlineWarnings:
         self.started = started_epoch if started_epoch is not None else clock()
         self._typical = typical_step or (lambda: 0.0)
         self._sent: set[str] = set()
+        # The half rule counts from the start, or from the last move of the limit.
+        self._half_from = self.started
+
+    def move(self, deadline_epoch: float) -> None:
+        """The limit moved (state_live_chat.md P11 rule 3): both warnings can be
+        sent again, and nothing is sent before half the new time has passed."""
+        self.deadline = float(deadline_epoch)
+        self._half_from = self._clock()
+        self._sent.clear()
 
     def _step(self) -> float:
         try:
@@ -99,7 +111,7 @@ class DeadlineWarnings:
 
     def _first_half(self, now: float) -> bool:
         """Nothing is sent, and nothing is closed, before half the limit has passed."""
-        return (now - self.started) < (self.deadline - self.started) / 2.0
+        return (now - self._half_from) < (self.deadline - self._half_from) / 2.0
 
     def due(self, listening: bool = False) -> tuple[str, str] | None:
         """(stage, message) for the most urgent unsent warning, else None.

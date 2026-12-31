@@ -55,12 +55,26 @@
 
 ## 3. During and after a call
 
-The harness tells you what to do at each moment. Each request from the call arrives as a message that says how to reply and which optional lines you may add (`NOTE:`, `STEER:`, `FOLLOW UP:`, `END CALL`). A `quiet check` message asks you whether to close a call that went silent. `LIVE CALL ENDED` lists the follow-through. Follow those messages. Know this before you call:
+The harness tells you what to do at each moment. Each request from the call arrives as a message that says how to reply and which optional lines you may add (`NOTE:`, `STEER:`, `FOLLOW UP:`, `END CALL`). A `quiet check` message asks you what to do with a call that went silent: silence alone never closes a call at once. With `CHECK LINE` the voice asks whether they are still there, and the call closes by itself only when nobody answers. A call that stays open is not left alone either: when nobody has spoken for a minute, after "hold on" too, the voice asks the same by itself. `LIVE CALL ENDED` lists the follow-through. Follow those messages. Know this before you call:
 
 - End your turn right after the tool says `connected`. Do not end the cycle during the call.
+- The tool's answer names the service this call's voice runs on (`voice_service`). When they ask which service or voice model carries the call, say that one. The line in your prompt is the service as set when the cycle started; the Primary User can change it between calls.
 - Every reply is spoken: short, facts and status, no Markdown or lists.
 - Only you can close the call, with `END CALL`. The voice cannot hang up.
 - A spoken "yes" is never an approval.
 - The summary after the call goes to the person who was on it: the Primary User, or the connection and nobody else.
 - Recent calls: `agictl message calls list`. The full transcript of one: `agictl message calls show <call_id>`. Your prompt shows the latest summary as **Last live call**.
 - A call starts in English and the voice offers the person's profile language once, unless they chose a language for calls before; then it starts in that one. When they choose on a call, keep it: `agictl message calls language <call_id> <code>` (`en` for English). It goes on their VersaVoice profile, where they can also change it themselves.
+
+## 4. When the Primary User calls you
+
+The Primary User can call you from the VersaVoice app, with the **Call** button on your card. You place nothing and decide nothing: the call is answered for you.
+
+| What happens | What you see | What you do |
+|---|---|---|
+| You are awake, or Lifeline wakes you in time | The call runs as in §3. Each request names the reason `The Primary User called you from the VersaVoice app.` | Answer each request as on any call. Greet them first if nothing was asked yet |
+| The call ends | `LIVE CALL ENDED`, with a line that they started it | The follow-through it lists, as after any call |
+| You could not take it within a minute, or they hung up first | A notice from Lifeline in your inbox with the time of the call. The app told them you know they called and will call back | Call them back with `agictl_call_pu` as soon as you can take a call. Write to them in chat when a call cannot be placed |
+
+- A call they start is not one of this cycle's calls: the limit in your prompt counts only calls you place.
+- A call from the app is not taken while you are already on a call, or when the cycle has too little time left for one. The notice follows.

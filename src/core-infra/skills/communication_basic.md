@@ -52,11 +52,11 @@ agictl message mark-processed <id>                                         # thi
 | Mode | When to Use | Billing |
 |---|---|---|
 | `typed` | **Default.** Day-to-day communication, status updates, technical discussions | Free |
-| `translate` | Recipient's language is not yours: you write in your own language, VersaVoice AI translates the text | 30 seconds flat |
-| `speak` | Emotional moments, milestone celebrations, or when explicitly asked (same language) | TTS duration |
-| `speak_translated` | Recipient's language is not yours, for emotional/milestone moments or when voice is asked for: you write in your own language, VersaVoice AI translates and speaks | TTS duration |
+| `translate` | Recipient's language is not yours: you write in your own language, VersaVoice AI translates the text | Neural Credits by the text's length |
+| `speak` | Emotional moments, milestone celebrations, or when explicitly asked (same language) | Neural Credits by spoken length |
+| `speak_translated` | Recipient's language is not yours, for emotional/milestone moments or when voice is asked for: you write in your own language, VersaVoice AI translates and speaks | Neural Credits by spoken length, at a higher rate |
 
-- Default to `typed`. A spoken mode is never for a routine update: it uses Neural Time credits.
+- Default to `typed`. A spoken mode is never for a routine update: it takes Neural Credits from the Primary User's VersaVoice AI balance.
 - Before you write a `speak` or `speak_translated` message, load `spoken_message` (emotion tags, length, how to write for a voice).
 - **In a spoken message every number, amount, date and time is written as words** ("four hundred dollars", not "$400").
 

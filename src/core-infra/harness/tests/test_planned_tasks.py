@@ -92,19 +92,36 @@ class TestRead(unittest.TestCase):
 
 
 class TestMessage(unittest.TestCase):
+    """state_live_chat.md P11 rule 7 (the Primary User, 2026-12-30): the task is done
+    without a word in the chat about it, whether or not a person is there."""
+
     def test_one_task(self):
         text = due_message([task(12)])
-        self.assertIn("⏰ TASK DUE — A task came due while your chat is open for planned hours and "
-                      "nobody is chatting:", text)
+        self.assertIn("⏰ TASK DUE — A task came due while your chat is open:", text)
         self.assertIn("- #12 Send the report (due 2026-03-02 07:10 EST)", text)
         self.assertIn("Work on it now, as in any cycle (the task protocol).", text)
-        self.assertIn("a message from a person still comes first", text)
+
+    def test_it_is_not_announced_and_its_outcome_is_not_reported_in_the_chat(self):
+        text = due_message([task(12)])
+        self.assertIn("Do not announce it in the chat and do not report the outcome there: tell a "
+                      "person about it only when the task itself says to.", text)
+
+    def test_a_person_still_comes_first_and_hears_of_it_only_when_kept_waiting(self):
+        text = due_message([task(12)])
+        self.assertIn("a message from a person still comes first: answer it.", text)
+        self.assertIn("Only when the task then keeps that person waiting, tell them in one line, or "
+                      "move the task's due time (`agictl task snooze <id> <minutes>`).", text)
 
     def test_several(self):
         text = due_message([task(12), task(13, title="Back up the books", due=None)])
-        self.assertIn("2 tasks came due", text)
+        self.assertIn("2 tasks came due while your chat is open:", text)
         self.assertIn("- #13 Back up the books\n", text)
         self.assertIn("Work on them now", text)
+        self.assertIn("Do not announce them in the chat", text)
+
+    def test_there_is_one_message_for_a_chat_with_and_without_a_person(self):
+        import inspect
+        self.assertEqual(list(inspect.signature(due_message).parameters), ["rows"])
 
 
 if __name__ == "__main__":

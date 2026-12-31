@@ -222,6 +222,19 @@ class TestPlace(unittest.TestCase):
         self.assertEqual(refused["status"], "refused")
         self.assertIn("1 call per cycle", refused["error"])
 
+    def test_a_number_raised_during_the_cycle_lets_the_next_call_through(self):
+        # The call tool hands over the settings as they are when the call is placed
+        # (LVC-81): Calls per cycle raised from 1 to 2 after the first call.
+        bridge = FakeBridge(open_status="offline")
+        rt, _ = _runtime(bridge, FakeSocket())
+        rt.place("x", SETTINGS)
+        refused = rt.place("again", SETTINGS)
+        self.assertEqual(refused["status"], "refused")
+        self.assertIn("the new number holds from the next call", refused["error"])
+        two = dataclasses.replace(SETTINGS, calls_per_cycle=2)
+        self.assertEqual(rt.place("again", two)["status"], "offline")
+        self.assertEqual(rt.place("third", two)["status"], "refused")
+
     def test_calls_per_cycle_setting_allows_a_second_call(self):
         two = dataclasses.replace(SETTINGS, calls_per_cycle=2)
         bridge = FakeBridge(offers=[{"status": "offered", "sdp_offer": "v=0 offer"},
@@ -517,7 +530,9 @@ class TestVoiceCardAndSummary(unittest.TestCase):
         self.assertIn("first name, Sam", card)
         self.assertNotIn("full name", card)
         self.assertIn("never say a placeholder", card)
-        self.assertLess(len(card.split()), 520)   # ≈ 700 tokens
+        # 520 until the two lines on an acknowledgement and on waiting (LVC-89, LVC-90);
+        # 560 until the acknowledgement rule was made exact (D65).
+        self.assertLess(len(card.split()), 575)   # ≈ 770 tokens
 
     def test_pu_call_name_is_first_name_only(self):
         self.assertEqual(lc.pu_call_name({"first_name": "Alex", "display_name": "Alex Morgan"}), "Alex")
@@ -901,10 +916,33 @@ class TestVoiceCardAndSummary(unittest.TestCase):
         self.assertIn("## ── LIVE CALL", ready)
         self.assertIn("agictl_call_pu", ready)
         self.assertIn("Last live call: 2026-09-26", ready)
-        self.assertIn("up to 1 call per cycle", ready)
+        self.assertIn("up to 1 call per cycle as set now; the tool goes by the number set when "
+                      "a call is placed", ready)
         self.assertIn("up to 3 calls per cycle",
                       lc.prompt_block(ready=True, reasons="ready", call_model="m", language=lc.ENGLISH,
                                       last_call="", calls_per_cycle=3))
+        # What calls run on, and a machine with no OpenAI key: a connection cannot be
+        # called from it (§3.17, A5), so the prompt does not offer that call.
+        on_vv = lc.prompt_block(ready=True, reasons="ready", call_model="m", language=lc.ENGLISH,
+                                last_call="", calls_run_on="calls run on VersaVoice AI (Gemini Live 1)")
+        # The line holds what was set when the cycle started; each call's answer names its
+        # own service (LVC-84).
+        self.assertIn("Call language: English. Calls run on VersaVoice AI (Gemini Live 1). That is "
+                      "the service as set when this cycle started. The Primary User can change it "
+                      "at any time: the tool's answer names the service each call runs on.\n", on_vv)
+        self.assertIn("the Primary User, or a VersaVoice connection, with the `agictl_call_pu` tool", on_vv)
+        moved = lc.prompt_block(ready=True, reasons="ready", call_model="m", language=lc.ENGLISH, last_call="",
+                                calls_run_on="calls run on your own OpenAI key (GPT-Live 1.2). VersaVoice AI is "
+                                             "chosen and is not offered to this account yet.")
+        self.assertIn("is not offered to this account yet. That is the service as set when this "
+                      "cycle started.", moved)
+        no_key = lc.prompt_block(ready=True, reasons="ready", call_model="m", language=lc.ENGLISH,
+                                 last_call="", calls_run_on="calls run on VersaVoice AI (Gemini Live 1)",
+                                 connection_calls=False)
+        self.assertIn("you can call the Primary User with the `agictl_call_pu` tool", no_key)
+        self.assertNotIn("or a VersaVoice connection", no_key)
+        self.assertIn("A connection cannot be called from this machine: that call runs on the Primary "
+                      "User's own OpenAI key, and there is none. Send them a chat message.\n", no_key)
         off = lc.prompt_block(ready=False, reasons="no call model set", call_model="none",
                               language=lc.ENGLISH, last_call="")
         self.assertIn("Do not offer calls", off)
@@ -960,7 +998,7 @@ class TestAgentHangup(unittest.TestCase):
         everything = lc.backend_abilities(list(lc.TOOL_WORDS))
         card = lc.voice_instructions("Versa", "Sam", "Task 12 needs a day.", backend=everything,
                                      style_notes="prefers short updates")
-        self.assertLess(len(card.split()), 560)
+        self.assertLess(len(card.split()), 600)
 
     def test_every_harness_tool_has_plain_words_or_is_never_named(self):
         """A new tool gets a TOOL_WORDS row, or the voice would not know the backend can do it."""
@@ -1145,6 +1183,179 @@ class TestQuietCheck(unittest.TestCase):
         self.assertEqual(snap["delegations"][-1]["delegation_id"], "quiet_check_1")
         self.assertTrue(snap["delegations"][-1]["end_call"])
 
+    # ── The staged ending of a quiet call (D62, the Primary User 2026-12-29) ──
+
+    @staticmethod
+    def _said(sock):
+        return [e["content"] for e in sock.sent if e["type"] == "session.instructions.append"]
+
+    @staticmethod
+    def _they_speak_when(sock, told, words="Yes, I'm here. What is due today?"):
+        """The person speaks, and the voice hands it over, as soon as the voice is told ``told``."""
+        real = sock.send
+
+        def send(raw):
+            real(raw)
+            event = json.loads(raw)
+            if event["type"] == "session.instructions.append" and event.get("content") == told:
+                sock.push({"type": "session.input_transcript.delta", "delta": words})
+                sock.push({"type": "session.delegation.created", "delegation": {"id": "item_2"}})
+        sock.send = send
+
+    def test_check_line_is_a_line_of_its_own_and_never_spoken(self):
+        for text in ("CHECK LINE", "`CHECK LINE`", "check line."):
+            reply = lc.parse_reply(text)
+            self.assertTrue(reply.check_line, text)
+            self.assertEqual(reply.spoken, "", text)
+            self.assertFalse(reply.end_call, text)
+        self.assertFalse(lc.parse_reply("I will check the line of the report.").check_line)
+
+    def test_quiet_the_voice_asks_then_says_it_closes_then_the_call_closes(self):
+        rt, bridge, sock, clock = self._connected()
+        check = self._answer_then(rt, sock, clock, ("pu", "Thanks."), ("voice", "You're welcome."))
+        self.assertIn("only `CHECK LINE`", check)
+        before = clock.now
+        ended = rt.next_injection("CHECK LINE")
+        self.assertEqual(self._said(sock)[-2:], [lc.LINE_CHECK_ASK, lc.LINE_CHECK_CLOSING])
+        self.assertIn("session.close", sock.sent_types())
+        self.assertIn("LIVE CALL ENDED (agent_hangup", ended)
+        self.assertIn("The call closed because nobody answered", ended)
+        # Six seconds for an answer, then three more after the voice said the call closes.
+        self.assertGreaterEqual(
+            clock.now - before, lc.LINE_CHECK_ANSWER_SECONDS + lc.LINE_CHECK_CLOSING_SECONDS)
+
+    def test_an_answer_to_the_question_keeps_the_call(self):
+        rt, bridge, sock, clock = self._connected()
+        self._answer_then(rt, sock, clock, ("pu", "Hold on."), ("voice", "Sure."))
+        self._they_speak_when(sock, lc.LINE_CHECK_ASK)
+        nxt = rt.next_injection("CHECK LINE")
+        self.assertIn("item_2", nxt)
+        self.assertIn("What is due today?", nxt)
+        self.assertNotIn(lc.LINE_CHECK_CLOSING, self._said(sock))
+        self.assertNotIn("session.close", sock.sent_types())
+        self.assertFalse(rt.closed_quiet)
+        rt.shutdown()
+
+    def test_a_word_after_the_voice_said_it_closes_keeps_the_call_too(self):
+        rt, bridge, sock, clock = self._connected()
+        self._answer_then(rt, sock, clock, ("pu", "Hold on."), ("voice", "Sure."))
+        self._they_speak_when(sock, lc.LINE_CHECK_CLOSING)
+        nxt = rt.next_injection("CHECK LINE")
+        self.assertIn("item_2", nxt)
+        self.assertNotIn("session.close", sock.sent_types())
+        quiet = [e["content"] for e in sock.sent if e["type"] == "session.thinking.append"]
+        self.assertIn(lc.LINE_CHECK_STAYS, quiet)
+        rt.shutdown()
+
+    # ── No call waits on a line nobody looks at (LVC-95, the Primary User 2026-12-29) ──
+
+    def _wait_after(self, rt, reply):
+        """COA answers ``reply`` and the harness waits for work again, in a thread."""
+        import threading
+        out = {}
+        worker = threading.Thread(target=lambda: out.update(next=rt.next_injection(reply)))
+        worker.start()
+        time.sleep(0.2)
+        return worker, out
+
+    def test_a_held_call_nobody_speaks_on_is_asked_after_a_minute_then_closes(self):
+        rt, bridge, sock, clock = self._connected()
+        self._answer_then(rt, sock, clock, ("pu", "Hold on."), ("voice", "Sure."))
+        worker, out = self._wait_after(rt, "NO REPLY")
+        self.assertNotIn(lc.LINE_CHECK_ASK, self._said(sock))
+        before = clock.now
+        clock.now += lc.LINE_IDLE_SECONDS + 1
+        worker.join(timeout=10)
+        self.assertFalse(worker.is_alive(), "the held call is still waiting")
+        self.assertEqual(self._said(sock)[-2:], [lc.LINE_CHECK_ASK, lc.LINE_CHECK_CLOSING])
+        self.assertIn("session.close", sock.sent_types())
+        self.assertIn("LIVE CALL ENDED (agent_hangup", out["next"])
+        self.assertIn("The call closed because nobody answered", out["next"])
+        # The harness ran it by itself: COA was asked once, at the quiet check.
+        self.assertEqual((rt.quiet_checks, rt.idle_checks), (1, 1))
+        self.assertGreaterEqual(
+            clock.now - before,
+            lc.LINE_IDLE_SECONDS + lc.LINE_CHECK_ANSWER_SECONDS + lc.LINE_CHECK_CLOSING_SECONDS)
+
+    def test_a_word_at_the_one_minute_question_keeps_the_held_call(self):
+        rt, bridge, sock, clock = self._connected()
+        self._answer_then(rt, sock, clock, ("pu", "Hold on."), ("voice", "Sure."))
+        self._they_speak_when(sock, lc.LINE_CHECK_ASK)
+        worker, out = self._wait_after(rt, "NO REPLY")
+        clock.now += lc.LINE_IDLE_SECONDS + 1
+        worker.join(timeout=10)
+        self.assertFalse(worker.is_alive())
+        self.assertIn("item_2", out["next"])
+        self.assertIn("What is due today?", out["next"])
+        self.assertNotIn(lc.LINE_CHECK_CLOSING, self._said(sock))
+        self.assertNotIn("session.close", sock.sent_types())
+        self.assertFalse(rt.closed_quiet)
+        rt.shutdown()
+
+    def test_an_answer_nobody_replies_to_is_asked_after_a_minute_too(self):
+        rt, bridge, sock, clock = self._connected()
+        worker, out = self._wait_after(rt, "Yes, it is fixed.")
+        self._say(sock, ("voice", "Yes, it is fixed. Does that answer it?"))
+        clock.now += lc.LINE_IDLE_SECONDS + 1
+        worker.join(timeout=10)
+        self.assertFalse(worker.is_alive())
+        self.assertEqual(self._said(sock)[-2:], [lc.LINE_CHECK_ASK, lc.LINE_CHECK_CLOSING])
+        self.assertIn("The call closed because nobody answered", out["next"])
+        self.assertEqual((rt.quiet_checks, rt.idle_checks), (0, 1))
+
+    def test_the_minute_counts_from_the_last_word_and_from_the_start_of_the_wait(self):
+        rt, bridge, sock, clock = self._connected()
+        session = rt.session
+        since = clock.now
+        clock.now += lc.LINE_IDLE_SECONDS - 1
+        self.assertFalse(session.line_left_quiet(since))
+        clock.now += 1
+        self.assertTrue(session.line_left_quiet(since))
+        # A word from either side starts the minute again.
+        self._say(sock, ("pu", "Still here."))
+        self.assertFalse(session.line_left_quiet(since))
+        clock.now += lc.LINE_IDLE_SECONDS
+        self.assertTrue(session.line_left_quiet(since))
+        # A wait that begins after a long silent piece of work does not count that work.
+        self.assertFalse(session.line_left_quiet(clock.now))
+        # A request in hand is never a quiet line.
+        sock.push({"type": "session.delegation.created", "delegation": {"id": "item_9"}})
+        time.sleep(0.1)
+        self.assertFalse(session.line_left_quiet(since))
+        rt.shutdown()
+
+    def test_the_quiet_check_tells_coa_the_line_is_looked_at_again(self):
+        rt, bridge, sock, clock = self._connected()
+        check = self._answer_then(rt, sock, clock, ("pu", "Hold on."), ("voice", "Sure."))
+        self.assertIn(f"nobody speaks for {int(lc.LINE_IDLE_SECONDS)} seconds", check)
+        self.assertEqual(lc.LINE_IDLE_SECONDS, 30)
+        rt.shutdown()
+
+    def test_no_line_check_when_they_spoke_while_coa_looked(self):
+        rt, bridge, sock, clock = self._connected()
+        self._answer_then(rt, sock, clock, ("pu", "Hold on."), ("voice", "Sure."))
+        self._say(sock, ("pu", "I'm back."))
+        sock.push({"type": "session.closed", "reason": "remote_hangup"})
+        rt.next_injection("CHECK LINE")
+        self.assertNotIn(lc.LINE_CHECK_ASK, self._said(sock))
+
+    def test_end_call_at_a_quiet_check_waits_three_seconds_for_a_word(self):
+        rt, bridge, sock, clock = self._connected()
+        self._answer_then(rt, sock, clock, ("pu", "Hold on."), ("voice", "Sure."))
+        real = rt.session.ending
+
+        def ending(wire, spoken):
+            told = real(wire, spoken)
+            sock.push({"type": "session.input_transcript.delta", "delta": "Wait, I'm still here."})
+            sock.push({"type": "session.delegation.created", "delegation": {"id": "item_2"}})
+            return told
+        rt.session.ending = ending
+        nxt = rt.next_injection("END CALL")
+        self.assertIn("item_2", nxt)
+        self.assertNotIn("session.close", sock.sent_types())
+        self.assertFalse(rt.hangup_requested)
+        rt.shutdown()
+
     def test_no_reply_says_nothing_and_the_call_goes_on(self):
         rt, bridge, sock, clock = self._connected()
         self._answer_then(rt, sock, clock, ("pu", "Hmm, let me think."),
@@ -1176,7 +1387,7 @@ class TestQuietCheck(unittest.TestCase):
         worker = threading.Thread(target=lambda: out.update(next=rt.next_injection("NO REPLY")))
         worker.start()
         time.sleep(0.2)
-        clock.now += 60                      # a long silence, no new words
+        clock.now += lc.LINE_IDLE_SECONDS - 10   # a long silence, no new words
         time.sleep(0.3)
         self.assertTrue(worker.is_alive(), "a second check ran with no new exchange")
         self.assertEqual(rt.quiet_checks, 1)
@@ -1192,7 +1403,7 @@ class TestQuietCheck(unittest.TestCase):
         worker.start()
         time.sleep(0.15)
         self._say(sock, ("voice", "Yes, it is fixed. Does that answer it?"))
-        clock.now += 60
+        clock.now += lc.LINE_IDLE_SECONDS - 10
         time.sleep(0.3)
         self.assertTrue(worker.is_alive())
         self.assertEqual(rt.quiet_checks, 0)
@@ -1207,7 +1418,7 @@ class TestQuietCheck(unittest.TestCase):
         worker.start()
         time.sleep(0.15)
         self._say(sock, ("voice", "Anything else?"), ("pu", "Let me see."))
-        clock.now += 60
+        clock.now += lc.LINE_IDLE_SECONDS - 10
         time.sleep(0.3)
         self.assertTrue(worker.is_alive())
         self.assertEqual(rt.quiet_checks, 0)
@@ -1240,7 +1451,7 @@ class TestQuietCheck(unittest.TestCase):
         time.sleep(0.15)
         self._say(sock, ("pu", "Bye."), ("voice", "Bye for now."))
         sock.push({"type": "session.delegation.created", "delegation": {"id": "item_bye"}})
-        clock.now += 60
+        clock.now += lc.LINE_IDLE_SECONDS - 10
         worker.join(timeout=8)
         self.assertIn("item_bye", out["next"])
         self.assertEqual(rt.quiet_checks, 0)

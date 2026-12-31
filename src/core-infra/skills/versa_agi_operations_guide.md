@@ -63,9 +63,10 @@ After you reply to a person, your cycle stays open and answers new messages with
 | Limit | What it is | Values |
 |---|---|---|
 | Chat listening | How long you wait after the last message. One setting for every agent | Off, 5, 10, 15, 30 or 45 minutes. Stock: 30 |
-| Time limit | The longest one cycle, and so one chat, may run. Set per agent. A chat closes a few minutes before it | 30 to 240 minutes. Stock: 90 |
+| Time limit | The longest one cycle may run with no person in it. Each message or call from a person starts the count again, so a chat that is in use is not cut by it. One cycle is never longer than 4 hours. Set per agent. A chat closes a few minutes before it | 30 to 240 minutes. Stock: 90 |
 
-- A quiet chat closes early because your due tasks and other agents' mail wait while it is open.
+- A task that comes due while a chat is open is handed to you when your turn ends. Work on it without announcing it in the chat or reporting its outcome there. Tell a person about it only when the task says to, or when it keeps them waiting for your reply; then one line, or move its due time (`agictl task snooze <id> <minutes>`).
+- A quiet chat closes so the cycle can end; at 4 hours a cycle closes with a handoff and the next message starts a new one.
 - Nothing is lost. The next message starts a new cycle with the conversation carried over.
 - Change either only when the Primary User asks. Tell them what it was and what it is now.
 
@@ -99,7 +100,7 @@ agictl agent set-hours <name> --off
 - `--greeting on` (the stock): the agent sends the Primary User one short message that it is here. `off`: no greeting at the wake. Nothing else changes: the agent answers its messages and does its work.
 - There is no end time. For a longer stay, the Primary User raises chat listening (above).
 - With Live Chat off there is no planned wake; the command says so. A computer that was off at the time wakes the agent when it is back within the chat listening time, and skips the day after that.
-- A planned wake is a full work cycle: the agent answers its mail and works its due tasks first, then stays in the chat. While nobody is chatting, mail and tasks that come due are handed to it as they arrive.
+- A planned wake is a full work cycle: the agent answers its mail and works its due tasks first, then stays in the chat. Mail is handed to it as it arrives, and a task that comes due when its turn ends, with or without a person in the chat.
 - Each planned day costs one cycle, also when nobody writes.
 
 ## Neighbours

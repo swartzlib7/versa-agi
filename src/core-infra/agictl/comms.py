@@ -665,8 +665,9 @@ def send_message(token, sub_account_id, recipient_id, text, mode, messages_db, a
 CALL_LONG_POLL_SECONDS = 25
 
 
-def call_open(token, sub_account_id, reason, ttl_seconds, recipient_id=""):
-    """POST /calls — ring the sponsor, or a connection when recipient_id is set."""
+def call_open(token, sub_account_id, reason, ttl_seconds, recipient_id="", voice_route=""):
+    """POST /calls — ring the sponsor, or a connection when recipient_id is set.
+    `voice_route` names the service that carries the call's voice; left out, it is OpenAI."""
     body = {
         "subAccountId": sub_account_id,
         "reason": reason,
@@ -674,7 +675,17 @@ def call_open(token, sub_account_id, reason, ttl_seconds, recipient_id=""):
     }
     if recipient_id:
         body["recipientId"] = recipient_id
+    if voice_route:
+        body["voiceRoute"] = voice_route
     return api_request("/calls", token, method="POST", body=body)
+
+
+def call_accept(token, sub_account_id, call_id, voice_route):
+    """POST /calls/{id}/accept — take a call the Primary User started in the app (LVC-59).
+    `voice_route` names the service that carries the call's voice."""
+    body = {"subAccountId": sub_account_id, "voiceRoute": voice_route}
+    endpoint = f"/calls/{urllib.parse.quote(call_id, safe='')}/accept"
+    return api_request(endpoint, token, method="POST", body=body)
 
 
 def call_wait_offer(token, sub_account_id, call_id, wait_seconds=CALL_LONG_POLL_SECONDS,
@@ -717,6 +728,45 @@ def call_language(token, sub_account_id, call_id, language, callee_uid=""):
         body["calleeUid"] = callee_uid
     endpoint = f"/calls/{urllib.parse.quote(call_id, safe='')}/language"
     return api_request(endpoint, token, method="POST", body=body)
+
+
+# ── A call on VersaVoice AI's voice (state_live_voice_call.md §3.17) ──
+# VersaVoice AI's Cloud Functions hold the voice session. The phone passes on what
+# the voice asks and says; the machine reads it here and sends its answers back.
+
+def call_voice_session(token, sub_account_id, call_id, instruction, functions,
+                       thinking="", longest=0, language="", moved_for=""):
+    """POST /calls/{id}/voice-session — give the joined call its voice. ``moved_for``: the
+    call was placed on the OpenAI key and could not start there (D59); the code says why."""
+    body = {"subAccountId": sub_account_id, "instruction": instruction, "functions": functions}
+    if moved_for:
+        body["movedFor"] = moved_for
+    if thinking:
+        body["thinking"] = thinking
+    if longest:
+        body["longest"] = int(longest)
+    if language:
+        body["language"] = language
+    endpoint = f"/calls/{urllib.parse.quote(call_id, safe='')}/voice-session"
+    return api_request(endpoint, token, method="POST", body=body)
+
+
+def call_events(token, sub_account_id, call_id, after=0, wait_seconds=CALL_LONG_POLL_SECONDS):
+    """GET /calls/{id}/events — what the phone passed on after event number `after`.
+    The request is held until there is something, or the wait ends."""
+    query = {"subAccountId": sub_account_id, "after": int(after), "timeout": int(wait_seconds)}
+    endpoint = f"/calls/{urllib.parse.quote(call_id, safe='')}/events?{urllib.parse.urlencode(query)}"
+    return api_request(endpoint, token, method="GET", timeout=int(wait_seconds) + 10, quiet=True)
+
+
+def call_commands(token, sub_account_id, call_id, commands, batch):
+    """POST /calls/{id}/commands — an answer for the voice, words to say, or the end.
+
+    `batch` names this send: the same commands sent again under the same name, after no
+    answer came, are stored once."""
+    body = {"subAccountId": sub_account_id, "batch": batch, "commands": commands}
+    endpoint = f"/calls/{urllib.parse.quote(call_id, safe='')}/commands"
+    return api_request(endpoint, token, method="POST", body=body, quiet=True)
 
 
 def mark_message_processed(msg_id, messages_db):

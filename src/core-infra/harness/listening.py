@@ -76,8 +76,10 @@ def conversations_block(pu_first_name: str, coa: bool = False, minutes: int = 0)
     if coa and minutes > 0:
         rule_7 = (
             f"7. This chat closes when nobody has written for {int(minutes)} minutes, or a few minutes "
-            f"before your time limit. When {pu} asks how long a chat can last, or asks you to change "
-            "it, load the skill `versa_agi_operations_guide.md` (Live chat) and follow it.\n"
+            "before your time limit. Your time limit counts again from each message or call from a "
+            f"person; a cycle is never longer than 4 hours. When {pu} asks how long a chat can last, "
+            "or asks you to change it, load the skill `versa_agi_operations_guide.md` (Live chat) "
+            "and follow it.\n"
         )
     return (
         "\n\n## ── CONVERSATIONS ──\n"
@@ -91,8 +93,9 @@ def conversations_block(pu_first_name: str, coa: bool = False, minutes: int = 0)
         "then return.\n"
         "4. Coordinate work for the Primary User with other people where it helps; share one "
         "person's matters with another only when that serves the Primary User's purpose.\n"
-        "5. Tasks that fall due while you are chatting wait until the chat ends; Lifeline "
-        "will wake you for them.\n"
+        "5. A task that falls due while your chat is open is handed to you when your turn ends. "
+        "Work on it without announcing it in the chat. Tell a person about it only when the task "
+        "says to, or when it keeps them waiting for your reply.\n"
         "6. Anything unfinished — work or conversation — can continue in your next spawn.\n"
         + rule_7 +
         "── END CONVERSATIONS ──\n"
@@ -292,6 +295,33 @@ class ListeningWindow:
             self.opened = True
             self._set_env("open")
         self.awaiting = False  # a person wrote: the usual live chat from here
+        self._touch()
+        self.turns += 1
+        return True
+
+    def has_person(self, rows: Iterable[dict]) -> bool:
+        """A row from a person is among these: who the window opens for (§1.4 rule 1)."""
+        return any(is_person(r, self.pu_ids, self.agent_ids) for r in rows or [])
+
+    def move_deadline(self, deadline_epoch: float) -> None:
+        """The cycle's time limit moved (P11): the window closes before the moved limit."""
+        self.deadline = float(deadline_epoch)
+
+    def person_here(self) -> bool:
+        """The window is open and a person has written or called in this cycle."""
+        return self.opened and not self.closing and self.turns > 0
+
+    def note_person_called(self) -> bool:
+        """The Primary User started a live call with this agent from the app
+        (state_live_voice_call.md LVC-91): the window opens as it does when a
+        person writes, so the agent stays for the chat after the call. The
+        quiet time counts from the call's end (``note_activity``)."""
+        if not self.enabled or self.closing:
+            return False
+        if not self.opened:
+            self.opened = True
+            self._set_env("open")
+        self.awaiting = False
         self._touch()
         self.turns += 1
         return True

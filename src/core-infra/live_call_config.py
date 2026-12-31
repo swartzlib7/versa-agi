@@ -8,10 +8,13 @@ plumbing), and agitop (System Settings → Live Call). Behavior contract:
 from __future__ import annotations
 
 import configparser
+import json
 import os
+import time
 from dataclasses import dataclass, field
 from typing import Callable
 
+import agent_paths
 from model_catalog import (
     setup_ini_path,
     _read_raw_section,
@@ -57,6 +60,169 @@ _EFFORT_ORDER = ("none", "minimal", "low", "medium", "high", "xhigh", "max")
 MAX_MINUTES_CHOICES = (5, 10, 15, 25, 45, 60)
 JOIN_TIMEOUT_RANGE = (15, 120)
 CALLS_PER_CYCLE_RANGE = (1, 5)
+
+# ── What a call's voice runs on (state_live_voice_call.md §3.17) ──
+# `[live_call] voice_route` chooses the service, never a voice. `versavoice`: VersaVoice AI
+# holds the voice session and the owner pays from the VersaVoice AI balance. `openai`:
+# GPT-Live on the owner's own OpenAI key, the only route there was before this one.
+OPENAI_ROUTE = "openai"
+VERSAVOICE_ROUTE = "versavoice"
+VOICE_ROUTES = (VERSAVOICE_ROUTE, OPENAI_ROUTE)
+DEFAULT_VOICE_ROUTE = VERSAVOICE_ROUTE
+# How much the voice thinks before it speaks, on VersaVoice AI's route. VersaVoice AI says
+# which of these it takes (VoiceOffer.thinking_levels).
+VOICE_THINKING_LEVELS = ("minimal", "low", "medium", "high")
+DEFAULT_VOICE_THINKING = "medium"
+# The names the screens show for OpenAI's voice models. One with no name here is shown by
+# its id. VersaVoice AI sends the name of its own model.
+VOICE_MODEL_NAMES = {"gpt-live-1": "GPT-Live 1", "gpt-live-1.2": "GPT-Live 1.2"}
+# Why a route cannot be used, as the app is told (it has its own words for each).
+VERSAVOICE_NOT_OFFERED = "not_offered"
+OPENAI_NO_KEY = "no_key"
+# The words agitop, setup and the gate use for the two routes.
+ROUTE_WORDS = {
+    VERSAVOICE_ROUTE: {
+        "label": "VersaVoice AI",
+        "in_use": "VersaVoice AI",
+        "paid": "paid from your VersaVoice AI balance",
+        "unusable": "not offered to this account yet",
+        "gate": "VersaVoice AI is not offered to this account yet",
+        "chosen_unusable": "VersaVoice AI is chosen and is not offered to this account yet.",
+    },
+    OPENAI_ROUTE: {
+        "label": "Your own OpenAI key",
+        "in_use": "your own OpenAI key",
+        "paid": "paid on your OpenAI account",
+        "unusable": "OpenAI provider has no API key",
+        "gate": "OpenAI provider has no API key (GPT-Live)",
+        "chosen_unusable": "Your own OpenAI key is chosen and the OpenAI provider has no API key.",
+    },
+}
+# Why a call could not start on the owner's OpenAI key (D59, LVC-74): the code the
+# machine names to VersaVoice AI, and our own words for the Primary User. OpenAI's own
+# text is never passed on.
+OPENAI_START_FAILURES = {
+    "no_key": "no OpenAI key is set",
+    "key_refused": "OpenAI did not accept the key",
+    "over_limit": "the OpenAI account is out of credit or over its limit",
+    "no_answer": "OpenAI did not answer",
+    "refused": "OpenAI refused the request",
+}
+LIFELINE_LOG = "/var/log/versa-agi-lifeline.log"
+
+
+def openai_start_failure(status: int | None) -> str:
+    """The code for what OpenAI answered when the voice session was asked for. ``None``:
+    no answer came (a timeout, no connection)."""
+    if status is None or status == 408 or status >= 500:
+        return "no_answer"
+    if status in (401, 403):
+        return "key_refused"
+    if status in (402, 429):
+        return "over_limit"
+    return "refused"
+
+
+def calls_moved_message(code: str, connected: bool) -> str:
+    """The one message the Primary User gets when the machine switches "Calls run on" to
+    VersaVoice AI because a call could not start on the OpenAI key (D59). ``connected``:
+    the same call ran on VersaVoice AI; otherwise it could not be connected at all."""
+    reason = OPENAI_START_FAILURES[code]
+    second = ("The call ran on VersaVoice AI's live calling instead, and your calls now run "
+              "on VersaVoice AI." if connected else
+              "The call could not be connected, and your calls now run on VersaVoice AI.")
+    return (f"A live call could not start on your OpenAI key: {reason}. {second} A call there "
+            "takes Neural Credits from your balance. To use your OpenAI key again, put the key "
+            "right and choose it under \"Calls run on\", in agitop or in the app.")
+
+
+def lifeline_note(text: str, log_file: str | None = None) -> None:
+    """One `[LIVE CALL]` line in the Lifeline log, when this account may write it."""
+    path = log_file or os.environ.get("VERSA_LIFELINE_LOG") or LIFELINE_LOG
+    try:
+        with open(path, "a", encoding="utf-8") as handle:
+            handle.write(f"[{time.strftime('%Y-%m-%dT%H:%M:%S%z')}] [LIVE CALL] {text}\n")
+    except OSError:
+        pass
+
+
+# ── A call the Primary User starts in the VersaVoice app (§3.17, LVC-59) ──
+# The link service is told of it, writes this file in COA's state folder, and wakes COA or
+# raises its mail signal. The harness reads the file and accepts the call. The file belongs
+# to watchdog: COA's own process reads it and never writes it.
+CALL_WAITING_NAME = "call_waiting"
+# How long a call waits for COA: VersaVoice AI closes it as missed after this.
+APP_CALL_ANSWER_SECONDS = 60
+# A file older than this names no call that can still be answered.
+CALL_WAITING_FRESH_SECONDS = 75
+APP_CALL_REASON = "The Primary User called you from the VersaVoice app."
+# What the voice starts the call with: there is no brief of COA's, because COA placed nothing.
+APP_CALL_BRIEF = ("The Primary User started this call themselves, from the VersaVoice app. "
+                  "Pick up with a warm, light hello by their first name and ask what they need.")
+_CALL_ID_CHARS = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-")
+
+
+def plain_call_id(value) -> str:
+    """The call id when it is one (1 to 64 letters, digits, - and _), else ""."""
+    text = value if isinstance(value, str) else ""
+    return text if 0 < len(text) <= 64 and set(text) <= _CALL_ID_CHARS else ""
+
+
+def call_waiting_path(state_dir: str | None = None) -> str:
+    """Where COA's waiting call is noted: the file the harness is given, or COA's state folder."""
+    given = os.environ.get("VERSA_CALL_WAITING_FILE")
+    if given and state_dir is None:
+        return given
+    folder = (agent_paths.state_dir(CALL_AGENT) if state_dir is None
+              else agent_paths.state_dir(CALL_AGENT, state_dir))
+    return os.path.join(folder, CALL_WAITING_NAME)
+
+
+def read_call_waiting(path: str | None = None, now: float | None = None) -> dict | None:
+    """The call that waits for COA: ``{"call_id", "at"}`` (``at`` in seconds), or None when
+    there is none that can still be answered. The file is read as untrusted input."""
+    path = path or call_waiting_path()
+    try:
+        if os.path.getsize(path) > 4096:
+            return None
+        with open(path, encoding="utf-8") as handle:
+            record = json.load(handle)
+    except (OSError, ValueError):
+        return None
+    if not isinstance(record, dict):
+        return None
+    call_id = plain_call_id(record.get("call_id"))
+    at = record.get("at")
+    if not call_id or type(at) not in (int, float) or at <= 0:
+        return None
+    now = time.time() if now is None else now
+    if now - at >= APP_CALL_ANSWER_SECONDS or at - now > 60:
+        return None
+    return {"call_id": call_id, "at": float(at)}
+
+
+def app_call_notice(at: float, hung_up: bool = False) -> str:
+    """What COA finds in its inbox after a call from the app that it did not take."""
+    import local_time
+    from datetime import datetime, timezone
+    when = local_time.show(local_time.to_store(datetime.fromtimestamp(at, timezone.utc)))
+    if hung_up:
+        what = "and hung up before the call was answered."
+    else:
+        what = ("and the call was not answered in time. The app told them that you know they "
+                "called and will call them back.")
+    return (f"The Primary User called you from the VersaVoice app at {when} {what}\n"
+            "Call them back with your call tool as soon as you can take a call, or write to them "
+            "in chat when a call cannot be placed.")
+
+
+# VersaVoice AI's answer on whether its live calling is offered to the owner's account. It
+# comes down with every instance sync and with every call placed, and is kept here: a file
+# the sync and the call bridge write (as watchdog or root) and COA's own process, agitop
+# and setup read. It holds no secret.
+VOICE_OFFER_FILE = ".vv_live_call_voice"
+# An answer older than this counts as not known: the next call asks again.
+VOICE_OFFER_KEPT_SECONDS = 24 * 3600
 
 
 def _truthy(value: str | None) -> bool:
@@ -125,6 +291,8 @@ class LiveCallSettings:
     narrate_progress: bool = True
     calls_per_cycle: int = DEFAULT_CALLS_PER_CYCLE
     reasoning_effort: str = DEFAULT_CALL_REASONING
+    voice_route: str = DEFAULT_VOICE_ROUTE
+    voice_thinking: str = DEFAULT_VOICE_THINKING
 
 
 def read_settings(setup_ini: str | None = None) -> LiveCallSettings:
@@ -160,7 +328,25 @@ def read_settings(setup_ini: str | None = None) -> LiveCallSettings:
         reasoning_effort=snap_call_reasoning(
             _setup_value(LIVE_CALL_SECTION, "reasoning_effort", DEFAULT_CALL_REASONING, setup_ini),
         ),
+        voice_route=snap_voice_route(
+            _setup_value(LIVE_CALL_SECTION, "voice_route", DEFAULT_VOICE_ROUTE, setup_ini),
+        ),
+        voice_thinking=snap_voice_thinking(
+            _setup_value(LIVE_CALL_SECTION, "voice_thinking", DEFAULT_VOICE_THINKING, setup_ini),
+        ),
     )
+
+
+def snap_voice_route(raw) -> str:
+    """A stored route, or the stock one when it is not one of the two."""
+    value = str(raw or "").strip().lower()
+    return value if value in VOICE_ROUTES else DEFAULT_VOICE_ROUTE
+
+
+def snap_voice_thinking(raw) -> str:
+    """A stored thinking level of the voice, or the stock one when it is not a level."""
+    value = str(raw or "").strip().lower()
+    return value if value in VOICE_THINKING_LEVELS else DEFAULT_VOICE_THINKING
 
 
 def snap_call_reasoning(raw) -> str:
@@ -333,6 +519,253 @@ def suggested_call_model(
     return ""
 
 
+@dataclass(frozen=True)
+class VoiceOffer:
+    """VersaVoice AI's answer on its live calling for the owner's account.
+
+    ``offered`` is None while there is no answer, or the answer kept is older than
+    VOICE_OFFER_KEPT_SECONDS: the machine does not guess, the next call asks.
+    """
+    offered: bool | None = None
+    reason: str = ""
+    model: str = ""
+    model_name: str = ""
+    thinking_levels: tuple = ()
+    at: int = 0
+    # What a minute of a call takes from the balance, in Neural Credits. VersaVoice AI
+    # sends it; the machine holds no figure of its own. None while it has not said.
+    credits_per_minute: float | None = None
+
+
+def _credits_per_minute(value) -> float | None:
+    """The figure VersaVoice AI sent, or None when it is not an amount."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return float(value) if 0 < value < 100000 else None
+
+
+def credits_text(amount: float) -> str:
+    """An amount of Neural Credits as the screens write it: plain digits, two decimals."""
+    return f"{amount:.2f}"
+
+
+def voice_offer_path() -> str:
+    return os.environ.get("AGICTL_VV_VOICE_OFFER") or os.path.join(
+        agent_paths.state_dir(agent_paths.COA), VOICE_OFFER_FILE)
+
+
+def voice_offer_from(raw, at: int) -> VoiceOffer | None:
+    """What VersaVoice AI sent (`liveCallVoice`) as an offer, or None when it is not one."""
+    if not isinstance(raw, dict) or not isinstance(raw.get("offered"), bool):
+        return None
+    levels = raw.get("thinkingLevels")
+    levels = tuple(level for level in VOICE_THINKING_LEVELS
+                   if isinstance(levels, list) and level in levels)
+    model = str(raw.get("model") or "").strip()[:60]
+    return VoiceOffer(
+        offered=raw["offered"],
+        reason=str(raw.get("reason") or "").strip()[:40],
+        model=model,
+        model_name=str(raw.get("modelName") or "").strip()[:60] or model,
+        thinking_levels=levels,
+        at=int(at),
+        credits_per_minute=_credits_per_minute(raw.get("creditsPerMinute")),
+    )
+
+
+def write_voice_offer(raw, path: str | None = None, now: int | None = None) -> bool:
+    """Keep VersaVoice AI's answer with the time it came. False when it is not an answer,
+    or the file cannot be written. Written whole, through a new file beside it: the sync
+    writes it as watchdog or root, and replacing a file needs the folder, not the old file."""
+    offer = voice_offer_from(raw, int(time.time()) if now is None else now)
+    if offer is None:
+        return False
+    path = path or voice_offer_path()
+    tmp = f"{path}.{os.getpid()}.tmp"
+    try:
+        with open(tmp, "w", encoding="utf-8") as handle:
+            json.dump({"offered": offer.offered, "reason": offer.reason, "model": offer.model,
+                       "modelName": offer.model_name, "thinkingLevels": list(offer.thinking_levels),
+                       "creditsPerMinute": offer.credits_per_minute, "at": offer.at}, handle)
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, path)
+        return True
+    except OSError:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        return False
+
+
+def voice_offer_refused(path: str | None = None, now: int | None = None) -> bool:
+    """VersaVoice AI refused a call on its voice as not offered: keep that answer. What is
+    known of its model, its thinking levels and what a minute takes stays."""
+    path = path or voice_offer_path()
+    kept = read_voice_offer(path, now)
+    return write_voice_offer({"offered": False, "reason": "not_open", "model": kept.model,
+                              "modelName": kept.model_name,
+                              "thinkingLevels": list(kept.thinking_levels),
+                              "creditsPerMinute": kept.credits_per_minute}, path, now)
+
+
+def read_voice_offer(path: str | None = None, now: int | None = None) -> VoiceOffer:
+    """The answer kept. Not known (``offered`` None) when there is none, it cannot be read,
+    or it is older than VOICE_OFFER_KEPT_SECONDS."""
+    try:
+        with open(path or voice_offer_path(), encoding="utf-8") as handle:
+            data = json.load(handle)
+        at = int(data.get("at") or 0)
+    except (OSError, ValueError, TypeError, AttributeError, OverflowError):
+        # OverflowError: a damaged file whose time is not a finite number.
+        return VoiceOffer()
+    offer = voice_offer_from(data, at)
+    if offer is None:
+        return VoiceOffer()
+    now = int(time.time()) if now is None else now
+    if not 0 <= now - at <= VOICE_OFFER_KEPT_SECONDS:
+        return VoiceOffer(None, "", offer.model, offer.model_name, offer.thinking_levels, at,
+                          offer.credits_per_minute)
+    return offer
+
+
+def resolve_voice_route(chosen: str, offered: bool | None, openai_key: bool) -> str:
+    """The route a call takes, or "" when neither can be used (§3.17, the route table).
+
+    The chosen one when it can be used, else the other one. VersaVoice AI's route counts
+    as usable until VersaVoice AI has said it is not offered: with no answer the call
+    itself asks.
+    """
+    versavoice = offered is not False
+    if snap_voice_route(chosen) == OPENAI_ROUTE:
+        if openai_key:
+            return OPENAI_ROUTE
+        return VERSAVOICE_ROUTE if versavoice else ""
+    if versavoice:
+        return VERSAVOICE_ROUTE
+    return OPENAI_ROUTE if openai_key else ""
+
+
+@dataclass(frozen=True)
+class VoiceRouteState:
+    """One of the two routes on this machine."""
+    route: str
+    usable: bool
+    reason: str = ""        # VERSAVOICE_NOT_OFFERED / OPENAI_NO_KEY, "" when usable
+    model: str = ""         # the model's id; "" when VersaVoice AI has not named its own yet
+    model_name: str = ""
+    # Neural Credits a minute, as VersaVoice AI sent it; None where nothing is taken from
+    # that balance, or it has not said.
+    credits_per_minute: float | None = None
+
+    def words(self, key: str) -> str:
+        return ROUTE_WORDS[self.route][key]
+
+    def beside(self) -> str:
+        """The text beside this choice: its model, and how it is paid or why it cannot be
+        used. With what a minute takes, when VersaVoice AI has sent it."""
+        second = self.words("paid") if self.usable else "not available: " + self.words("unusable")
+        if self.usable and self.credits_per_minute is not None:
+            second += f", {credits_text(self.credits_per_minute)} Neural Credits a minute"
+        return f"{self.model_name} · {second}" if self.model_name else second
+
+
+@dataclass(frozen=True)
+class VoiceRouting:
+    """The choice, what each route can do here, and the one calls run on now."""
+    chosen: str
+    route: str              # "" when neither can be used
+    versavoice: VoiceRouteState
+    openai: VoiceRouteState
+    confirmed: bool = True  # False while VersaVoice AI has not answered for this account
+    thinking: str = DEFAULT_VOICE_THINKING
+    thinking_levels: tuple = ()   # the levels VersaVoice AI takes; () while it has not said
+
+    def state(self, route: str) -> VoiceRouteState:
+        return self.versavoice if route == VERSAVOICE_ROUTE else self.openai
+
+    def thinking_refused(self) -> str:
+        """Why a call on VersaVoice AI's route cannot start with the stored Voice thinking;
+        "" when it can. VersaVoice AI refuses a level it does not take, so the setting is
+        to be changed: no other level is used in its place."""
+        if not self.thinking_levels or self.thinking in self.thinking_levels:
+            return ""
+        return (f"Voice thinking '{self.thinking}' is not a level VersaVoice AI takes "
+                f"({', '.join(self.thinking_levels)}): change it in agitop, Settings, Live Call")
+
+    def reasons(self) -> list[str]:
+        """Why no call can run; [] when one can. With neither route usable, one reason
+        for each."""
+        if not self.route:
+            return [state.words("gate") for state in (self.versavoice, self.openai)]
+        if self.route == VERSAVOICE_ROUTE and self.thinking_refused():
+            return [self.thinking_refused()]
+        return []
+
+    def in_use(self) -> str:
+        """`calls run on VersaVoice AI (Gemini Live 1)`, with why when that is not the
+        chosen one; "" when neither can be used."""
+        if not self.route:
+            return ""
+        state = self.state(self.route)
+        text = "calls run on " + state.words("in_use")
+        if state.model_name:
+            text += f" ({state.model_name})"
+        if self.route != self.chosen:
+            text += ". " + self.state(self.chosen).words("chosen_unusable")
+        elif self.route == VERSAVOICE_ROUTE and not self.confirmed:
+            text += ". VersaVoice AI has not confirmed it for this account yet: the first call does"
+        return text
+
+    def services_for_coa(self) -> dict[str, str]:
+        """Each service in words for COA, by route: the call tool's answer names the one a
+        call runs on (LVC-84)."""
+        named = {VERSAVOICE_ROUTE: "VersaVoice AI", OPENAI_ROUTE: "the Primary User's own OpenAI key"}
+        out = {}
+        for state in (self.versavoice, self.openai):
+            out[state.route] = named[state.route] + (f" ({state.model_name})" if state.model_name else "")
+        return out
+
+    def app_view(self) -> dict:
+        """What the app is told (the Machine section's "Calls run on")."""
+        return {
+            "route": self.route,
+            "routes": {state.route: {"usable": state.usable, "reason": state.reason,
+                                     "model": state.model, "modelName": state.model_name}
+                       for state in (self.versavoice, self.openai)},
+        }
+
+
+def voice_model_name(model: str) -> str:
+    """The name the screens show for an OpenAI voice model: its own, or the id."""
+    model = (model or "").strip()
+    return VOICE_MODEL_NAMES.get(model, model)
+
+
+def voice_routing(
+    settings: LiveCallSettings | None = None,
+    *,
+    offer: VoiceOffer | None = None,
+    key_check: Callable[[str], bool] | None = None,
+) -> VoiceRouting:
+    """What calls run on here: the setting, VersaVoice AI's answer, and the OpenAI key."""
+    settings = settings or read_settings()
+    offer = offer if offer is not None else read_voice_offer()
+    keyed = bool((key_check or default_key_check)(VOICE_PROVIDER))
+    offered = offer.offered is not False
+    return VoiceRouting(
+        chosen=settings.voice_route,
+        route=resolve_voice_route(settings.voice_route, offer.offered, keyed),
+        versavoice=VoiceRouteState(VERSAVOICE_ROUTE, offered, "" if offered else VERSAVOICE_NOT_OFFERED,
+                                   offer.model, offer.model_name, offer.credits_per_minute),
+        openai=VoiceRouteState(OPENAI_ROUTE, keyed, "" if keyed else OPENAI_NO_KEY,
+                               settings.voice_model, voice_model_name(settings.voice_model)),
+        confirmed=offer.offered is not None,
+        thinking=settings.voice_thinking,
+        thinking_levels=offer.thinking_levels,
+    )
+
+
 @dataclass
 class GateResult:
     ok: bool
@@ -340,9 +773,15 @@ class GateResult:
     settings: LiveCallSettings | None = None
     call_model: str = ""
     call_provider: str = ""
+    routing: VoiceRouting | None = None
 
     def summary(self) -> str:
         return "ready" if self.ok else "; ".join(self.reasons)
+
+    @property
+    def voice_route(self) -> str:
+        """The route a call placed now takes; "" when neither can be used."""
+        return self.routing.route if self.routing else ""
 
 
 def evaluate_gate(
@@ -352,16 +791,21 @@ def evaluate_gate(
     models_ini: str | None = None,
     catalog: dict | None = None,
     key_check: Callable[[str], bool] = default_key_check,
+    offer: VoiceOffer | None = None,
 ) -> GateResult:
-    """Every condition that must hold before the call tool is offered (rules 14 + 16)."""
+    """Every condition that must hold before the call tool is offered (rules 14 + 16).
+
+    Rule 16: a voice route is ready (`voice_routing`). ``offer`` is VersaVoice AI's
+    answer; the one kept on this machine when it is not given.
+    """
     settings = settings or read_settings()
     reasons: list[str] = []
     if (agent_name or "").strip().lower() != CALL_AGENT:
         reasons.append("only COA can place calls")
     if not settings.enabled:
         reasons.append("Live Call is off ([features] live_call)")
-    if not key_check(VOICE_PROVIDER):
-        reasons.append("OpenAI provider has no API key (GPT-Live voice)")
+    routing = voice_routing(settings, offer=offer, key_check=key_check)
+    reasons.extend(routing.reasons())
 
     call_model = settings.call_model
     call_provider = ""
@@ -387,6 +831,7 @@ def evaluate_gate(
         settings=settings,
         call_model=call_model,
         call_provider=call_provider,
+        routing=routing,
     )
 
 
@@ -412,6 +857,14 @@ def validate_setting(section: str, key: str, value: str, *, models_ini: str | No
         return True, "", value
     if key == "voice_model":
         return (True, "", value) if value else (False, "voice_model cannot be empty", value)
+    if key == "voice_route":
+        if value.lower() not in VOICE_ROUTES:
+            return False, "voice_route must be one of " + ", ".join(VOICE_ROUTES), value
+        return True, "", value.lower()
+    if key == "voice_thinking":
+        if value.lower() not in VOICE_THINKING_LEVELS:
+            return False, "voice_thinking must be one of " + ", ".join(VOICE_THINKING_LEVELS), value
+        return True, "", value.lower()
     if key == "reasoning_effort":
         if value.lower() not in CALL_REASONING_CHOICES:
             return False, "reasoning_effort must be one of " + ", ".join(CALL_REASONING_CHOICES), value

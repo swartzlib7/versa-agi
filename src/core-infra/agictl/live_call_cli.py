@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 import uuid
 
@@ -32,6 +33,12 @@ READ_ROLES = ("coa", "watchdog")
 _CLOUD_OPEN = ("calling", "offered", "connecting", "live")
 _LOCAL_FINAL = ("ended", "missed", "declined", "failed")
 _STUCK_SCAN = 5
+# The service that carries a call's voice (state_live_voice_call.md §3.17).
+OPENAI_ROUTE = live_call_config.OPENAI_ROUTE
+VERSAVOICE_ROUTE = live_call_config.VERSAVOICE_ROUTE
+VOICE_ROUTES = (OPENAI_ROUTE, VERSAVOICE_ROUTE)
+# VersaVoice AI's refusals of its own voice, passed on by name.
+VOICE_REFUSALS = ("voice_not_offered", "voice_route")
 
 
 def _caller() -> str:
@@ -128,6 +135,10 @@ def register(
             "join_timeout_seconds": s.join_timeout_seconds,
             "calls_per_cycle": s.calls_per_cycle,
             "reasoning_effort": s.reasoning_effort,
+            # What calls run on: the choice, and the one in use now ("" when neither can be).
+            "voice_route": s.voice_route,
+            "voice_thinking": s.voice_thinking,
+            "calls_run_on": live_call_config.voice_routing(s).route,
         }
 
     def _write_site(key: str, enabled: bool):
@@ -262,6 +273,55 @@ def register(
                       note="Saved on their VersaVoice profile. Later calls with them start in it; "
                            "they can change it on the app's Language screen.")
 
+    # ── message app-call (hidden: the link service's part of a call from the app) ──
+    @message_group.group("app-call", hidden=True)
+    def app_call():
+        """A call the Primary User started in the VersaVoice app (not an agent command)."""
+
+    @app_call.command("settle")
+    @click.argument("call_id")
+    @click.option("--at", "at_seconds", type=float, required=True,
+                  help="When the call was started, in seconds since 1970.")
+    def app_call_settle(call_id, at_seconds):
+        """What became of the call. One COA did not take becomes a notice from Lifeline in
+        COA's inbox, once (§3.17, LVC-59). The link service runs this, as watchdog, when
+        the call's 60 seconds are over."""
+        if _caller() not in ("", "watchdog"):
+            _fail("Not an agent command.")
+        call_id = live_call_config.plain_call_id(call_id)
+        if not call_id:
+            _fail("Not a call id.", code="invalid")
+        token, sub, _pu_uid = _vv_identity()
+        from comms import call_status
+
+        resp = call_status(token, sub, call_id)
+        if not resp or not resp.get("success"):
+            _fail((resp or {}).get("message") or "VersaVoice call service unreachable",
+                  code="vv_unreachable")
+        data = resp.get("data") or {}
+        status = str(data.get("status") or "")
+        if data.get("origin") != "pu" or data.get("accepted"):
+            # Not such a call, or COA took it: nothing to tell.
+            json_response(True, call_id=call_id, status=status, settled=True, told=False,
+                          accepted=bool(data.get("accepted")))
+            return
+        if status == "waking":
+            json_response(True, call_id=call_id, status=status, settled=False, told=False)
+            return
+        hung_up = str(data.get("closeReason") or "") == "pu_cancel"
+        try:
+            from agictl import decision_notices
+        except ImportError:
+            import decision_notices
+        told = decision_notices.deliver(
+            messages_db_path(), live_call_config.CALL_AGENT,
+            live_call_config.app_call_notice(at_seconds, hung_up),
+            message_id=f"int_call_{call_id}")
+        live_call_config.lifeline_note(
+            f"a call from the VersaVoice app was not taken ({'hung up' if hung_up else 'not answered'}) — "
+            + ("COA is told in its inbox" if told else "the notice to COA could not be stored"))
+        json_response(True, call_id=call_id, status=status, settled=True, told=told, hung_up=hung_up)
+
     # ── message call-bridge (hidden harness plumbing) ──────────────────
     @message_group.group("call-bridge", hidden=True)
     def bridge():
@@ -271,10 +331,30 @@ def register(
         row = call_log_store.get_call(messages_db_path(), call_id)
         return str((row or {}).get("callee_uid") or "")
 
+    @bridge.command("now")
+    def bridge_now():
+        """What holds for a call placed now: the service it runs on (and why none can run
+        when none can), each service in words, the longest call, the ring time and the
+        calls per cycle.
+
+        Read here, from the settings file as it is now: the harness process that asks
+        holds the copy made when its cycle began, so what was saved during the cycle is
+        not in it (state_live_voice_call.md §3.17, LVC-80, LVC-81)."""
+        _require_bridge()
+        settings = live_call_config.read_settings()
+        routing = live_call_config.voice_routing(settings)
+        json_response(True, voice_route=routing.route, reasons=routing.reasons(),
+                      services=routing.services_for_coa(),
+                      max_minutes=settings.max_minutes,
+                      join_timeout_seconds=settings.join_timeout_seconds,
+                      calls_per_cycle=settings.calls_per_cycle)
+
     @bridge.command("open")
     @click.option("--reason", required=True)
     @click.option("--recipient", default="", help="Connection uid. Empty rings the sponsor.")
-    def bridge_open(reason, recipient):
+    @click.option("--voice-route", "voice_route", type=click.Choice(list(VOICE_ROUTES)),
+                  default=OPENAI_ROUTE, help="The service that carries the call's voice.")
+    def bridge_open(reason, recipient, voice_route):
         _require_bridge()
         gate = live_call_config.evaluate_gate(live_call_config.CALL_AGENT)
         if not gate.ok:
@@ -288,19 +368,28 @@ def register(
         token, sub, pu_uid = _vv_identity()
         from comms import call_open
 
+        # Named only for VersaVoice AI's voice: a call on OpenAI is asked for as it always was.
+        on_versavoice = voice_route == VERSAVOICE_ROUTE
+        route = {"voice_route": voice_route} if on_versavoice else {}
         resp = call_open(token, sub, reason, settings.join_timeout_seconds,
-                         recipient_id=recipient.strip())
+                         recipient_id=recipient.strip(), **route)
         if resp and not resp.get("success") and resp.get("error") == "busy":
             if _release_finished_cloud_call(token, sub):
                 resp = call_open(token, sub, reason, settings.join_timeout_seconds,
-                                 recipient_id=recipient.strip())
+                                 recipient_id=recipient.strip(), **route)
         if not resp:
             _fail("VersaVoice call service unreachable", code="vv_unreachable")
         if not resp.get("success"):
-            code = "busy" if resp.get("error") == "busy" else "vv_refused"
+            error = str(resp.get("error") or "")
+            code = error if error in ("busy", *VOICE_REFUSALS) else "vv_refused"
+            if error == "voice_not_offered":
+                # VersaVoice AI's answer, kept: the next call takes the other route.
+                live_call_config.voice_offer_refused()
             _fail(resp.get("message") or resp.get("error") or "VersaVoice refused the call",
                   code=code)
         data = resp.get("data") or {}
+        # Every call placed is told whether VersaVoice AI's voice is offered to the account.
+        live_call_config.write_voice_offer(data.get("liveCallVoice"))
         status = str(data.get("status") or "calling")
         if status not in ("calling", "offline"):
             status = "failed"
@@ -317,14 +406,16 @@ def register(
             channel_id=str(data.get("channelId") or ""),
             cycle_id=os.getenv("VERSA_CYCLE_ID", ""),
             call_model=gate.call_model,
-            voice_model=settings.voice_model,
+            # On VersaVoice AI's voice the model is VersaVoice AI's: known at the voice session.
+            voice_model="" if on_versavoice else settings.voice_model,
             close_reason="no_device" if status == "offline" else None,
         )
         json_response(True, call_id=call_id, status=status, callee_uid=callee_uid,
                       callee_name=str(data.get("calleeName") or ""),
                       callee_first_name=str(data.get("calleeFirstName") or ""),
                       callee_language=str(data.get("calleeLanguage") or ""),
-                      callee_call_language=str(data.get("calleeCallLanguage") or ""))
+                      callee_call_language=str(data.get("calleeCallLanguage") or ""),
+                      voice_route=VERSAVOICE_ROUTE if on_versavoice else OPENAI_ROUTE)
 
     @bridge.command("wait-offer")
     @click.argument("call_id")
@@ -348,7 +439,74 @@ def register(
                 close_reason=status,
                 ended_at=call_log_store.utc_now(),
             )
-        json_response(True, call_id=call_id, status=status, sdp_offer=data.get("sdpOffer") or "")
+        voices = data.get("appVoices")
+        json_response(True, call_id=call_id, status=status, sdp_offer=data.get("sdpOffer") or "",
+                      app_voices=[str(v) for v in voices] if isinstance(voices, list) else [])
+
+    @bridge.command("accept")
+    @click.argument("call_id")
+    @click.option("--voice-route", "voice_route", type=click.Choice(list(VOICE_ROUTES)),
+                  default=OPENAI_ROUTE, help="The service that carries the call's voice.")
+    def bridge_accept(call_id, voice_route):
+        """Take a call the Primary User started in the VersaVoice app (§3.17, LVC-59).
+        The answer holds what `open` and `wait-offer` give for a call COA placed: who is
+        on it, the phone's offer and the voices its app can carry."""
+        _require_bridge()
+        call_id = live_call_config.plain_call_id(call_id)
+        if not call_id:
+            _fail("Not a call id.", code="invalid")
+        gate = live_call_config.evaluate_gate(live_call_config.CALL_AGENT)
+        if not gate.ok:
+            _fail(f"Live Call unavailable: {gate.summary()}", code="gate")
+        settings = gate.settings
+        stale_after = settings.join_timeout_seconds + settings.max_minutes * 60 + 120
+        call_log_store.expire_stale_open_calls(messages_db_path(), live_call_config.CALL_AGENT, stale_after)
+        if call_log_store.has_open_call(messages_db_path(), live_call_config.CALL_AGENT):
+            _fail("A call is already in progress.", code="busy")
+
+        token, sub, pu_uid = _vv_identity()
+        from comms import call_accept
+
+        resp = call_accept(token, sub, call_id, voice_route)
+        if not resp:
+            _fail("VersaVoice call service unreachable", code="vv_unreachable")
+        if not resp.get("success"):
+            error = str(resp.get("error") or "")
+            if resp.get("liveCallVoice") is not None:
+                live_call_config.write_voice_offer(resp.get("liveCallVoice"))
+            if error == "voice_not_offered":
+                # VersaVoice AI's answer, kept: the next call takes the other route.
+                live_call_config.voice_offer_refused()
+            known = ("voice_not_offered", "insufficient_balance", "not_found", "invalid_state")
+            _fail(resp.get("message") or error or "VersaVoice refused the call",
+                  code=error if error in known else "vv_refused",
+                  status=str(resp.get("status") or ""))
+        data = resp.get("data") or {}
+        live_call_config.write_voice_offer(data.get("liveCallVoice"))
+        on_versavoice = voice_route == VERSAVOICE_ROUTE
+        callee_uid = str(data.get("calleeUid") or "")
+        call_log_store.insert_attempt(
+            messages_db_path(),
+            call_id=call_id,
+            agent_name=live_call_config.CALL_AGENT,
+            status="calling",
+            reason=live_call_config.APP_CALL_REASON,
+            pu_uid=str(data.get("puUid") or pu_uid),
+            callee_uid=callee_uid,
+            channel_id=str(data.get("channelId") or ""),
+            cycle_id=os.getenv("VERSA_CYCLE_ID", ""),
+            call_model=gate.call_model,
+            voice_model="" if on_versavoice else settings.voice_model,
+        )
+        voices = data.get("appVoices")
+        json_response(True, call_id=call_id, status="offered", callee_uid=callee_uid,
+                      sdp_offer=str(data.get("sdpOffer") or ""),
+                      app_voices=[str(v) for v in voices] if isinstance(voices, list) else [],
+                      callee_name=str(data.get("calleeName") or ""),
+                      callee_first_name=str(data.get("calleeFirstName") or ""),
+                      callee_language=str(data.get("calleeLanguage") or ""),
+                      callee_call_language=str(data.get("calleeCallLanguage") or ""),
+                      voice_route=VERSAVOICE_ROUTE if on_versavoice else OPENAI_ROUTE)
 
     @bridge.command("status")
     @click.argument("call_id")
@@ -387,6 +545,151 @@ def register(
             joined_at=call_log_store.utc_now(),
         )
         json_response(True, call_id=call_id, status="connecting")
+
+    # A call on VersaVoice AI's voice (§3.17): Cloud Functions hold the voice session; the
+    # phone passes on what the voice asks and says, and hands the voice what is sent here.
+    def _switch_calls_to_versavoice(call_id: str, code: str, connected: bool,
+                                    token: str, sub: str, pu_uid: str) -> dict:
+        """D59 (LVC-74): a call could not start on the OpenAI key. "Calls run on" is
+        switched to VersaVoice AI, the Primary User is told once, and the Lifeline log gets
+        a line. Nothing when the setting is not the OpenAI key: there is nothing to switch
+        and nothing new to tell."""
+        nothing = {"switched": False, "told": False}
+        if live_call_config.read_settings().voice_route != OPENAI_ROUTE or write_setting is None:
+            return nothing
+        ok, err = write_setting(live_call_config.LIVE_CALL_SECTION, "voice_route", VERSAVOICE_ROUTE)
+        if not ok:
+            live_call_config.lifeline_note(
+                f"a call could not start on the OpenAI key ({code}); "
+                f"\"Calls run on\" could not be switched to VersaVoice AI: {err}")
+            return nothing
+        row = call_log_store.get_call(messages_db_path(), call_id) or {}
+        recipient = str(row.get("pu_uid") or pu_uid or "")
+        told = False
+        if recipient:
+            from comms import send_message
+
+            told = bool(send_message(token, sub, recipient,
+                                     live_call_config.calls_moved_message(code, connected),
+                                     "typed", messages_db_path()))
+        live_call_config.lifeline_note(
+            f"a call could not start on the OpenAI key ({code}): \"Calls run on\" switched to "
+            f"VersaVoice AI; the Primary User was {'told' if told else 'not told: the message could not be sent'}")
+        return {"switched": True, "told": told}
+
+    @bridge.command("voice-session")
+    @click.argument("call_id")
+    @click.option("--thinking", default="")
+    @click.option("--longest", type=int, default=0, help="The longest the call may run, in seconds.")
+    @click.option("--language", default="")
+    @click.option("--moved-for", default="",
+                  help="The call could not start on the OpenAI key: the code for why (D59).")
+    def bridge_voice_session(call_id, thinking, longest, language, moved_for):
+        """Give the joined call its voice at VersaVoice AI. The instruction and the
+        functions come as JSON on stdin, never on the command line."""
+        _require_bridge()
+        moved_for = moved_for.strip()
+        if moved_for and moved_for not in live_call_config.OPENAI_START_FAILURES:
+            _fail("--moved-for is not a known reason")
+        data = _stdin_json()
+        instruction = data.get("instruction")
+        functions = data.get("functions")
+        if not isinstance(instruction, str) or not instruction.strip() or not isinstance(functions, list):
+            _fail("instruction and functions required on stdin")
+        token, sub, pu_uid = _vv_identity()
+        from comms import call_voice_session
+
+        resp = call_voice_session(token, sub, call_id, instruction, functions,
+                                  thinking=thinking.strip(), longest=longest,
+                                  language=language.strip(), moved_for=moved_for)
+        if not resp:
+            _fail("VersaVoice call service unreachable", code="vv_unreachable")
+        if not resp.get("success"):
+            _fail(resp.get("message") or resp.get("error") or "VersaVoice AI refused the voice",
+                  code=str(resp.get("error") or "vv_refused"))
+        got = resp.get("data") or {}
+        session_id = str(got.get("sessionId") or "")
+        call_log_store.update_call(
+            messages_db_path(), call_id,
+            status="connecting",
+            openai_session_id=session_id or None,
+            voice_model=str(got.get("model") or "") or None,
+            joined_at=call_log_store.utc_now(),
+        )
+        # D59: the session exists, so the setting is switched and the Primary User told.
+        moved = (_switch_calls_to_versavoice(call_id, moved_for, True, token, sub, pu_uid)
+                 if moved_for else {})
+        json_response(True, call_id=call_id, status="connecting", session_id=session_id,
+                      model=str(got.get("model") or ""), voice=str(got.get("voice") or ""),
+                      thinking=str(got.get("thinking") or ""),
+                      language=str(got.get("language") or ""),
+                      longest_seconds=got.get("longestSeconds"),
+                      longest_by=str(got.get("longestBy") or ""), **moved)
+
+    @bridge.command("moved")
+    @click.argument("call_id")
+    @click.option("--moved-for", required=True)
+    def bridge_moved(call_id, moved_for):
+        """D59, the case with no call to move: the phone already held OpenAI's answer when
+        the side connection failed. The call ended as failed; "Calls run on" is switched
+        for the next one, when VersaVoice AI's live calling is offered to the account."""
+        _require_bridge()
+        if moved_for not in live_call_config.OPENAI_START_FAILURES:
+            _fail("--moved-for is not a known reason")
+        token, sub, pu_uid = _vv_identity()
+        if live_call_config.read_voice_offer().offered is not True:
+            json_response(True, call_id=call_id, switched=False, told=False)
+            return
+        json_response(True, call_id=call_id,
+                      **_switch_calls_to_versavoice(call_id, moved_for, False, token, sub, pu_uid))
+
+    @bridge.command("events")
+    @click.argument("call_id")
+    @click.option("--after", type=int, default=0, help="The number of the last event already read.")
+    @click.option("--wait", "wait_seconds", type=int, default=25)
+    def bridge_events(call_id, after, wait_seconds):
+        """What the phone passed on since event AFTER; the request is held until there is
+        something, or the wait ends."""
+        _require_bridge()
+        token, sub, _ = _vv_identity()
+        from comms import call_events
+
+        resp = call_events(token, sub, call_id, after=max(0, after),
+                           wait_seconds=max(1, min(wait_seconds, 30)))
+        if not resp:
+            _fail("VersaVoice call service unreachable", code="vv_unreachable")
+        if not resp.get("success"):
+            _fail(resp.get("message") or resp.get("error") or "VersaVoice AI refused the read",
+                  code=str(resp.get("error") or "vv_refused"))
+        got = resp.get("data") or {}
+        events = got.get("events")
+        json_response(True, call_id=call_id, status=str(got.get("status") or ""),
+                      events=events if isinstance(events, list) else [],
+                      next=got.get("next") if isinstance(got.get("next"), int) else max(0, after))
+
+    @bridge.command("commands")
+    @click.argument("call_id")
+    def bridge_commands(call_id):
+        """Send the voice its answers, words to say, or the end (JSON on stdin)."""
+        _require_bridge()
+        sent = _stdin_json()
+        commands = sent.get("commands")
+        if not isinstance(commands, list) or not commands:
+            _fail("commands required on stdin")
+        # The batch's name: sent again under it, the batch is stored once.
+        batch = sent.get("batch")
+        if not isinstance(batch, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,40}", batch):
+            _fail("batch required on stdin")
+        token, sub, _ = _vv_identity()
+        from comms import call_commands
+
+        resp = call_commands(token, sub, call_id, commands, batch)
+        if not resp:
+            _fail("VersaVoice call service unreachable", code="vv_unreachable")
+        if not resp.get("success"):
+            _fail(resp.get("message") or resp.get("error") or "VersaVoice AI refused it",
+                  code=str(resp.get("error") or "vv_refused"))
+        json_response(True, call_id=call_id, n=(resp.get("data") or {}).get("n"))
 
     @bridge.command("log")
     @click.argument("call_id")

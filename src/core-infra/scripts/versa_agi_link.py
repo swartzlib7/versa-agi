@@ -52,6 +52,16 @@ STATE_FILE = os.path.join(STATE_DIR, "link_state")
 MESSAGES_DB = os.path.join(STATE_DIR, "messages.db")
 LOG_FILE = "/var/log/versa-agi-lifeline.log"
 MAIL_SIGNAL_NAME = "mail_signal"
+# A call the Primary User started in the VersaVoice app (state_live_voice_call.md §3.17,
+# LVC-59). The same values as live_call_config (a test compares them).
+CALL_WAITING_NAME = "call_waiting"
+APP_CALL_ANSWER_SECONDS = 60       # VersaVoice AI closes the call as missed after this
+APP_CALL_SETTLE_MARGIN_SECONDS = 15
+APP_CALL_SETTLE_TRIES = 6
+APP_CALL_SETTLE_GAP_SECONDS = 10
+KNOWN_CALL_SECONDS = 600           # how long a call is named as known in the wait request
+KNOWN_CALLS_MOST = 10              # the API's limit per request
+_CALL_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 INSTANCE_SYNC_STAMP = ".vv_instance_sync_at"
 
 WAIT_SECONDS = 45          # how long the VersaVoice API holds one request
@@ -149,8 +159,13 @@ def instance_id() -> str:
 
 
 def wait_url(sub_accounts: list[str], cursor: str, seconds: int = WAIT_SECONDS, base: str = API_BASE,
-             instance: str = "") -> str:
+             instance: str = "", known_calls: list[str] | None = None) -> str:
     query = {"subAccountIds": ",".join(sub_accounts), "timeout": str(seconds)}
+    if known_calls is not None:
+        # Sent with every request, empty or not: it tells the API that this machine
+        # answers a call started in the app, and names the calls it already has, so
+        # each is signalled once.
+        query["knownCalls"] = ",".join(known_calls)
     if cursor:
         query["since"] = cursor
     if instance:
@@ -277,6 +292,61 @@ def touch_mail_signal(agent: Agent, state_dir: str = STATE_DIR) -> None:
     os.chmod(path, 0o644)
 
 
+def call_waiting_path(agent: Agent, state_dir: str = STATE_DIR) -> str:
+    return os.path.join(agent_paths.state_dir(agent.name, state_dir), CALL_WAITING_NAME)
+
+
+def write_call_waiting(agent: Agent, call_id: str, at: float, state_dir: str = STATE_DIR) -> None:
+    """Note the call that waits for the agent: Lifeline wakes it for a fresh one, and its
+    harness reads the file and accepts the call. Written whole, readable by the agent."""
+    path = call_waiting_path(agent, state_dir)
+    handle, temp = tempfile.mkstemp(prefix=".call_waiting.", dir=os.path.dirname(path))
+    try:
+        with os.fdopen(handle, "w", encoding="utf-8") as out:
+            json.dump({"call_id": call_id, "at": at}, out)
+        os.chmod(temp, 0o644)
+        os.replace(temp, path)
+    except OSError:
+        try:
+            os.unlink(temp)
+        except OSError:
+            pass
+        raise
+
+
+def clear_call_waiting(agent: Agent, call_id: str, state_dir: str = STATE_DIR) -> None:
+    """Take the note away once the call is over, unless it names a later call."""
+    path = call_waiting_path(agent, state_dir)
+    try:
+        with open(path, encoding="utf-8") as handle:
+            record = json.load(handle)
+    except (OSError, ValueError):
+        record = None
+    if isinstance(record, dict) and record.get("call_id") not in (None, call_id):
+        return
+    try:
+        os.unlink(path)
+    except OSError:
+        pass
+
+
+def settle_call(agent: Agent, call_id: str, at: float, state_dir: str = STATE_DIR,
+                config_dir: str = CONFIG_DIR) -> dict:
+    """Ask what became of the call. One the agent did not take becomes a notice in its
+    inbox (`agictl message app-call settle`). Returns the command's answer, {} when it
+    gave none."""
+    env = dict(os.environ, AGICTL_CONFIG=agent_paths.config_file(agent.name, config_dir),
+               AGICTL_MESSAGES_DB=os.path.join(state_dir, "messages.db"))
+    done = subprocess.run([AGICTL, "message", "app-call", "settle", call_id, "--at", f"{at:.3f}"],
+                          env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL,
+                          timeout=60)
+    try:
+        answer = json.loads(done.stdout or "{}")
+    except ValueError:
+        answer = {}
+    return answer if isinstance(answer, dict) else {}
+
+
 def write_state(state: str, detail: str = "", path: str = STATE_FILE) -> None:
     """`up` / `down` / `off`, the time, and a short reason. Lifeline reads the
     first word and the file's time to know whether the link is carrying mail."""
@@ -386,6 +456,38 @@ class OneAtATime:
             return not self._busy
 
 
+class AppCalls:
+    """One thread for each call the Primary User started in the app, off the wait loop.
+    A call that is signalled again while it is being handled starts nothing."""
+
+    def __init__(self, take: Callable[[Agent, str, float], None], log: Callable[[str], None] | None = None):
+        self._take = take
+        self._log = log or log_line
+        self._lock = threading.Lock()
+        self._running: set[str] = set()
+
+    def signal(self, agent: Agent, call_id: str, at: float) -> None:
+        with self._lock:
+            if call_id in self._running:
+                return
+            self._running.add(call_id)
+        threading.Thread(target=self._run, args=(agent, call_id, at), daemon=True,
+                         name=f"app-call-{call_id[:12]}").start()
+
+    def _run(self, agent: Agent, call_id: str, at: float) -> None:
+        try:
+            self._take(agent, call_id, at)
+        except Exception as error:  # a call that could not be handled must not stop the service
+            self._log(f"{agent.name} — call from the app not handled ({type(error).__name__})")
+        finally:
+            with self._lock:
+                self._running.discard(call_id)
+
+    def idle(self) -> bool:
+        with self._lock:
+            return not self._running
+
+
 class LinkService:
     """The wait loop for the agents that share one token (one Primary User)."""
 
@@ -399,8 +501,20 @@ class LinkService:
                  log: Callable[[str], None] = log_line,
                  clock: Callable[[], float] = time.monotonic,
                  instance: Callable[[], str] = instance_id,
-                 instance_sync: Callable[[], str] = sync_instance):
+                 instance_sync: Callable[[], str] = sync_instance,
+                 call_waiting: Callable[[Agent, str, float], None] = write_call_waiting,
+                 clear_call: Callable[[Agent, str], None] = clear_call_waiting,
+                 settle: Callable[[Agent, str, float], dict] = settle_call,
+                 wall: Callable[[], float] = time.time,
+                 sleep: Callable[[float], None] = time.sleep):
         self.lifeline = lifeline
+        self._call_waiting = call_waiting
+        self._clear_call = clear_call
+        self._settle = settle
+        self._wall = wall
+        self._sleep = sleep
+        self.app_calls = AppCalls(self.take_app_call, log)
+        self.known_calls: dict[str, float] = {}   # call id → when it was first signalled
         self._instance = instance
         self._instance_sync = instance_sync
         self.instance_syncs = OneAtATime(self.sync_instance, log)
@@ -437,6 +551,46 @@ class LinkService:
         self._sync(agent)
         self._touch(agent)
 
+    def take_app_call(self, agent: Agent, call_id: str, at: float) -> None:
+        """The Primary User started a call to COA in the app. While it can still be
+        answered: note it for the harness, and wake COA or raise its mail signal. When its
+        time is over: ask what became of it, which tells COA of a call it did not take."""
+        if self._wall() - at < APP_CALL_ANSWER_SECONDS:
+            self._call_waiting(agent, call_id, at)
+            if self._running(agent):
+                self._log(f"{agent.name} — the Primary User is calling from the app, agent is awake")
+                self._touch(agent)
+            else:
+                self._log(f"{agent.name} — the Primary User is calling from the app, waking")
+                self._wake(agent, self.lifeline)
+            self._sleep(max(0.0, at + APP_CALL_ANSWER_SECONDS + APP_CALL_SETTLE_MARGIN_SECONDS - self._wall()))
+        else:
+            self._log(f"{agent.name} — a call from the app that is over already")
+        answer: dict = {}
+        for attempt in range(APP_CALL_SETTLE_TRIES):
+            if attempt:
+                self._sleep(APP_CALL_SETTLE_GAP_SECONDS)
+            answer = self._settle(agent, call_id, at)
+            if answer.get("settled"):
+                break
+        self._clear_call(agent, call_id)
+        if not answer.get("settled"):
+            self._log(f"{agent.name} — call from the app: what became of it could not be read")
+        elif answer.get("accepted"):
+            self._log(f"{agent.name} — call from the app: taken")
+        elif answer.get("told"):
+            self._log(f"{agent.name} — call from the app: not taken, the agent is told in its inbox")
+        else:
+            self._log(f"{agent.name} — call from the app: over ({answer.get('status') or 'unknown'})")
+
+    def _known_calls(self) -> list[str]:
+        """The calls to name in the next request: the newest, for ten minutes each."""
+        now = self._clock()
+        for call_id in [c for c, seen in self.known_calls.items() if now - seen > KNOWN_CALL_SECONDS]:
+            del self.known_calls[call_id]
+        newest = sorted(self.known_calls, key=self.known_calls.get, reverse=True)[:KNOWN_CALLS_MOST]
+        return sorted(newest)
+
     def wait_once(self, agents: list[Agent]) -> float:
         """One held request for these agents. Returns the seconds to pause before
         the next one: 0 after an answer, the retry delay after a failure."""
@@ -445,7 +599,7 @@ class LinkService:
             instance = self._instance()
         except Exception:
             instance = ""
-        url = wait_url(sorted(by_sub), self.cursor, instance=instance)
+        url = wait_url(sorted(by_sub), self.cursor, instance=instance, known_calls=self._known_calls())
         try:
             data = self._fetch(url, agents[0].token, WAIT_SECONDS + WAIT_MARGIN_SECONDS)
         except LinkError as error:
@@ -469,6 +623,7 @@ class LinkService:
         if isinstance(cursor, str) and cursor:
             self.cursor = cursor
         signalled: dict[str, Agent] = {}
+        calls: list[tuple[Agent, str, float]] = []
         instance_changed = False
         for event in data.get("events") or []:
             if not isinstance(event, dict):
@@ -479,9 +634,21 @@ class LinkService:
                     signalled[agent.name] = agent
             elif event.get("kind") == "instance" and instance and event.get("instanceId") == instance:
                 instance_changed = True
+            elif event.get("kind") == "app_call":
+                # A call the Primary User started in the app: COA's only, named once.
+                agent = by_sub.get(str(event.get("subAccountId") or ""))
+                call_id, at = event.get("callId"), event.get("at")
+                if (agent is not None and agent.name == agent_paths.COA
+                        and isinstance(call_id, str) and _CALL_ID.match(call_id)
+                        and type(at) in (int, float) and at > 0
+                        and call_id not in self.known_calls):
+                    self.known_calls[call_id] = self._clock()
+                    calls.append((agent, call_id, at / 1000.0))
             # Any other kind is one a later version knows: ignored here.
         for agent in signalled.values():
             self.deliveries.signal(agent)
+        for agent, call_id, at in calls:
+            self.app_calls.signal(agent, call_id, at)
         if instance_changed:
             self.instance_syncs.signal()
         return 0.0

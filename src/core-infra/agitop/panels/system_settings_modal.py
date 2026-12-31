@@ -20,8 +20,9 @@ from textual import on
 from textual.screen import ModalScreen
 from textual.app import ComposeResult
 from textual.containers import Vertical, Horizontal, VerticalScroll
-from textual.widgets import Static, Button, Input, Checkbox, DataTable, Markdown, TextArea, TabbedContent, TabPane, Select, RichLog
+from textual.widgets import Static, Button, Input, Checkbox, DataTable, Markdown, TextArea, TabbedContent, TabPane, Select, RichLog, RadioSet
 from agitop.widgets.clear_checkbox import ClearCheckbox
+from agitop.widgets.clear_radio_button import ClearRadioButton
 
 from agitop.widgets import PaginatedDataTable
 from agitop.feature_flags import UTILITY_MODELS_UI_VISIBLE
@@ -183,6 +184,12 @@ def _live_call_view() -> dict:
     view = {"enabled": False, "call_model": "", "max_minutes": 25, "join_timeout_seconds": 45,
             "calls_per_cycle": 5, "narrate_progress": True, "options": [("(none)", "")], "status": "",
             "reasoning_effort": "auto", "reasoning_choices": ("auto", "low", "medium", "high"),
+            # What calls run on: (value, name, the text beside it, can it be chosen), and the
+            # thinking levels of VersaVoice AI's voice as (shown, value).
+            "voice_route": "versavoice", "voice_routes": [],
+            "voice_thinking": "medium", "voice_thinking_options": [("Medium", "medium")],
+            # True once the two were read: Save writes them only then.
+            "voice_shown": False,
             "last_call": _format_last_call(last_row),
             "last_transcript": _live_call_transcript(last_row)}
     try:
@@ -209,14 +216,38 @@ def _live_call_view() -> dict:
             options.append((f"{current} (unavailable)", settings.call_model))
         view["options"] = options
         gate = lcc.evaluate_gate(lcc.CALL_AGENT, settings=settings)
+        routing = gate.routing
+        view.update(voice_route=routing.chosen, voice_thinking=settings.voice_thinking,
+                    voice_routes=_voice_route_rows(routing),
+                    voice_thinking_options=_voice_thinking_options(routing),
+                    voice_shown=True)
         view["status"] = (
-            "[bold green]● COA can call you[/]" if gate.ok
+            "[bold green]● COA can call you[/] · " + routing.in_use() if gate.ok
             else "[bold yellow]● Not ready:[/] " + "; ".join(gate.reasons)
         )
     except Exception as e:
         view["status"] = f"[bold red]● Live Call settings unavailable:[/] {e}"
     return view
 
+
+
+def _voice_route_rows(routing) -> list[tuple[str, str, str, bool]]:
+    """The two things calls can run on, VersaVoice AI first: (value, name, the text beside
+    it, whether it can be chosen). One that cannot be used here cannot be chosen; the
+    stored one stays shown as chosen until another is picked."""
+    return [(state.route, state.words("label"), state.beside(), state.usable)
+            for state in (routing.versavoice, routing.openai)]
+
+
+def _voice_thinking_options(routing) -> list[tuple[str, str]]:
+    """The thinking levels VersaVoice AI takes, as (shown, value). A stored level it does
+    not take stays in the list, marked, so the field shows what is stored."""
+    import live_call_config as lcc
+    allowed = routing.thinking_levels or lcc.VOICE_THINKING_LEVELS
+    options = [(level.capitalize(), level) for level in lcc.VOICE_THINKING_LEVELS if level in allowed]
+    if routing.thinking not in allowed:
+        options.append((f"{routing.thinking.capitalize()} (not taken by VersaVoice AI)", routing.thinking))
+    return options
 
 
 def _sync_ini_copies(written_path: str) -> None:
@@ -1159,6 +1190,7 @@ class SystemSettingsModal(ModalScreen):
         aud_format = _read_ini_value("audio_processing", "format", "wav").lower()
 
         live_call_view = _live_call_view()
+        self._live_call_voice_shown = bool(live_call_view.get("voice_shown"))
 
         um_enabled = _read_ini_value("utility_models", "enabled", "true").lower() == "true"
         um_write_manifest = _read_ini_value("utility_models", "write_manifest", "true").lower() == "true"
@@ -1611,9 +1643,12 @@ class SystemSettingsModal(ModalScreen):
                             yield Static("[bold #f87171]Live Call[/]")
                             yield Static(
                                 "[dim]COA can call you in the VersaVoice app when talking settles "
-                                "something faster than chat, or when you ask it to call. The voice "
-                                "runs on GPT-Live (your OpenAI provider); COA works on the call model "
-                                "while you talk. Approvals still happen only on the app controls.[/]"
+                                "something faster than chat, or when you ask it to call, and you can "
+                                "call COA from the app. Calls run on "
+                                "VersaVoice AI, which takes Neural Credits from your VersaVoice AI "
+                                "balance by the second, or on your own OpenAI key (GPT-Live); COA "
+                                "works on the call model while you talk. "
+                                "Approvals still happen only on the app controls.[/]"
                             )
                             yield Static("")
                             yield Static(live_call_view["status"], id="live-call-status")
@@ -1658,6 +1693,36 @@ class SystemSettingsModal(ModalScreen):
                                 "thinks before it answers. Auto uses the level measured for each "
                                 "shipped model to keep spoken answers quick; a model without the chosen "
                                 "level uses the nearest one below.[/]"
+                            )
+                            yield Static("")
+                            yield Static("[#f87171]Calls run on[/]")
+                            yield RadioSet(
+                                *[ClearRadioButton(
+                                    f"{name:<24}{beside}", id=f"radio-live-call-route-{route}",
+                                    value=route == live_call_view["voice_route"],
+                                    disabled=not usable,
+                                ) for route, name, beside, usable in live_call_view["voice_routes"]],
+                                id="radio-live-call-route",
+                            )
+                            with Horizontal(classes="task-field-row"):
+                                with Vertical(classes="task-field-col"):
+                                    yield Static("[#f87171]Voice thinking[/]")
+                                    yield Select(
+                                        live_call_view["voice_thinking_options"],
+                                        value=live_call_view["voice_thinking"],
+                                        id="select-live-call-voice-thinking",
+                                        allow_blank=False,
+                                    )
+                            yield Static(
+                                "[dim]Calls run on: VersaVoice AI needs no key and is paid from your "
+                                "VersaVoice AI balance. On your own OpenAI key nothing is taken from "
+                                "that balance. A call that cannot start on your OpenAI key runs on "
+                                "VersaVoice AI instead, and calls are then set to run on VersaVoice AI. "
+                                "Only one that can be used on this machine can be chosen. "
+                                "The VersaVoice app shows the same choice and can change it. On a call "
+                                "COA speaks with the voice chosen for it in the VersaVoice app, or the "
+                                "one most like it. Voice thinking applies to VersaVoice AI: more "
+                                "thinking answers slower.[/]"
                             )
                             yield Static("")
                             with Horizontal(classes="task-field-row"):
@@ -2046,6 +2111,9 @@ class SystemSettingsModal(ModalScreen):
         per_cycle = self.query_one("#input-live-call-per-cycle", Input).value.strip() or "5"
         narrate = self.query_one("#chk-live-call-narrate", Checkbox).value
         reasoning = str(self.query_one("#select-live-call-reasoning", Select).value or "auto")
+        chosen = self.query_one("#radio-live-call-route", RadioSet).pressed_button
+        voice_route = (chosen.id or "").rsplit("-", 1)[-1] if chosen is not None else ""
+        voice_thinking = str(self.query_one("#select-live-call-voice-thinking", Select).value or "")
         if enabled and not call_model:
             self.app.notify("Choose a call model before turning Live Call on.", severity="warning")
             return False
@@ -2056,8 +2124,16 @@ class SystemSettingsModal(ModalScreen):
             ("live_call", "calls_per_cycle", per_cycle),
             ("live_call", "narrate_progress", "true" if narrate else "false"),
             ("live_call", "reasoning_effort", reasoning),
-            ("features", "live_call", "true" if enabled else "false"),
         ]
+        # What calls run on and the voice's thinking: written when the tab could show them.
+        # After a view that could not be read the fields hold stand-in values, not the
+        # stored ones, and neither is written.
+        if getattr(self, "_live_call_voice_shown", False):
+            if voice_route:
+                writes.append(("live_call", "voice_route", voice_route))
+            if voice_thinking:
+                writes.append(("live_call", "voice_thinking", voice_thinking))
+        writes.append(("features", "live_call", "true" if enabled else "false"))
         for section, key, value in writes:
             ok, err = _write_ini_value_err(section, key, value)
             if not ok:

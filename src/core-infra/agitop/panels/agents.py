@@ -841,13 +841,13 @@ def compose_technical_setup_fields(agents_panel, agent_name) -> ComposeResult:
                 yield Static("[cyan]Token Budget (monthly)[/] — max tokens per month (0 = unlimited)")
                 yield Input(value=current_budget, placeholder="e.g. 5000000 (0=unlimited)", id="input-budget", type="integer")
             with Vertical(classes="setup-form-col"):
-                yield Static("[cyan]Time limit (minutes, 30–240)[/] — the cycle is closed at this point and resumes on the next spawn")
+                yield Static("[cyan]Time limit (minutes, 30–240)[/] — the cycle is closed at this point and resumes on the next spawn. A message or call from a person starts the count again, up to 4 hours a cycle")
                 yield Input(value=current_timeout, placeholder="e.g. 90", id="input-timeout", type="integer")
 
     if not is_cloud and ctx_options:
         with Horizontal(classes="setup-form-row"):
             with Vertical(classes="setup-form-col"):
-                yield Static("[cyan]Time limit (minutes, 30–240)[/] — the cycle is closed at this point and resumes on the next spawn")
+                yield Static("[cyan]Time limit (minutes, 30–240)[/] — the cycle is closed at this point and resumes on the next spawn. A message or call from a person starts the count again, up to 4 hours a cycle")
                 yield Input(value=current_timeout, placeholder="e.g. 90", id="input-timeout", type="integer")
             with Vertical(classes="setup-form-col"):
                 yield Static("[cyan]Runaway Threshold (lines)[/] — max output lines in 15 minutes before freeze")

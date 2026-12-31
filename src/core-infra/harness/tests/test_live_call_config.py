@@ -72,6 +72,21 @@ class TestSettings(_Files):
         self.assertEqual(s.calls_per_cycle, 5)
         self.assertEqual(s.reasoning_effort, "auto")
 
+    def test_what_calls_run_on_and_the_voice_thinking_are_read(self):
+        s = lcc.read_settings(self.setup_ini)      # neither key is in the file
+        self.assertEqual((s.voice_route, s.voice_thinking), ("versavoice", "medium"))
+        for stored, expected in (("openai", "openai"), (" OpenAI ", "openai"), ("versavoice", "versavoice"),
+                                 ("google", "versavoice"), ("", "versavoice")):
+            path = os.path.join(self.tmp.name, "v.ini")
+            with open(path, "w") as f:
+                f.write(f"[live_call]\nvoice_route={stored}\n")
+            self.assertEqual(lcc.read_settings(path).voice_route, expected, stored)
+        for stored, expected in (("minimal", "minimal"), ("HIGH", "high"), ("max", "medium"), ("", "medium")):
+            path = os.path.join(self.tmp.name, "t.ini")
+            with open(path, "w") as f:
+                f.write(f"[live_call]\nvoice_thinking={stored}\n")
+            self.assertEqual(lcc.read_settings(path).voice_thinking, expected, stored)
+
     def test_reasoning_level_is_read_and_a_wrong_value_falls_back(self):
         for stored, expected in (("low", "low"), ("HIGH", "high"), ("auto", "auto"), ("max", "auto"), ("", "auto")):
             path = os.path.join(self.tmp.name, "r.ini")
@@ -173,12 +188,295 @@ class TestCallCapable(_Files):
         self.assertIsNone(lcc.site_layer_value("gpt-5.6-luna", False, shipped))
 
 
+OFFERED = lcc.VoiceOffer(True, "", "gemini-live-1", "Gemini Live 1",
+                         ("minimal", "low", "medium", "high"), 1000)
+NOT_OFFERED = lcc.VoiceOffer(False, "not_open", "gemini-live-1", "Gemini Live 1",
+                             ("minimal", "low", "medium", "high"), 1000)
+NOT_KNOWN = lcc.VoiceOffer()
+
+
+class TestVoiceRouteTable(unittest.TestCase):
+    """The route a call takes (state_live_voice_call.md §3.17, "Settings and the gate")."""
+
+    def test_the_table(self):
+        V, O = lcc.VERSAVOICE_ROUTE, lcc.OPENAI_ROUTE
+        table = [
+            # chosen, VersaVoice AI offered, OpenAI key → the call runs on
+            (V, True, True, V),
+            (V, True, False, V),
+            (V, False, True, O),
+            (O, True, True, O),
+            (O, False, True, O),
+            (O, True, False, V),
+            (V, False, False, ""),
+            (O, False, False, ""),
+            # VersaVoice AI has not answered yet: its route is asked for, never guessed away.
+            (V, None, True, V),
+            (V, None, False, V),
+            (O, None, True, O),
+            (O, None, False, V),
+        ]
+        for chosen, offered, keyed, expected in table:
+            self.assertEqual(lcc.resolve_voice_route(chosen, offered, keyed), expected,
+                             (chosen, offered, keyed))
+
+    def test_a_stored_value_that_is_not_a_route_is_the_stock_one(self):
+        self.assertEqual(lcc.resolve_voice_route("google", True, True), lcc.VERSAVOICE_ROUTE)
+
+    def test_stock_is_versavoice_and_medium(self):
+        self.assertEqual(lcc.DEFAULT_VOICE_ROUTE, "versavoice")
+        self.assertEqual(lcc.DEFAULT_VOICE_THINKING, "medium")
+        self.assertEqual(lcc.VOICE_THINKING_LEVELS, ("minimal", "low", "medium", "high"))
+
+
+class TestACallThatCannotStartOnTheOpenAiKey(unittest.TestCase):
+    """D59 (LVC-74): the codes, and the one message to the Primary User."""
+
+    def test_what_openai_answered_becomes_one_of_five_codes(self):
+        for status, code in ((None, "no_answer"), (408, "no_answer"), (500, "no_answer"),
+                             (503, "no_answer"), (401, "key_refused"), (403, "key_refused"),
+                             (402, "over_limit"), (429, "over_limit"), (400, "refused"),
+                             (404, "refused"), (200, "refused")):
+            self.assertEqual(lcc.openai_start_failure(status), code, status)
+            self.assertIn(code, lcc.OPENAI_START_FAILURES)
+
+    def test_the_message_when_the_call_ran_on_versavoice_ai(self):
+        self.assertEqual(
+            lcc.calls_moved_message("over_limit", True),
+            "A live call could not start on your OpenAI key: the OpenAI account is out of credit or "
+            "over its limit. The call ran on VersaVoice AI's live calling instead, and your calls now "
+            "run on VersaVoice AI. A call there takes Neural Credits from your balance. To use your "
+            "OpenAI key again, put the key right and choose it under \"Calls run on\", in agitop or "
+            "in the app.")
+
+    def test_the_message_when_the_call_could_not_be_connected(self):
+        self.assertEqual(
+            lcc.calls_moved_message("no_answer", False),
+            "A live call could not start on your OpenAI key: OpenAI did not answer. The call could "
+            "not be connected, and your calls now run on VersaVoice AI. A call there takes Neural "
+            "Credits from your balance. To use your OpenAI key again, put the key right and choose it "
+            "under \"Calls run on\", in agitop or in the app.")
+
+    def test_a_lifeline_line_and_a_log_that_cannot_be_written(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "lifeline.log")
+            lcc.lifeline_note("calls switched", path)
+            with open(path) as f:
+                self.assertRegex(f.read(), r"^\[\d{4}-\d\d-\d\dT[\d:]+[+-]\d{4}\] \[LIVE CALL\] calls switched\n$")
+            lcc.lifeline_note("nothing breaks", os.path.join(tmp, "no", "such", "folder", "x.log"))
+
+
+class TestVoiceOffer(unittest.TestCase):
+    """VersaVoice AI's answer, kept on the machine with its time."""
+
+    SENT = {"offered": True, "reason": "", "thinkingLevels": ["low", "medium", "loud"],
+            "model": "gemini-live-1", "modelName": "Gemini Live 1"}
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.path = os.path.join(self.tmp.name, "offer")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_kept_and_read_back(self):
+        self.assertTrue(lcc.write_voice_offer(self.SENT, self.path, now=5000))
+        offer = lcc.read_voice_offer(self.path, now=5600)
+        self.assertEqual(offer, lcc.VoiceOffer(True, "", "gemini-live-1", "Gemini Live 1",
+                                               ("low", "medium"), 5000))
+        self.assertEqual(os.stat(self.path).st_mode & 0o777, 0o644)
+        self.assertEqual(os.listdir(self.tmp.name), ["offer"])     # no file left beside it
+
+    def test_no_file_is_not_known(self):
+        self.assertEqual(lcc.read_voice_offer(self.path), lcc.VoiceOffer())
+        self.assertIsNone(lcc.read_voice_offer(self.path).offered)
+
+    def test_a_file_that_is_not_an_answer_is_not_known(self):
+        for text in ("", "not json", "[]", '{"offered": "yes", "at": 5000}', '{"at": 5000}',
+                     '{"offered": true, "at": "then"}', '{"offered": true, "at": 1e999}',
+                     '{"offered": true, "at": Infinity}', '{"offered": true, "at": NaN}'):
+            with open(self.path, "w") as f:
+                f.write(text)
+            self.assertIsNone(lcc.read_voice_offer(self.path, now=5000).offered, text)
+
+    def test_what_is_not_an_answer_is_not_kept(self):
+        for raw in (None, "yes", [], {}, {"offered": "true"}, {"reason": "not_open"}):
+            self.assertFalse(lcc.write_voice_offer(raw, self.path, now=5000), raw)
+        self.assertFalse(os.path.exists(self.path))
+
+    def test_an_answer_older_than_a_day_is_not_known_again(self):
+        lcc.write_voice_offer({**self.SENT, "offered": False, "reason": "not_open"}, self.path, now=5000)
+        day = lcc.VOICE_OFFER_KEPT_SECONDS
+        self.assertEqual(day, 24 * 3600)
+        self.assertIs(lcc.read_voice_offer(self.path, now=5000 + day).offered, False)
+        late = lcc.read_voice_offer(self.path, now=5000 + day + 1)
+        self.assertIsNone(late.offered)
+        # What is known of the model stays for the screens.
+        self.assertEqual((late.model_name, late.thinking_levels, late.at), ("Gemini Live 1", ("low", "medium"), 5000))
+        # A time in the future (a clock set back) is not trusted either.
+        self.assertIsNone(lcc.read_voice_offer(self.path, now=4000).offered)
+
+    def test_a_refused_call_is_kept_as_not_offered(self):
+        lcc.write_voice_offer(self.SENT, self.path, now=5000)
+        self.assertTrue(lcc.voice_offer_refused(self.path, now=6000))
+        offer = lcc.read_voice_offer(self.path, now=6000)
+        self.assertEqual((offer.offered, offer.reason, offer.at), (False, "not_open", 6000))
+        self.assertEqual((offer.model, offer.model_name, offer.thinking_levels),
+                         ("gemini-live-1", "Gemini Live 1", ("low", "medium")))
+
+    # LVC-58: what a minute of a call takes, as VersaVoice AI sends it.
+    def test_what_a_minute_takes_is_kept_with_the_answer(self):
+        lcc.write_voice_offer({**self.SENT, "creditsPerMinute": 11.02}, self.path, now=5000)
+        self.assertEqual(lcc.read_voice_offer(self.path, now=5600).credits_per_minute, 11.02)
+        # It stays for the screens when the answer is a day old, and when a call is refused.
+        late = lcc.read_voice_offer(self.path, now=5000 + lcc.VOICE_OFFER_KEPT_SECONDS + 1)
+        self.assertEqual((late.offered, late.credits_per_minute), (None, 11.02))
+        lcc.voice_offer_refused(self.path, now=6000)
+        self.assertEqual(lcc.read_voice_offer(self.path, now=6000).credits_per_minute, 11.02)
+
+    def test_a_figure_that_is_not_an_amount_is_not_kept(self):
+        for sent in ("11.02", True, 0, -1, None, [11.02], float("inf"), float("nan")):
+            lcc.write_voice_offer({**self.SENT, "creditsPerMinute": sent}, self.path, now=5000)
+            offer = lcc.read_voice_offer(self.path, now=5600)
+            self.assertIs(offer.offered, True, sent)
+            self.assertIsNone(offer.credits_per_minute, sent)
+        # An answer without the figure (VersaVoice AI before LVC-58) is an answer.
+        lcc.write_voice_offer(self.SENT, self.path, now=5000)
+        self.assertIsNone(lcc.read_voice_offer(self.path, now=5600).credits_per_minute)
+
+    def test_a_refused_call_with_nothing_kept_before(self):
+        self.assertTrue(lcc.voice_offer_refused(self.path, now=6000))
+        self.assertIs(lcc.read_voice_offer(self.path, now=6000).offered, False)
+
+    def test_a_model_with_no_name_is_shown_by_its_id(self):
+        offer = lcc.voice_offer_from({"offered": True, "model": "gemini-live-2"}, 1)
+        self.assertEqual((offer.model, offer.model_name, offer.thinking_levels), ("gemini-live-2", "gemini-live-2", ()))
+
+    def test_a_folder_that_cannot_be_written(self):
+        self.assertFalse(lcc.write_voice_offer(self.SENT, os.path.join(self.tmp.name, "none", "offer")))
+
+    def test_the_file_is_in_coas_data_folder(self):
+        with unittest.mock.patch.dict(os.environ, {"VERSA_STATE_DIR": self.tmp.name}):
+            os.environ.pop("AGICTL_VV_VOICE_OFFER", None)
+            self.assertEqual(lcc.voice_offer_path(), os.path.join(self.tmp.name, "coa", ".vv_live_call_voice"))
+        with unittest.mock.patch.dict(os.environ, {"AGICTL_VV_VOICE_OFFER": self.path}):
+            self.assertEqual(lcc.voice_offer_path(), self.path)
+
+
+class TestVoiceRouting(_Files):
+    """What the screens say about the two routes (the mock-up's points W7 and W10)."""
+
+    def _routing(self, offer, keyed=True, **overrides):
+        base = lcc.read_settings(self.setup_ini)
+        settings = lcc.LiveCallSettings(**{**base.__dict__, "voice_model": "gpt-live-1.2", **overrides})
+        return lcc.voice_routing(settings, offer=offer, key_check=lambda slug: keyed and slug == "openai")
+
+    def test_both_usable_versavoice_chosen(self):
+        r = self._routing(OFFERED)
+        self.assertEqual((r.chosen, r.route, r.confirmed), ("versavoice", "versavoice", True))
+        self.assertEqual(r.versavoice.beside(), "Gemini Live 1 · paid from your VersaVoice AI balance")
+        self.assertEqual(r.openai.beside(), "GPT-Live 1.2 · paid on your OpenAI account")
+        self.assertEqual(r.in_use(), "calls run on VersaVoice AI (Gemini Live 1)")
+        self.assertEqual(r.reasons(), [])
+
+    def test_what_a_minute_takes_stands_beside_versavoice_ai(self):
+        # LVC-58: the figure is VersaVoice AI's; the machine has none of its own.
+        priced = lcc.VoiceOffer(True, "", "gemini-live-1", "Gemini Live 1", (), 1000, 11.02)
+        r = self._routing(priced)
+        self.assertEqual(r.versavoice.beside(), "Gemini Live 1 · paid from your VersaVoice AI balance, "
+                                                "11.02 Neural Credits a minute")
+        self.assertEqual(r.openai.beside(), "GPT-Live 1.2 · paid on your OpenAI account")
+        whole = lcc.VoiceOffer(True, "", "gemini-live-1", "Gemini Live 1", (), 1000, 12)
+        self.assertIn("12.00 Neural Credits a minute", self._routing(whole).versavoice.beside())
+        # Not offered: why it cannot be used, and no figure.
+        closed = lcc.VoiceOffer(False, "not_open", "gemini-live-1", "Gemini Live 1", (), 1000, 11.02)
+        self.assertEqual(self._routing(closed).versavoice.beside(),
+                         "Gemini Live 1 · not available: not offered to this account yet")
+
+    def test_openai_chosen(self):
+        r = self._routing(OFFERED, voice_route="openai")
+        self.assertEqual(r.route, "openai")
+        self.assertEqual(r.in_use(), "calls run on your own OpenAI key (GPT-Live 1.2)")
+
+    def test_versavoice_chosen_and_not_offered(self):
+        r = self._routing(NOT_OFFERED)
+        self.assertEqual(r.route, "openai")
+        self.assertEqual((r.versavoice.usable, r.versavoice.reason), (False, "not_offered"))
+        self.assertEqual(r.versavoice.beside(), "Gemini Live 1 · not available: not offered to this account yet")
+        self.assertEqual(r.in_use(), "calls run on your own OpenAI key (GPT-Live 1.2). "
+                                     "VersaVoice AI is chosen and is not offered to this account yet.")
+
+    def test_openai_chosen_and_no_key(self):
+        r = self._routing(OFFERED, keyed=False, voice_route="openai")
+        self.assertEqual(r.route, "versavoice")
+        self.assertEqual((r.openai.usable, r.openai.reason), (False, "no_key"))
+        self.assertEqual(r.openai.beside(), "GPT-Live 1.2 · not available: OpenAI provider has no API key")
+        self.assertEqual(r.in_use(), "calls run on VersaVoice AI (Gemini Live 1). "
+                                     "Your own OpenAI key is chosen and the OpenAI provider has no API key.")
+
+    def test_neither(self):
+        for chosen in lcc.VOICE_ROUTES:
+            r = self._routing(NOT_OFFERED, keyed=False, voice_route=chosen)
+            self.assertEqual((r.route, r.in_use()), ("", ""))
+            self.assertEqual(r.reasons(), ["VersaVoice AI is not offered to this account yet",
+                                           "OpenAI provider has no API key (GPT-Live)"])
+
+    def test_versavoice_has_not_answered_yet(self):
+        r = self._routing(NOT_KNOWN, keyed=False)
+        self.assertEqual((r.route, r.confirmed, r.versavoice.usable), ("versavoice", False, True))
+        self.assertEqual(r.versavoice.beside(), "paid from your VersaVoice AI balance")
+        self.assertEqual(r.in_use(), "calls run on VersaVoice AI. VersaVoice AI has not confirmed it "
+                                     "for this account yet: the first call does")
+        self.assertEqual(r.reasons(), [])
+        # With the OpenAI key chosen and usable, nothing is said about VersaVoice AI.
+        self.assertEqual(self._routing(NOT_KNOWN, voice_route="openai").in_use(),
+                         "calls run on your own OpenAI key (GPT-Live 1.2)")
+
+    def test_a_voice_model_with_no_name_is_shown_by_its_id(self):
+        r = self._routing(OFFERED, voice_route="openai", voice_model="gpt-live-9")
+        self.assertEqual((r.openai.model, r.openai.model_name), ("gpt-live-9", "gpt-live-9"))
+        self.assertEqual(lcc.voice_model_name("gpt-live-1"), "GPT-Live 1")
+
+    def test_what_the_app_is_told(self):
+        self.assertEqual(self._routing(NOT_OFFERED).app_view(), {
+            "route": "openai",
+            "routes": {
+                "versavoice": {"usable": False, "reason": "not_offered", "model": "gemini-live-1",
+                               "modelName": "Gemini Live 1"},
+                "openai": {"usable": True, "reason": "", "model": "gpt-live-1.2", "modelName": "GPT-Live 1.2"},
+            },
+        })
+        # No time and nothing that changes by itself is in it: it is part of what the sync compares.
+        self.assertEqual(self._routing(OFFERED).app_view(),
+                         self._routing(lcc.VoiceOffer(True, "", "gemini-live-1", "Gemini Live 1",
+                                                      ("minimal", "low", "medium", "high"), 99999)).app_view())
+
+    def test_a_voice_thinking_level_versavoice_does_not_take(self):
+        narrowed = lcc.VoiceOffer(True, "", "gemini-live-1", "Gemini Live 1", ("low", "medium"), 1000)
+        r = self._routing(narrowed, voice_thinking="high")
+        self.assertIn("Voice thinking 'high' is not a level VersaVoice AI takes (low, medium)", r.thinking_refused())
+        self.assertEqual(r.reasons(), [r.thinking_refused()])
+        # Not a reason while calls run on the OpenAI key, and none before VersaVoice AI named its levels.
+        self.assertEqual(self._routing(narrowed, voice_thinking="high", voice_route="openai").reasons(), [])
+        self.assertEqual(self._routing(NOT_KNOWN, voice_thinking="high").reasons(), [])
+        self.assertEqual(self._routing(narrowed, voice_thinking="low").reasons(), [])
+
+    def test_the_answer_kept_on_the_machine_is_read_when_none_is_given(self):
+        path = os.path.join(self.tmp.name, "offer")
+        lcc.write_voice_offer({"offered": False, "reason": "not_open"}, path)
+        with unittest.mock.patch.dict(os.environ, {"AGICTL_VV_VOICE_OFFER": path}):
+            settings = lcc.read_settings(self.setup_ini)
+            self.assertEqual(lcc.voice_routing(settings, key_check=lambda slug: True).route, "openai")
+            gate = lcc.evaluate_gate("coa", settings=settings, models_ini=self.models, key_check=lambda slug: False)
+            self.assertIn("VersaVoice AI is not offered to this account yet", gate.reasons)
+
+
 class TestGate(_Files):
-    def _gate(self, agent="coa", keyed=("openai", "google"), **setting_overrides):
+    def _gate(self, agent="coa", keyed=("openai", "google"), offer=NOT_OFFERED, **setting_overrides):
         base = lcc.read_settings(self.setup_ini)
         settings = lcc.LiveCallSettings(**{**base.__dict__, **setting_overrides})
         return lcc.evaluate_gate(agent, settings=settings, models_ini=self.models,
-                                 key_check=lambda slug: slug in keyed)
+                                 key_check=lambda slug: slug in keyed, offer=offer)
 
     def test_ready(self):
         gate = self._gate()
@@ -196,6 +494,39 @@ class TestGate(_Files):
     def test_no_openai_key(self):
         gate = self._gate(keyed=("google",))
         self.assertTrue(any("OpenAI" in r for r in gate.reasons))
+
+    def test_a_voice_route_is_ready(self):
+        # Rule 16: one of the two is enough.
+        on_openai = self._gate()
+        self.assertTrue(on_openai.ok, on_openai.reasons)
+        self.assertEqual(on_openai.voice_route, "openai")
+        on_versavoice = self._gate(keyed=("google",), offer=OFFERED)
+        self.assertTrue(on_versavoice.ok, on_versavoice.reasons)
+        self.assertEqual(on_versavoice.voice_route, "versavoice")
+        self.assertEqual(self._gate(offer=OFFERED).voice_route, "versavoice")
+        self.assertEqual(self._gate(offer=OFFERED, voice_route="openai").voice_route, "openai")
+        not_asked_yet = self._gate(keyed=("google",), offer=NOT_KNOWN)
+        self.assertTrue(not_asked_yet.ok, not_asked_yet.reasons)
+        self.assertEqual(not_asked_yet.voice_route, "versavoice")
+
+    def test_neither_voice_route_names_both_reasons(self):
+        gate = self._gate(keyed=("google",))
+        self.assertFalse(gate.ok)
+        self.assertEqual(gate.voice_route, "")
+        self.assertEqual(gate.reasons, ["VersaVoice AI is not offered to this account yet",
+                                        "OpenAI provider has no API key (GPT-Live)"])
+        self.assertEqual(gate.summary(), "VersaVoice AI is not offered to this account yet; "
+                                         "OpenAI provider has no API key (GPT-Live)")
+
+    def test_a_voice_thinking_level_that_is_refused_closes_the_gate(self):
+        narrowed = lcc.VoiceOffer(True, "", "gemini-live-1", "Gemini Live 1", ("low",), 1000)
+        gate = self._gate(offer=narrowed, voice_thinking="high")
+        self.assertFalse(gate.ok)
+        self.assertTrue(any("Voice thinking 'high'" in r for r in gate.reasons))
+
+    def test_live_call_off_keeps_its_words(self):
+        # agictl/vv_requests.py reads these words.
+        self.assertIn("Live Call is off ([features] live_call)", self._gate(enabled=False).reasons)
 
     def test_call_model_provider_unkeyed(self):
         gate = self._gate(keyed=("openai",))
@@ -240,6 +571,17 @@ class TestValidateSetting(_Files):
         self.assertFalse(self._v("live_call", "calls_per_cycle", "6")[0])
         self.assertFalse(self._v("live_call", "voice_model", "")[0])
         self.assertFalse(self._v("live_call", "ringtone", "x")[0])
+
+    def test_what_calls_run_on_and_voice_thinking(self):
+        self.assertEqual(self._v("live_call", "voice_route", "OpenAI"), (True, "", "openai"))
+        self.assertEqual(self._v("live_call", "voice_route", "versavoice"), (True, "", "versavoice"))
+        ok, err, _ = self._v("live_call", "voice_route", "google")
+        self.assertFalse(ok)
+        self.assertIn("versavoice, openai", err)
+        self.assertEqual(self._v("live_call", "voice_thinking", "Minimal"), (True, "", "minimal"))
+        ok, err, _ = self._v("live_call", "voice_thinking", "max")
+        self.assertFalse(ok)
+        self.assertIn("minimal, low, medium, high", err)
 
     def test_reasoning_effort(self):
         self.assertEqual(self._v("live_call", "reasoning_effort", "High"), (True, "", "high"))
@@ -341,10 +683,16 @@ class TestShippedStock(unittest.TestCase):
         self.assertEqual(lcc.shipped_call_reasoning("gpt-6.1-sol", self.STOCK), "")
         self.assertEqual(lcc.call_effort_for("gpt-6.1-sol", ("low", "medium", "high"), "auto", self.STOCK), "medium")
 
-    def test_stock_setup_ini_defaults_off(self):
+    def test_stock_setup_ini_is_on_and_runs_on_versavoice(self):
+        """D55: on for a new install. D47, D53: calls run on VersaVoice AI, thinking at medium."""
         stock = os.path.join(os.path.dirname(__file__), "..", "..", "..", "setup.ini.stock")
         s = lcc.read_settings(os.path.abspath(stock))
-        self.assertFalse(s.enabled)
+        self.assertTrue(s.enabled)
+        self.assertEqual((s.voice_route, s.voice_thinking), ("versavoice", "medium"))
+        with open(os.path.abspath(stock), encoding="utf-8") as handle:
+            text = handle.read()
+        self.assertIn("\nvoice_route=versavoice\n", text)     # stored, not only the code's default
+        self.assertIn("\nvoice_thinking=medium\n", text)
         self.assertEqual(s.call_model, "")
         self.assertEqual((s.voice_model, s.max_minutes, s.join_timeout_seconds), ("gpt-live-1.2", 25, 45))
         self.assertEqual(s.calls_per_cycle, 5)

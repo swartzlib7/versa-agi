@@ -791,13 +791,13 @@ install_acceptance_feature_prompts() {
       "Organization is experimental and defaults to OFF." \
       "Versa - Business Admin defaults to OFF." \
       "Utility Models, Script Tasks, and Output Routing default to ON." \
-      "Live Call (COA voice calls to you) defaults to OFF." \
+      "Live Call (COA voice calls to you) defaults to ON." \
       "Live Link (messages reach agents at once) defaults to OFF." \
       "You can change these any time by re-running setup."
   else
     echo ""
-    echo "Optional features (Organization, Versa - Business Admin, and Live Call default OFF;"
-    echo "Utility / Script / Routing default ON):"
+    echo "Optional features (Organization and Versa - Business Admin default OFF;"
+    echo "Utility / Script / Routing / Live Call default ON):"
     echo ""
   fi
 
@@ -883,13 +883,18 @@ install_acceptance_feature_prompts() {
       "Enable Output Routing UI?" "${output_current}")"
   fi
 
-  local live_current live_model_current
+  # Live Call (state_live_voice_call.md §3.17). A new install is offered Yes (D55);
+  # an update carries the machine's switch, its call model and the service its calls
+  # run on. The stored service is empty on the update that brings the setting.
+  local live_current live_model_current live_route_current
   if [ "${UPDATE_MODE:-false}" = true ]; then
     live_current="$(_install_acceptance_features_get live_call false)"
     live_model_current="$(_install_acceptance_section_get live_call call_model "")"
+    live_route_current="$(_install_acceptance_section_get live_call voice_route "")"
   else
-    live_current="false"
+    live_current="true"
     live_model_current=""
+    live_route_current=""
   fi
   echo ""
   if supplied="$(_install_acceptance_feature_supplied VERSA_FEATURE_LIVE_CALL)"; then
@@ -897,9 +902,13 @@ install_acceptance_feature_prompts() {
     info "Live Call supplied by the installer: ${supplied}"
   else
     _install_acceptance_feature_note \
-      "Live Call — COA can call you in the VersaVoice app when talking settles"
+      "Live Call — COA can call you in the VersaVoice app, and you can call COA,"
     _install_acceptance_feature_cont \
-      "something faster than chat. Needs an OpenAI API key with GPT-Live access."
+      "when talking settles something faster than chat."
+    _install_acceptance_feature_cont \
+      "Calls run on VersaVoice AI, paid from your balance there. With an OpenAI"
+    _install_acceptance_feature_cont \
+      "API key you can run them on your own key instead."
     export VERSA_FEATURE_LIVE_CALL="$(_install_acceptance_feature_ask \
       "Enable Live Call?" "${live_current}")"
   fi
@@ -908,11 +917,26 @@ install_acceptance_feature_prompts() {
       export VERSA_LIVE_CALL_MODEL
       info "Live Call model supplied by the installer: ${VERSA_LIVE_CALL_MODEL}"
     else
-      VERSA_LIVE_CALL_MODEL="$(_install_acceptance_live_call_model_pick "${live_model_current}")"
+      VERSA_LIVE_CALL_MODEL="$(_install_acceptance_live_call_model_pick \
+        "${live_model_current}" "${INI_SYSTEM_MODEL:-}")"
       export VERSA_LIVE_CALL_MODEL
+    fi
+    _install_acceptance_live_call_route "${live_route_current}"
+    if [ "${UPDATE_MODE:-false}" = true ] && [ "${live_current}" = "true" ] \
+       && [ -z "${live_route_current}" ] && [ "${VERSA_LIVE_CALL_VOICE_ROUTE}" != "openai" ]; then
+      info "Live Call: calls now run on VersaVoice AI, paid from your VersaVoice AI balance."
+      _install_acceptance_feature_cont \
+        "To keep calls on your own OpenAI key, choose it in agitop under System Settings,"
+      _install_acceptance_feature_cont \
+        "Live Call, or in the VersaVoice app."
     fi
   else
     export VERSA_LIVE_CALL_MODEL=""
+    # Live Call is off: nothing is asked. A service the installer named is still kept.
+    case "${VERSA_LIVE_CALL_VOICE_ROUTE:-}" in
+      versavoice|openai) export VERSA_LIVE_CALL_VOICE_ROUTE ;;
+      *) export VERSA_LIVE_CALL_VOICE_ROUTE="" ;;
+    esac
   fi
 
   # Live Link (state_realtime_link.md). An update carries the site's answer; a
@@ -1037,11 +1061,46 @@ _install_acceptance_live_call_keys() {
   ' "${stock}"
 }
 
+# Which service carries a call: VersaVoice AI, the standard, or the owner's own
+# OpenAI key, the override of it (D56). Sets VERSA_LIVE_CALL_VOICE_ROUTE to versavoice
+# or openai, or to "" when nothing is to be written (the stock value then stands).
+# A value the installer supplied is the answer. Otherwise the question is asked only
+# when an OpenAI key is set; with none, what is stored on the machine stays.
+#   $1 = the service stored on this machine ("" when none)
+_install_acceptance_live_call_route() {
+  local current="$1" supplied answer on_openai=false
+  supplied="$(printf '%s' "${VERSA_LIVE_CALL_VOICE_ROUTE:-}" | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')"
+  case "${supplied}" in
+    versavoice|openai)
+      export VERSA_LIVE_CALL_VOICE_ROUTE="${supplied}"
+      info "Live Call's service supplied by the installer: ${supplied}"
+      return 0
+      ;;
+    "") ;;
+    *) warn "VERSA_LIVE_CALL_VOICE_ROUTE must be versavoice or openai; \"${supplied}\" is not used" ;;
+  esac
+  if _install_acceptance_keyed_providers | grep -qx "openai"; then
+    [ "${current}" = "openai" ] && on_openai=true
+    answer="$(_install_acceptance_feature_ask \
+      "Run live calls on your own OpenAI key instead?" "${on_openai}")"
+    if [ "${answer}" = "true" ]; then
+      export VERSA_LIVE_CALL_VOICE_ROUTE="openai"
+    else
+      export VERSA_LIVE_CALL_VOICE_ROUTE="versavoice"
+    fi
+  else
+    export VERSA_LIVE_CALL_VOICE_ROUTE="${current}"
+  fi
+}
+
 # Numbered pick of the call model. Echoes the chosen key ("" = choose later in agitop).
-# Offered first: the model in use (an update), else the best model whose provider has a key.
+# Offered first: the model in use (an update); else the model chosen for COA when it
+# can carry a call (D56); else the best model whose provider has a key.
+#   $1 = the call model in use ("" on a new install)   $2 = the model chosen for COA
 # Prompts go to stderr — this runs in $().
 _install_acceptance_live_call_model_pick() {
-  local current="$1" keys=() labels=() slugs=() reply idx=1 default_idx=0 suggested_idx=0 k line slug keyed
+  local current="$1" coa_model="${2:-}" coa_idx=0
+  local keys=() labels=() slugs=() reply idx=1 default_idx=0 suggested_idx=0 k line slug keyed
   keyed="$(_install_acceptance_keyed_providers)"
   while IFS=$'\t' read -r line k slug; do
     [ -n "${k}" ] || continue
@@ -1055,13 +1114,15 @@ _install_acceptance_live_call_model_pick() {
   fi
   {
     echo ""
-    echo "    Call model — COA thinks on this model while you talk."
+    echo "    Call model — COA thinks on this model while you talk. It starts as the"
+    echo "    model chosen for COA where that model can carry a call."
     echo "    Listed best first. With a provider's own key and an OpenRouter key, the"
     echo "    provider's own version is suggested."
     for k in "${keys[@]}"; do
       slug="${slugs[$((idx - 1))]}"
       line="${labels[$((idx - 1))]}"
       [ "${k}" = "${current}" ] && default_idx="${idx}"
+      [ -n "${coa_model}" ] && [ "${k}" = "${coa_model}" ] && coa_idx="${idx}"
       if [ -n "${keyed}" ]; then
         if printf '%s\n' "${keyed}" | grep -qx "${slug}"; then
           [ "${suggested_idx}" -eq 0 ] && suggested_idx="${idx}"
@@ -1075,7 +1136,8 @@ _install_acceptance_live_call_model_pick() {
     echo "      0) Choose later (agitop → System Settings → Live Call)"
   } >&2
   if [ "${default_idx}" -eq 0 ] && [ -z "${current}" ]; then
-    default_idx="${suggested_idx}"
+    default_idx="${coa_idx}"
+    [ "${default_idx}" -eq 0 ] && default_idx="${suggested_idx}"
     [ "${default_idx}" -eq 0 ] && default_idx=1
   fi
   _install_acceptance_read_line "    Select [${default_idx}]: " reply
@@ -1195,6 +1257,10 @@ install_acceptance_persist_features() {
     || warn "Failed to set lid_waits_for_agent (non-fatal)"
   _install_acceptance_section_set live_call call_model "${VERSA_LIVE_CALL_MODEL:-}" \
     || warn "Failed to set live_call call_model (non-fatal)"
+  if [ "${VERSA_LIVE_CALL_VOICE_ROUTE:-}" = "versavoice" ] || [ "${VERSA_LIVE_CALL_VOICE_ROUTE:-}" = "openai" ]; then
+    _install_acceptance_section_set live_call voice_route "${VERSA_LIVE_CALL_VOICE_ROUTE}" \
+      || warn "Failed to set live_call voice_route (non-fatal)"
+  fi
   if [ "${VERSA_BROWSER_ENABLED:-}" = "true" ] || [ "${VERSA_BROWSER_ENABLED:-}" = "false" ]; then
     _install_acceptance_section_set browser enabled "${VERSA_BROWSER_ENABLED}" \
       || warn "Failed to set browser enabled (non-fatal)"

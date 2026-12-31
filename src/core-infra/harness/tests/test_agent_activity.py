@@ -175,9 +175,10 @@ class TestLifelineWiring(unittest.TestCase):
         self.assertIn('"${SUB_ACCOUNT_ID}" "${API_TOKEN}" "${CURRENT_CYCLE_ID:-}" &', self.text)
         self.assertLess(self.text.index("INBOX_POLL_PID=$!"), self.text.index("ACTIVITY_PROOF_ARGS=(--proof-of-life)"))
 
-    def test_hard_cap_sent_to_versavoice_is_the_backstop_time(self):
-        # state_long_cycles.md §1.8: the cycle may run to the time limit plus the grace.
-        self.assertIn('--hard-cap-epoch "$(( DEADLINE_EPOCH + TIMEOUT_GRACE_MIN * 60 ))"', self.text)
+    def test_hard_cap_sent_to_versavoice_is_the_longest_cycle(self):
+        # state_long_cycles.md §1.8: a person in the cycle moves the time limit, so the
+        # latest a cycle can end is the longest cycle plus the grace (state_live_chat.md P11).
+        self.assertIn('--hard-cap-epoch "$(( CEILING_EPOCH + TIMEOUT_GRACE_MIN * 60 ))"', self.text)
 
 
 class TestLifelineListening(unittest.TestCase):

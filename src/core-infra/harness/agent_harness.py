@@ -20,6 +20,7 @@ from langgraph.prebuilt import create_react_agent
 from langgraph.graph import StateGraph, MessagesState, START, END
 from langgraph.graph.message import REMOVE_ALL_MESSAGES
 from harness.live_call import CALL_TURN_STEP_CAP, step_cap_message as live_step_cap_message
+from harness.cycle_limit import CycleLimit
 from harness.deadline import CLOSE_NOW, DeadlineWarnings
 from harness.checkin import CheckIns, checkin_line, checkin_message
 from harness.reply_first import ReplyFirst, mark_processed_id
@@ -1170,7 +1171,19 @@ class CallPuInput(BaseModel):
 
 
 _LIVE_CALL_RUNTIME = None  # harness.live_call.LiveCallRuntime, set in main()
-_HARNESS_DEADLINE_EPOCH = None  # Lifeline --deadline-epoch, set in main()
+# The cycle's time limit, which a person in the cycle moves (state_live_chat.md P11).
+# Set in main() from Lifeline's --deadline-epoch, --limit-minutes and --ceiling-epoch.
+_CYCLE_LIMIT = CycleLimit(None)
+
+
+def _person_in_cycle(why: str) -> None:
+    """A person wrote or is on a call: the time limit counts again from now (P11 rules 1, 2)."""
+    limit = _CYCLE_LIMIT
+    if limit.move():
+        tlog(f"[TIME LIMIT] moved to {time.strftime('%H:%M', time.localtime(limit.deadline))} — {why}"
+             + (" (the longest cycle: 4 hours from its start)" if limit.at_ceiling() else ""))
+    elif limit.write_failed:
+        tlog("[TIME LIMIT] not moved — the limit file could not be written")
 # Stall timer (state_long_cycles.md §1.2). A no-op until main() gives it the file.
 _HEARTBEAT = Heartbeat(None)
 # Set once the cycle model is built; its pings are counted with the cycle's tokens.
@@ -1206,20 +1219,53 @@ def agictl_call_pu(reason: str, brief: str = "", last_call_summary: str = "",
         return json.dumps({"success": False, "status": "unavailable",
                            "error": "Live Call is not available in this cycle. Send a chat message instead."})
     settings = gate.settings
-    if _HARNESS_DEADLINE_EPOCH:
-        # A call placed late in a cycle gets only the time left (§1.7 rule 3).
-        left_min = int((_HARNESS_DEADLINE_EPOCH - time.time() - CALL_DEADLINE_MARGIN_SECONDS) // 60)
-        if left_min < CALL_MIN_MINUTES:
-            return json.dumps({"success": False, "status": "no_time",
-                               "error": "Not enough time left in this cycle for a call. Send a chat "
-                                        "message now and offer the call after your next wake."})
-        if left_min < settings.max_minutes:
-            import dataclasses
+    # A call gets only the time left before the limit (§1.7 rule 3). A call with a
+    # person moves the limit when it connects, so the time left is counted from the
+    # limit as it will stand then (P11 rule 5).
+    left_min = _CYCLE_LIMIT.minutes_left(CALL_DEADLINE_MARGIN_SECONDS, moved=True)
+    if left_min is not None and left_min < CALL_MIN_MINUTES:
+        return json.dumps({"success": False, "status": "no_time",
+                           "error": "Not enough time left in this cycle for a call. Send a chat "
+                                    "message now and offer the call after your next wake."})
+    try:
+        # What holds for this call is read now, by the call bridge: the service it runs
+        # on, the longest call, the ring time and the calls per cycle. Any of them, and
+        # VersaVoice AI's answer or the OpenAI key, can have changed since the cycle began,
+        # and this process holds the settings as they were then
+        # (state_live_voice_call.md §3.17, LVC-80, LVC-81).
+        import dataclasses
+        from live_call_config import VOICE_ROUTES
+        unread = json.dumps({"success": False, "status": "failed",
+                             "error": "The call could not be placed: the Live Call settings "
+                                      "could not be read. Send a chat message instead."})
+        now = runtime.settings_now()
+        reasons = [str(reason_) for reason_ in now.get("reasons") or []]
+        if now.get("success") and reasons:
+            return json.dumps({"success": False, "status": "unavailable",
+                               "error": "Live Call cannot run right now: " + "; ".join(reasons)
+                                        + ". Send a chat message instead."})
+        if not now.get("success") or now.get("voice_route") not in VOICE_ROUTES:
+            return unread
+        try:
+            settings = dataclasses.replace(
+                settings, max_minutes=int(now["max_minutes"]),
+                join_timeout_seconds=int(now["join_timeout_seconds"]),
+                calls_per_cycle=int(now["calls_per_cycle"]))
+        except (KeyError, TypeError, ValueError):
+            return unread
+        services = now.get("services")
+        if not isinstance(services, dict):
+            services = None
+        if left_min is not None and left_min < settings.max_minutes:
             settings = dataclasses.replace(settings, max_minutes=left_min)
             tlog(f"LIVE CALL: cap cut to {left_min} min (time left in this cycle)")
-    try:
-        return json.dumps(runtime.place(reason, settings, last_call_summary=last_call_summary,
-                                        brief=brief, recipient_id=recipient_id))
+        placed = runtime.place(reason, settings, last_call_summary=last_call_summary,
+                               brief=brief, recipient_id=recipient_id,
+                               voice_route=now["voice_route"],
+                               voice_services=services)
+        if isinstance(placed, dict) and placed.get("status") == "connected":
+            _person_in_cycle("a live call with a person began")
+        return json.dumps(placed)
     except Exception as e:
         runtime.shutdown("failed")
         return json.dumps({"success": False, "status": "failed", "error": f"call failed: {e}"})
@@ -1357,6 +1403,8 @@ def _live_call_context() -> dict:
     account = account_profile_line(pu)
     return {
         "language": resolve_call_language(str(pu.get("spokenLanguage") or "")),
+        # As VersaVoice holds it: a call on VersaVoice AI's voice reads it with that voice's languages.
+        "spoken_language": str(pu.get("spokenLanguage") or ""),
         "style_notes": "; ".join(notes)[:400],
         "pu_profile": "; ".join(part for part in (account, "; ".join(profile)) if part),
         "games": games,
@@ -1968,15 +2016,23 @@ def main():
     parser.add_argument("--resume-enabled", type=int, default=1, help="Rolling chat history of this agent: 1 on, 0 off (the thread is wiped at every wake)")
     parser.add_argument("--resume-max-messages", type=int, default=0, help="Verbatim messages a resumed cycle starts with; never more than the model window allows (0 = the window rule alone)")
     parser.add_argument("--skill-mode", default="hybrid", choices=["full", "lazy", "hybrid"], help="Skill injection mode: full (inject all), lazy (manifest only), hybrid (core injected + lazy manifest)")
-    parser.add_argument("--deadline-epoch", type=float, default=None, help="Epoch seconds when Lifeline's timeout stops this run (time warnings at 10 and 5 minutes left)")
+    parser.add_argument("--deadline-epoch", type=float, default=None, help="Epoch seconds of the cycle's time limit: the harness warns before it and closes the cycle at it")
+    parser.add_argument("--limit-minutes", type=int, default=0,
+                        help="The agent's time limit in minutes: how far a person in the cycle moves the "
+                             "time limit (0 = the limit does not move)")
+    parser.add_argument("--ceiling-epoch", type=float, default=None,
+                        help="Epoch seconds of the longest cycle: the time limit is never moved past it")
     parser.add_argument("--listen-minutes", type=int, default=0, help="Live Chat listening window granted by VersaVoice (0 = one-shot cycle)")
     parser.add_argument("--listen-planned", type=int, default=0,
                         help="Planned hours: the planned time as epoch seconds; the listening window opens "
                              "without a message (0 = not a planned wake)")
     args = parser.parse_args()
     harness_started_epoch = time.time()
-    global _HARNESS_DEADLINE_EPOCH, _HEARTBEAT
-    _HARNESS_DEADLINE_EPOCH = args.deadline_epoch
+    global _CYCLE_LIMIT, _HEARTBEAT
+    _CYCLE_LIMIT = CycleLimit(
+        args.deadline_epoch, args.limit_minutes, args.ceiling_epoch,
+        path=os.environ.get("VERSA_LIMIT_FILE"), cycle_id=os.environ.get("VERSA_CYCLE_ID"),
+    )
     _HEARTBEAT = Heartbeat.from_env()
     _HEARTBEAT.start()
 
@@ -2355,10 +2411,13 @@ def main():
             model_label = (model_display(call_model, load_catalog().get(call_model), provider_labels())
                            if call_model else "none")
             ctx = _live_call_context()
+            routing = getattr(_LIVE_CALL_GATE, "routing", None)
             enhanced_prompt += prompt_block(
                 ready=_LIVE_CALL_GATE.ok, reasons=_LIVE_CALL_GATE.summary(), call_model=model_label,
                 language=ctx["language"], last_call=ctx["last_call"],
                 calls_per_cycle=getattr(_LIVE_CALL_GATE.settings, "calls_per_cycle", 1),
+                calls_run_on=routing.in_use() if routing is not None else "",
+                connection_calls=routing.openai.usable if routing is not None else True,
             )
             tlog(f"LIVE CALL: prompt block added (last call: {'yes' if ctx['last_call'] else 'none'})")
         except Exception as e:
@@ -2836,9 +2895,11 @@ def main():
                     tool_names=[t.name for t in ALL_TOOLS],
                 )
                 _LIVE_CALL_RUNTIME = live_runtime
+                _routing = getattr(_LIVE_CALL_GATE, "routing", None)
                 tlog(f"LIVE CALL: ready — call model {call_model}, reasoning "
-                     f"{(call_overrides or {}).get('reasoning_effort') or 'model default'}, "
-                     f"voice {_LIVE_CALL_GATE.settings.voice_model}")
+                     f"{(call_overrides or {}).get('reasoning_effort') or 'model default'}; "
+                     f"{(_routing.in_use() if _routing is not None else '') or 'no voice service'} "
+                     "as the cycle starts")
             except Exception as e:
                 live_runtime = None
                 call_agent = None
@@ -3137,6 +3198,13 @@ def main():
         close_file=os.environ.get("VERSA_CHAT_CLOSE_FILE"), cycle_id=os.environ.get("VERSA_CYCLE_ID"),
         close_lead=deadline_warnings.close_now_lead,
     )
+
+    def _limit_moved(new_limit: float) -> None:
+        """The warnings start again and the window closes before the moved limit (P11 rule 3)."""
+        deadline_warnings.move(new_limit)
+        listening.move_deadline(new_limit)
+
+    _CYCLE_LIMIT.on_move(_limit_moved)
     # The link service rewrites this file when it has stored new mail for this
     # agent, so the wait reads it at once (state_realtime_link.md RL-07).
     mail_signal = MailSignal(os.environ.get("VERSA_MAIL_SIGNAL_FILE"))
@@ -3152,12 +3220,14 @@ def main():
         if listening.open_planned(args.listen_planned):
             tlog(f"LISTEN: window open — planned hours ({listening.minutes} min after "
                  f"{time.strftime('%H:%M', time.localtime(args.listen_planned))})")
-            # What is due now is in the prompt: only what comes due later is news.
-            _due_at_wake = _due_now()
-            if _due_at_wake is not None:
-                due_watch.news(_due_at_wake)
         else:
             tlog("LISTEN: planned hours, and no listening window granted — the cycle closes when its work is done")
+    # What is due now is in the prompt: only what comes due later is handed over
+    # while the window is open (P10 rule 9, P11 rule 6).
+    if listening.enabled:
+        _due_at_wake = _due_now()
+        if _due_at_wake is not None:
+            due_watch.news(_due_at_wake)
     # Reply first (state_live_chat.md LCH-39): the agent is reminded of a person
     # who wrote and has had no message after 20 seconds of its work.
     reply_first = ReplyFirst(pu_ids=listen_pu_ids, agent_ids=agent_ids_from_env())
@@ -3200,12 +3270,15 @@ def main():
             listening.begin_closing("sleep")
 
     def _inject_due_tasks() -> bool:
-        """Planned hours, nobody chatting: hand over the tasks that came due since the last look."""
-        nonlocal input_messages
-        if not listening.unattended() or shutdown_told or sleep_told:
+        """The window is open and the agent waits: hand over the tasks that came due since
+        the last look, with nobody chatting and with a person in the chat (P11 rules 6 to 8)."""
+        nonlocal input_messages, turn_base, warned_80, warned_end_off
+        if not listening.should_wait() or shutdown_told or sleep_told:
             return False
         if _in_call_turn() or _unresolved_tool_call_ids(messages):
             return False
+        if live_runtime is not None and live_runtime.live:
+            return False  # not during a live call: handed over when the call has ended
         if not due_watch.time_to_look():
             return False
         rows = _due_now()
@@ -3218,16 +3291,95 @@ def main():
         if flush_note.startswith(("flush-failed", "skip-local-unresolved")):
             due_watch.forget(fresh)
             return False
+        person_here = listening.person_here()
         handed = HumanMessage(content=due_message(fresh), id=str(uuid.uuid4()))
         input_messages = [handed]
         messages.append(handed)
-        tlog(f"[TASK DUE] {len(fresh)} task(s) came due in planned hours with nobody chatting — "
+        # The turn that works on it gets the full step allowance (P11 rule 8).
+        turn_base = step_count - call_steps
+        warned_80 = warned_end_off = False
+        tlog(f"[TASK DUE] {len(fresh)} task(s) came due while the chat is open "
+             f"({'a person is in the chat' if person_here else 'nobody chatting'}) — "
              "handed to the agent: " + ", ".join(f"#{row.get('id')}" for row in fresh))
         return True
 
     def _inject_while_waiting() -> bool:
-        """What ends a wait with a new turn: mail, or a task that came due."""
-        return _inject_midcycle_mail() or _inject_due_tasks()
+        """What ends a wait with a new turn: a call from the app, mail, or a task that came due."""
+        return _inject_waiting_call() or _inject_midcycle_mail() or _inject_due_tasks()
+
+    calls_seen: set[str] = set()   # calls from the app this cycle has looked at
+
+    def _inject_waiting_call(at_start: bool = False) -> bool:
+        """The Primary User started a call in the VersaVoice app and it waits for COA
+        (state_live_voice_call.md §3.17, LVC-59).
+
+        The harness takes the call; the cycle's model is not asked. The call model answers
+        what the person asks, and the cycle's model gets its turn with the message that the
+        call ended. True when the call was taken and its first message is fed in. A call
+        that was not taken is left: the link service tells COA of it in its inbox.
+        """
+        nonlocal input_messages, active_agent
+        if live_runtime is None or call_agent is None or _LIVE_CALL_GATE is None or not _LIVE_CALL_GATE.ok:
+            return False
+        if live_runtime.live or _in_call_turn() or _unresolved_tool_call_ids(messages) or shutdown_told:
+            return False
+        try:
+            from live_call_config import read_call_waiting
+            waiting = read_call_waiting()
+        except Exception:
+            waiting = None
+        if not waiting or waiting["call_id"] in calls_seen:
+            return False
+        calls_seen.add(waiting["call_id"])
+        settings = _LIVE_CALL_GATE.settings
+        # As for a call COA places: the time left before the limit as it will stand once
+        # the call is taken (§1.7 rule 3, P11 rule 5).
+        left_min = _CYCLE_LIMIT.minutes_left(CALL_DEADLINE_MARGIN_SECONDS, moved=True)
+        if left_min is not None and left_min < CALL_MIN_MINUTES:
+            tlog("LIVE CALL: a call from the app waits, and this cycle has too little time left for it")
+            return False
+        try:
+            import dataclasses
+            settings, route, services, why = live_runtime.terms_now(settings)
+            if why:
+                tlog(f"LIVE CALL: a call from the app was not taken — {why}")
+                return False
+            if left_min is not None and left_min < settings.max_minutes:
+                settings = dataclasses.replace(settings, max_minutes=left_min)
+            if not at_start:
+                flush_note = _flush_stream_messages_to_checkpoint(agent, config, messages)
+                if flush_note.startswith(("flush-failed", "skip-local-unresolved")):
+                    tlog("LIVE CALL: a call from the app was not taken — checkpoint not safe")
+                    return False
+            taken = live_runtime.answer(waiting["call_id"], settings, voice_route=route,
+                                        voice_services=services)
+        except Exception as e:
+            live_runtime.shutdown("failed")
+            tlog(f"LIVE CALL: a call from the app was not taken — {e}")
+            return False
+        if not taken.get("success") or taken.get("status") != "connected":
+            tlog("LIVE CALL: a call from the app was not taken — "
+                 f"{taken.get('error') or taken.get('note') or taken.get('status')}")
+            return False
+        tlog(f"LIVE CALL: took the Primary User's call from the app (call {waiting['call_id']})")
+        _person_in_cycle("the Primary User called")
+        # A person who called is here: the cycle stays for the chat afterwards (LVC-91).
+        if listening.note_person_called():
+            tlog(f"LISTEN: window open — the Primary User called ({listening.minutes} min idle)")
+        next_text = live_runtime.next_injection("")
+        if next_text is None:
+            return False
+        next_msg = HumanMessage(content=next_text, id=str(uuid.uuid4()))
+        if at_start:
+            # The wake message goes in with it: it is the cycle's context, and the cycle's
+            # own model answers to it after the call.
+            messages.append(next_msg)
+            input_messages = messages
+        else:
+            input_messages = [next_msg]
+            messages.append(next_msg)
+        active_agent = call_agent if _in_call_turn() else agent
+        return True
 
     def _inject_midcycle_mail() -> bool:
         """Fold unread mail that arrived after the wake prompt into this cycle.
@@ -3251,6 +3403,8 @@ def main():
             return False
         midcycle_inbox.commit(new_ids)
         reply_first.note_rows(midcycle_inbox.last_rows)
+        if listening.has_person(midcycle_inbox.last_rows):
+            _person_in_cycle("a person wrote")
         nonlocal turn_base, warned_80, warned_end_off
         was_open = listening.opened
         if listening.note_rows(midcycle_inbox.last_rows):
@@ -3267,6 +3421,12 @@ def main():
             f"for {args.agent} (step {step_count})"
         )
         return True
+
+    # A call from the app that woke this cycle is answered before the model's first step.
+    try:
+        _inject_waiting_call(at_start=True)
+    except Exception as e:
+        tlog(f"LIVE CALL: a call from the app was not taken — {e}")
 
     try:
         while (step_count - call_steps - turn_base) < max_steps and not cycle_ended:
@@ -3710,12 +3870,17 @@ def main():
                 # ── Live call: speak this turn's answer, then wait for the next request ──
                 if live_runtime is not None and live_runtime.live:
                     next_text = live_runtime.next_injection(last_ai.content if last_ai else "")
+                    if not live_runtime.live:
+                        _person_in_cycle("a live call with a person ended")
                     if next_text is not None:
                         next_msg = HumanMessage(content=next_text, id=str(uuid.uuid4()))
                         input_messages = [next_msg]
                         messages.append(next_msg)
                         active_agent = call_agent if _in_call_turn() else agent
                         continue
+                # ── Live call: a call the Primary User started in the app waits (LVC-59) ──
+                if _inject_waiting_call():
+                    continue
                 if _inject_midcycle_mail():
                     continue
                 # ── Live Chat: wait for the next message instead of ending (§1.4) ──
@@ -3815,7 +3980,7 @@ def main():
     # Only after an ordinary close: a cycle that was stopped, that crashed, or
     # that closes for a shutdown or sleep leaves the frame to the next wake.
     # The telemetry is already written, so nothing that Lifeline reads waits.
-    _near_limit = bool(args.deadline_epoch) and time.time() > float(args.deadline_epoch) - CLOSE_FRAME_MARGIN_SECONDS
+    _near_limit = bool(_CYCLE_LIMIT.deadline) and time.time() > float(_CYCLE_LIMIT.deadline) - CLOSE_FRAME_MARGIN_SECONDS
     if (
         checkpointer and args.thread_id and args.resume_enabled
         and not _harness_crashed

@@ -577,8 +577,8 @@ class TestWiring(unittest.TestCase):
         self.assertIn("This is a full work cycle. Planned hours add to your work and replace none of it: "
                       "answer the messages in your inbox, work the tasks that are due, and follow your "
                       "duties and the task protocol, as in any cycle.", block)
-        self.assertIn("Other mail is handed to you as it arrives, and so is a task that comes due while "
-                      "nobody is chatting: handle each as in any cycle.", block)
+        self.assertIn("Other mail is handed to you as it arrives, and so is a task that comes due: "
+                      "handle each as in any cycle.", block)
         work = block.index("This is a full work cycle.")
         self.assertLess(work, block.index("${_planned_greeting}"))
         self.assertLess(work, block.index("When that work is done, your chat stays open"))

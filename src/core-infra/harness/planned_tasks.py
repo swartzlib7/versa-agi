@@ -1,11 +1,12 @@
-"""Planned hours: a task that comes due while the chat is open and nobody is
-chatting is handed to the agent (state_live_chat.md P10 rule 9).
+"""A task that comes due while the chat window is open is handed to the agent
+(state_live_chat.md P10 rule 9, P11 rules 6 to 8).
 
-In a live chat, due tasks wait until the chat ends (§1.4 rule 8). A window
-opened for planned hours can stand open with nobody there, and without this
-the agent's due work would wait behind an empty chat. So while no person has
-written, the harness looks once a minute and hands over what came due since
-it last looked. Once a person writes, it is the usual live chat and tasks wait.
+A cycle that waits for mail would otherwise keep its due work behind the chat
+until the chat ends. So while the window is open the harness looks once a
+minute, between turns, and hands over what came due since it last looked:
+with nobody chatting (planned hours) and with a person in the chat. The agent
+does the task without announcing it in the chat; a person hears of it only
+when the task says so, or when it keeps them waiting for a reply.
 
 Standard library only. The clock is passed in, so a test sets it.
 """
@@ -31,17 +32,24 @@ def rows_from(output: str) -> list[dict] | None:
 
 
 def due_message(rows: Iterable[dict]) -> str:
+    """One message, whether or not a person is in the chat (P11 rule 7, the Primary
+    User 2026-12-30): the task is done without a word in the chat about it. A person
+    hears of it only when the task says so, or when it keeps them waiting."""
     rows = list(rows)
     lines = []
     for row in rows:
         due = f" (due {row['due_date']})" if row.get("due_date") else ""
         lines.append(f"- #{row.get('id')} {str(row.get('title') or '').strip()}{due}")
-    count = "A task" if len(rows) == 1 else f"{len(rows)} tasks"
+    one = len(rows) == 1
+    count = "A task" if one else f"{len(rows)} tasks"
+    it = "it" if one else "them"
     return (
-        f"⏰ TASK DUE — {count} came due while your chat is open for planned hours and nobody is "
-        "chatting:\n" + "\n".join(lines) + "\n"
-        "Work on " + ("it" if len(rows) == 1 else "them") + " now, as in any cycle (the task "
-        "protocol). Your chat stays open: a message from a person still comes first."
+        f"⏰ TASK DUE — {count} came due while your chat is open:\n" + "\n".join(lines) + "\n"
+        f"Work on {it} now, as in any cycle (the task protocol). Do not announce {it} in the chat "
+        f"and do not report the outcome there: tell a person about {it} only when the task itself "
+        "says to. Your chat stays open, and a message from a person still comes first: answer it. "
+        "Only when the task then keeps that person waiting, tell them in one line, or move the "
+        "task's due time (`agictl task snooze <id> <minutes>`)."
     )
 
 

@@ -12,6 +12,11 @@ This module owns the harness side (state_live_voice_call.md §1.3–§1.4):
 VersaVoice signaling and the call log go through the elevated, hidden
 ``agictl message call-bridge`` plumbing; the harness process never touches
 messages.db or the VersaVoice token.
+
+A call can also run on VersaVoice AI's voice (§3.17): VersaVoice AI's Cloud
+Functions hold the voice session, the phone passes on what the voice asks and
+says, and the harness reads that and answers through the same plumbing
+(``VersaVoiceWire``). The session and the call runtime are the same for both.
 """
 
 from __future__ import annotations
@@ -64,11 +69,23 @@ PHONE_ENDED_STATUSES = ("ended", "declined", "missed", "failed")
 
 CALL_TOOL_NAME = "agictl_call_pu"
 
+# The service that carries a call's voice (§3.17).
+OPENAI_ROUTE = "openai"
+VERSAVOICE_ROUTE = "versavoice"
+# VersaVoice AI's word for a call it made shorter than asked: the balance pays for no
+# more (LVC-58). And the reason such a call is closed with at its end.
+LONGEST_BY_BALANCE = "balance"
+BALANCE_ENDED = "balance_ended"
+
 
 class LiveCallError(RuntimeError):
-    def __init__(self, code: str, message: str):
+    """``openai``: when OpenAI could not start the voice session, the code for why, one
+    of ``live_call_config.OPENAI_START_FAILURES`` (D59). Empty for every other failure."""
+
+    def __init__(self, code: str, message: str, openai: str = ""):
         super().__init__(message)
         self.code = code
+        self.openai = openai
 
 
 # ── Transcript ────────────────────────────────────────────────────────────
@@ -254,6 +271,38 @@ def resolve_call_language(spoken_language: str, table: dict[str, dict] | None = 
     return CallLanguage("en", "English", "english", row.get("name") or code)
 
 
+# VersaVoice AI's voice: the VersaVoice languages it speaks, each with the code its voice
+# service knows it by (the service's own voice list, read 2026-12-28).
+VERSAVOICE_VOICE_LANGUAGES = {
+    "am": "am-ET", "ar": "ar-001", "bn": "bn-IN", "cs": "cs-CZ", "de": "de-DE", "el": "el-GR",
+    "en": "en-US", "es": "es-419", "fa": "fa-IR", "fil": "fil-PH", "fr": "fr-FR", "gu": "gu-IN",
+    "hi": "hi-IN", "id": "id-ID", "it": "it-IT", "ja": "ja-JP", "jv": "jv-ID", "kn": "kn-IN",
+    "ko": "ko-KR", "ml": "ml-IN", "mr": "mr-IN", "ms": "ms-MY", "ne": "ne-NP", "nl": "nl-NL",
+    "pa": "pa-IN", "pl": "pl-PL", "pt": "pt-BR", "ro": "ro-RO", "ru": "ru-RU", "sw": "sw-KE",
+    "ta": "ta-IN", "te": "te-IN", "th": "th-TH", "tr": "tr-TR", "uk": "uk-UA", "ur": "ur-PK",
+    "vi": "vi-VN", "zh": "zh-CN",
+}
+
+
+def versavoice_language_table(names: dict[str, dict] | None = None) -> dict[str, dict]:
+    """The language table of a call on VersaVoice AI's voice, in the shape of the shipped one:
+    the names of the shipped table, the coverage of this voice."""
+    names = load_language_map() if names is None else names
+    table = {code: {"name": (row or {}).get("name") or code, "coverage": "english"}
+             for code, row in names.items()}
+    for code in VERSAVOICE_VOICE_LANGUAGES:
+        table[code] = {"name": (names.get(code) or {}).get("name") or code, "coverage": "supported"}
+    return table
+
+
+def versavoice_language_code(lang: CallLanguage) -> str:
+    """The code VersaVoice AI's voice is started with: only for a language the person chose
+    for calls. Every other call starts in English, and the card carries the rule."""
+    if not lang.chosen or lang.code == "en":
+        return ""
+    return VERSAVOICE_VOICE_LANGUAGES.get(lang.code, "")
+
+
 def language_rule(lang: CallLanguage) -> str:
     """Every call starts in English (the Primary User, 2026-12-20). A profile language the
     call voice speaks is offered once; one it does not speak is only explained if asked.
@@ -297,7 +346,7 @@ CONNECTION_VOICE_CARD = """
 You are the voice of {AGENT}, calling {PU}.
 You placed this call to {PU}. Reason: {REASON}
 Open with hello and their first name, {PU}, then one sentence on why you called, and listen. Use only that first name, as written. Never add a last name, and never say a placeholder such as [last name].
-Style: brief, warm, natural spoken turns. Do not read out IDs or lists unless asked. Do not mention the Primary User's private details, home, or other people.{STYLE_NOTES}
+Style: brief, warm, natural spoken turns. Do not read out IDs or lists unless asked. Acknowledge what they tell you, an answer to your question included. When they only acknowledge what you said (okay, good, thanks), say nothing: never acknowledge an acknowledgement. When they ask you to wait or hold on, say a short okay and stay quiet until they speak again. Do not mention the Primary User's private details, home, or other people.{STYLE_NOTES}
 
 Delegation policy:
 Backend tools: the COA agent — {BACKEND}.
@@ -432,14 +481,98 @@ def done_line(actions) -> str:
             + ". Its answer says what came of it.")
 
 
+# How the voice hands a request over on VersaVoice AI's voice, and how the backend reaches
+# it there: the card's {DELEGATING}. On GPT-Live handing over is built in, and it is empty.
+ASK_COA = "ask_coa"
+COA_MARK = "[COA]"
+VERSAVOICE_DELEGATING = (
+    f"How to delegate on this call: call the function {ASK_COA}. Put what they want in `request`, "
+    "in their own words, with everything the backend needs to act on it. Wherever this text says "
+    f'"delegate", it means that function; to end the call, call it with the request "end the call".\n'
+    "The function's result: `answer` is what to tell them now, all of it, in your own words. "
+    "`keep_in_mind` is for you alone: never read it out. `guidance` is what the backend asks you "
+    "to do next. When `only_if_it_still_fits` is true, they spoke again while the backend worked: "
+    "say the answer only if it still answers what they want now. A result with no `answer` needs "
+    "no words from you.\n"
+    f'A message that starts with "{COA_MARK}" comes from the backend, not from the person on the '
+    "call: do not thank them for it, and do not answer it as if they had said it. Do what it says. "
+    "When it gives a result to tell them, tell them now, in your own words."
+)
+
+# Gemini Live says nothing until it is given a turn: the call's opening is asked for, as the
+# first thing the phone hands the voice (§3.17, LVC-82).
+VERSAVOICE_OPENING = (
+    "The call is connected and they are on the line. Open the call now, as your instructions "
+    "say: hello and their first name, then one sentence on why you called. Then listen. If you "
+    "have greeted them already, say only why you called."
+)
+# The same for a call the Primary User started in the app (LVC-92): they called, so the
+# voice picks up and gives no reason for a call.
+VERSAVOICE_OPENING_FROM_APP = (
+    "The call is connected and they are on the line. They called you. Pick up now, as your "
+    "instructions say: a warm, light hello with their first name, then ask what they need. Then "
+    "listen. If you have greeted them already, only ask what they need."
+)
+# The card's {OPENING}: who started the call, and how the voice opens it.
+OPENING_PLACED = (
+    "You placed this call to {PU}. Reason: {REASON}\n"
+    "Open with hello and their first name, {PU}, then one sentence on why you called, and listen."
+)
+OPENING_FROM_APP = (
+    "{PU} called you from the VersaVoice app, and you are picking up. You did not call them: "
+    "give no reason for a call.\n"
+    "Answer the way a good colleague picks up for someone they like: a short, warm hello with "
+    "their first name, {PU}, with a light, good-humoured touch that fits the time of day or what "
+    "you know of them, in fresh words on each call. Keep it friendly, appropriate and one "
+    "sentence long. Then ask what they need, and listen."
+)
+# The voice is told that the call closes, so it ends with a goodbye and starts nothing new
+# (§3.17, LVC-83).
+ENDING_NOTE = "COA is ending the call now."
+VERSAVOICE_ENDING_AFTER_WORDS = (
+    "The call closes as soon as you have said this. End with a short goodbye. Ask nothing and "
+    "start nothing new."
+)
+VERSAVOICE_ENDING_NOW = (
+    f"{ENDING_NOTE} If you have not said goodbye yet, say one short goodbye. Ask nothing and "
+    "start nothing new."
+)
+
+
+def ask_coa_function(backend: str = "") -> dict:
+    """The one function a call on VersaVoice AI's voice declares: the voice hands a request
+    to COA with it. Its description lists what COA covers, as the card does."""
+    return {
+        "type": "function",
+        "name": ASK_COA,
+        "description": (
+            f"Hand a request to COA, the backend: {backend or DEFAULT_BACKEND}. Use it for every "
+            "fact or action the person asks for, for a correction to work already asked for, and "
+            "to end the call."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {"request": {
+                "type": "string",
+                "description": "What they want, in their own words, with everything COA needs "
+                               "to act on it.",
+            }},
+            "required": ["request"],
+        },
+    }
+
+
 def voice_instructions(agent_label: str, pu_name: str, reason: str, *,
                        language: CallLanguage = ENGLISH, style_notes: str = "",
                        template: str | None = None, connection: bool = False,
-                       backend: str = "") -> str:
-    """GPT-Live voice card: COA's purpose, duty, and stance toward the person on the call.
+                       backend: str = "", route: str = OPENAI_ROUTE,
+                       from_app: bool = False) -> str:
+    """The voice card: COA's purpose, duty, and stance toward the person on the call.
 
     A Primary User call uses the shipped card. A connection call uses a short card that
     does not carry the Primary User's profile. COA's full poise stays with the harness.
+    ``route`` is the service that carries the voice: it words how a request is handed over.
+    ``from_app`` is a call the Primary User started in the app: the voice picks up (LVC-92).
     """
     who = pu_name or ("them" if connection else "the Primary User")
     if connection:
@@ -447,12 +580,15 @@ def voice_instructions(agent_label: str, pu_name: str, reason: str, *,
     else:
         card = template if template is not None else load_voice_card()
     values = {
+        # First: its own text carries {PU} and {REASON}.
+        "{OPENING}": OPENING_FROM_APP if from_app else OPENING_PLACED,
         "{AGENT}": agent_label or "COA",
         "{PU}": who,
         "{REASON}": reason,
         "{STYLE_NOTES}": f" {who}'s preferences: {style_notes}" if style_notes else "",
         "{LANGUAGE_RULE}": language_rule(language),
         "{BACKEND}": backend or DEFAULT_BACKEND,
+        "{DELEGATING}": f"\n\n{VERSAVOICE_DELEGATING}" if route == VERSAVOICE_ROUTE else "",
     }
     for key, value in values.items():
         card = card.replace(key, value)
@@ -574,6 +710,24 @@ NO_REPLY_MARKER = "NO REPLY"
 QUIET_CHECK_PREFIX = "quiet_check_"
 # The voice answered the PU by itself, handed COA nothing, and nobody has spoken this long.
 QUIET_CHECK_SECONDS = 6.0
+# The staged ending of a quiet call (§3.14, D62). COA answers a quiet check with CHECK LINE:
+# the voice asks whether they are still there; quiet this long after it, the voice says the
+# call closes; quiet this long after that, the call closes. A word from them at any point
+# keeps the call open. An END CALL given at a quiet check gets the last wait too.
+CHECK_LINE_MARKER = "CHECK LINE"
+LINE_CHECK_ANSWER_SECONDS = 6.0
+LINE_CHECK_CLOSING_SECONDS = 3.0
+LINE_CHECK_ASK = ("Nobody has spoken for a while. Ask them, in one short sentence, whether they "
+                  "are still there. Say nothing else. When they answer, acknowledge their answer in "
+                  "a few words and go on.")
+LINE_CHECK_CLOSING = ("They have not answered. Tell them, in one short sentence, that you are "
+                      "ending the call now, and say goodbye. Ask nothing.")
+LINE_CHECK_STAYS = "They spoke: the call stays open. Go on with what they say."
+# No call waits on a line nobody looks at (LVC-95). While COA has nothing in hand and neither
+# side has spoken this long, the harness starts the staged ending above by itself: after
+# "hold on", and after words nobody answered. 30 seconds on the Primary User's word after a
+# test call, 2026-12-29 ("Can we just make it 30 seconds before she checks?"); 60 before that.
+LINE_IDLE_SECONDS = 30.0
 MAX_FOLLOW_UPS = 2
 # §3.6 hang-up: close once the voice has been quiet this long (bounded waits).
 HANGUP_QUIET_SECONDS = 2.0
@@ -629,6 +783,7 @@ class ParsedReply:
     note: str = ""
     follow_up: str = ""
     end_call: bool = False
+    check_line: bool = False
 
 
 def parse_reply(text: Any) -> ParsedReply:
@@ -637,11 +792,15 @@ def parse_reply(text: Any) -> ParsedReply:
     spoken_lines: list[str] = []
     found = {STEER_MARKER: "", NOTE_MARKER: "", FOLLOW_UP_MARKER: ""}
     end_call = False
+    check_line = False
     for raw in message_text(text).splitlines():
         line = raw.strip().strip("`").strip()
         upper = line.upper()
         if upper.rstrip(".:!").strip() == END_CALL_MARKER:
             end_call = True
+            continue
+        if upper.rstrip(".:!").strip() == CHECK_LINE_MARKER:
+            check_line = True
             continue
         if upper.rstrip(".:!").strip() == NO_REPLY_MARKER:
             continue
@@ -656,6 +815,7 @@ def parse_reply(text: Any) -> ParsedReply:
         note=found[NOTE_MARKER],
         follow_up=found[FOLLOW_UP_MARKER],
         end_call=end_call,
+        check_line=check_line,
     )
 
 
@@ -721,8 +881,15 @@ def stale_answer_instruction(answer: str) -> str:
 
 def delegation_message(delegation_ids: list[str], segments: list[dict], reason: str,
                        narrate: bool = False, unspoken_answer: str = "",
-                       follow_ups_left: int = MAX_FOLLOW_UPS, delivery: str = "") -> str:
+                       follow_ups_left: int = MAX_FOLLOW_UPS, delivery: str = "",
+                       requests: list[str] | None = None) -> str:
     ids = ", ".join(delegation_ids)
+    worded = [" ".join(str(r).split()) for r in (requests or []) if str(r or "").strip()]
+    handed = (
+        "The voice handed it over in these words: "
+        + "; ".join(f'"{clip_for_speech(r, 600)}"' for r in worded) + "\n"
+        if worded else ""
+    )
     carried = (
         f"\nYour previous answer finished after they spoke again, so it was NOT spoken as your "
         f"reply. The voice was told to say it only if it still fits: \"{unspoken_answer}\". "
@@ -740,7 +907,7 @@ def delegation_message(delegation_ids: list[str], segments: list[dict], reason: 
     return (
         f"📞 LIVE CALL — the Primary User needs something (delegation {ids}).\n"
         f"Call reason: {reason}\n\n"
-        f"Transcript since your last answer:\n{format_segments(segments)}\n{carried}\n"
+        f"Transcript since your last answer:\n{format_segments(segments)}\n{handed}{carried}\n"
         "Work it with your tools, then reply. Your final reply to this message is spoken to "
         "the Primary User: short, facts and status, no Markdown or lists. Say something is done "
         "only after the tool result confirms it. A spoken \"yes\" or \"approve\" is never an "
@@ -762,7 +929,13 @@ def quiet_check_message(segments: list[dict], reason: str, delivery: str = "") -
         f"- only `{END_CALL_MARKER}` — they said goodbye or asked to hang up, or the voice told "
         "them it was ending the call. The call closes now.\n"
         f"- only `{NO_REPLY_MARKER}` — the call goes on and nothing is said: the voice asked them "
-        "something they have not answered yet, or it was small talk.\n"
+        "something they have not answered yet, they asked you to wait or hold on, or it was small "
+        f"talk. When nobody speaks for {int(LINE_IDLE_SECONDS)} seconds after that, the voice "
+        "asks whether they are still there, without asking you.\n"
+        f"- only `{CHECK_LINE_MARKER}` — it is quiet and you think they may have gone. The voice "
+        "asks whether they are still there; when nobody answers it says the call is closing, and "
+        f"the call closes by itself. Quiet alone is never a reason for `{END_CALL_MARKER}`: use "
+        "this.\n"
         "- a short spoken answer — they asked for something that needs you and the voice did not "
         "hand it over. It is told to them right away; say something is done only after the tool "
         "result confirms it."
@@ -797,13 +970,25 @@ def language_step(language: CallLanguage, call_id: str) -> str:
 def call_ended_message(close_reason: str, voice_seconds: int | None, segments: list[dict],
                        language: CallLanguage = ENGLISH, pending_follow_up: str = "",
                        unheard: str = "", callee_name: str = "", recipient_id: str = "",
-                       call_id: str = "") -> str:
+                       call_id: str = "", voice_service: str = "", from_app: bool = False,
+                       quiet_line: bool = False) -> str:
+    on = f", voice on {voice_service}" if voice_service else ""
     minutes = f"{(voice_seconds or 0) / 60:.1f} min" if voice_seconds else "unknown length"
     promised = (
-        f"You promised this follow-up on the call and it did not run: {pending_follow_up}. "
-        "Do it now and include the result in your chat summary.\n\n"
-        if pending_follow_up else ""
+        "The Primary User started this call themselves, from the VersaVoice app, and it was "
+        "answered for you. You did not place it, and it is not one of this cycle's calls.\n\n"
+        if from_app else ""
     )
+    if quiet_line:
+        promised += (
+            "The call closed because nobody answered: the voice asked whether they were still "
+            "there, then said it was ending the call. Say so in your chat summary.\n\n"
+        )
+    if pending_follow_up:
+        promised += (
+            f"You promised this follow-up on the call and it did not run: {pending_follow_up}. "
+            "Do it now and include the result in your chat summary.\n\n"
+        )
     if unheard:
         promised += (
             f"This result was ready after the call closed, so they did not hear it: {unheard} "
@@ -823,8 +1008,13 @@ def call_ended_message(close_reason: str, voice_seconds: int | None, segments: l
             "1. Send the Primary User a short chat summary with agictl_message: what was discussed, "
             "what you did, and what comes next. "
         )
+    if close_reason == BALANCE_ENDED:
+        promised += (
+            "The call closed because their VersaVoice AI balance paid for no more. Say so in "
+            "your chat summary: they can top up in the VersaVoice app.\n\n"
+        )
     return (
-        f"📞 LIVE CALL ENDED ({close_reason}, {minutes}, spoken in {language.name}).\n\n"
+        f"📞 LIVE CALL ENDED ({close_reason}, {minutes}, spoken in {language.name}{on}).\n\n"
         f"Full transcript:\n{format_segments(segments, agent_label='You')}\n\n"
         f"{promised}"
         "Follow through now:\n"
@@ -865,16 +1055,31 @@ def last_call_line(row: dict | None) -> str:
 
 
 def prompt_block(*, ready: bool, reasons: str, call_model: str, language: CallLanguage,
-                 last_call: str, calls_per_cycle: int = 1) -> str:
-    """Dynamic COA prompt section (after the LIVE SITUATION boundary, so the cached prefix holds)."""
+                 last_call: str, calls_per_cycle: int = 1, calls_run_on: str = "",
+                 connection_calls: bool = True) -> str:
+    """Dynamic COA prompt section (after the LIVE SITUATION boundary, so the cached prefix holds).
+
+    `calls_run_on` is the service in words ("calls run on VersaVoice AI (Gemini Live 1)").
+    `connection_calls` is False where this machine has no OpenAI key: a call to a
+    connection runs on that key only (state_live_voice_call.md §3.17, A5)."""
     if ready:
-        limit = f"up to {calls_per_cycle} call{'s' if calls_per_cycle != 1 else ''} per cycle"
+        limit = (f"up to {calls_per_cycle} call{'s' if calls_per_cycle != 1 else ''} per cycle as set "
+                 "now; the tool goes by the number set when a call is placed")
+        whom = "the Primary User, or a VersaVoice connection," if connection_calls else "the Primary User"
         status = (
-            "Status: ready — you can call the Primary User, or a VersaVoice connection, with "
+            f"Status: ready — you can call {whom} with "
             "the `agictl_call_pu` tool "
             f"({limit}). Load `live_call.md` before placing or planning a call, and check system "
             f"memory `live_call.when_to_call`. Call model: {call_model}. Call language: {language.name}."
         )
+        if calls_run_on:
+            words = calls_run_on.rstrip(".")
+            status += (f" {words[:1].upper()}{words[1:]}. That is the service as set when this "
+                       "cycle started. The Primary User can change it at any time: the tool's "
+                       "answer names the service each call runs on.")
+        if not connection_calls:
+            status += (" A connection cannot be called from this machine: that call runs on the "
+                       "Primary User's own OpenAI key, and there is none. Send them a chat message.")
     else:
         status = f"Status: not ready — {reasons}. Do not offer calls."
     return (
@@ -889,6 +1094,21 @@ CONNECTED_TOOL_RESULT = (
     "(it is not spoken). Each request from the Primary User will arrive as a new message, and "
     "your final reply to each one is spoken to them."
 )
+
+
+def moved_note(moved: dict) -> str:
+    """What COA is told, in the call tool's answer, about a call that could not start on the
+    OpenAI key and runs on VersaVoice AI's voice (D59). Our own words, never OpenAI's."""
+    from live_call_config import OPENAI_START_FAILURES
+
+    note = (" It could not start on the Primary User's own OpenAI key "
+            f"({OPENAI_START_FAILURES[moved['code']]}), so it runs on VersaVoice AI's live calling.")
+    if moved.get("switched"):
+        note += " Calls are now set to run on VersaVoice AI"
+        note += (", and the Primary User has been told in chat." if moved.get("told")
+                 else "; the message to the Primary User could not be sent, so tell them in "
+                      "your chat summary.")
+    return note
 
 
 # ── Bridge (agictl call-bridge) ───────────────────────────────────────────
@@ -925,20 +1145,28 @@ def create_live_session(api_key: str, session_config: dict, sdp_offer: str,
     body = {"session": session_config, "transport": {"type": "webrtc", "sdp": sdp_offer}}
     headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
     url = f"{LIVE_API_BASE}/live/sessions"
-    if http_post is None:
-        import httpx
+    from live_call_config import openai_start_failure
 
-        resp = httpx.post(url, json=body, headers=headers, timeout=30)
-        status, text = resp.status_code, resp.text
-    else:
-        status, text = http_post(url, body, headers)
+    try:
+        if http_post is None:
+            import httpx
+
+            resp = httpx.post(url, json=body, headers=headers, timeout=30)
+            status, text = resp.status_code, resp.text
+        else:
+            status, text = http_post(url, body, headers)
+    except Exception as exc:  # noqa: BLE001 - no answer: a timeout, no connection
+        raise LiveCallError("session_create", f"GPT-Live session create got no answer: {exc}",
+                            openai=openai_start_failure(None)) from exc
     if status not in (200, 201):
-        raise LiveCallError("session_create", f"GPT-Live session create failed ({status}): {text[:300]}")
+        raise LiveCallError("session_create", f"GPT-Live session create failed ({status}): {text[:300]}",
+                            openai=openai_start_failure(status))
     try:
         data = json.loads(text)
         return data["session"]["id"], data["transport"]["sdp"]
     except (KeyError, TypeError, json.JSONDecodeError) as exc:
-        raise LiveCallError("session_create", f"GPT-Live session response unreadable: {exc}") from exc
+        raise LiveCallError("session_create", f"GPT-Live session response unreadable: {exc}",
+                            openai="refused") from exc
 
 
 def open_sideband(api_key: str, session_id: str):
@@ -958,37 +1186,20 @@ def call_seconds(max_minutes: int) -> int:
     return min(int(max_minutes) * 60, VOICE_SESSION_LIMIT_SECONDS - VOICE_SESSION_MARGIN_SECONDS)
 
 
-class LiveSession:
-    """Sideband control of one running GPT-Live session."""
+class OpenAIWire:
+    """GPT-Live's side of a running call: what goes out on the sideband socket, and how
+    GPT-Live's events read. The session it reports to knows no voice service
+    (state_live_voice_call.md §3.17, LVC-53)."""
 
-    def __init__(self, session_id: str, ws, *, max_minutes: int, clock: Callable[[], float] = time.monotonic,
-                 phone_status: Callable[[], str] | None = None):
-        self.session_id = session_id
+    route = OPENAI_ROUTE
+    # GPT-Live's words reach the harness as they are spoken: the session's waits stand as set.
+    lag_seconds = 0.0
+
+    def __init__(self, ws):
         self._ws = ws
         self._send_lock = threading.Lock()
-        self._events: queue.Queue = queue.Queue()
-        self._clock = clock
-        self._phone_status = phone_status
-        self.started_at = clock()
-        self._phone_checked_at = self.started_at
-        self.deadline = self.started_at + call_seconds(max_minutes)
-        self.transcript = Transcript()
-        self.closed = threading.Event()
-        self.close_reason = ""
-        self.voice_seconds: int | None = None
-        self.errors: list[str] = []
-        self._close_sent = False
-        self._wrap_sent = False
-        self._time_left_notice_sent = call_seconds(max_minutes) <= TIME_LEFT_NOTICE_SECONDS
-        self._close_reason_override = ""
-        self.last_output_at: float | None = None
-        self.last_input_at: float | None = None
-        # Transcript position when the harness last started waiting for work (quiet check).
-        self._idle_from = 0
-        # Times the PU spoke while the voice was mid-sentence (delivery check, G25).
-        self.barge_ins: list[float] = []
-        self._reader = threading.Thread(target=self._read_loop, name="live-call-sideband", daemon=True)
-        self._reader.start()
+        # The session this wire reports to: set by LiveSession before the first event is read.
+        self.session: LiveSession | None = None
 
     # outgoing
     def _send(self, event: dict) -> bool:
@@ -998,7 +1209,7 @@ class LiveSession:
                 self._ws.send(json.dumps(event))
                 return True
             except Exception as exc:
-                self.errors.append(f"send {event.get('type')}: {exc}")
+                self.session.errors.append(f"send {event.get('type')}: {exc}")
                 return False
 
     def instructions(self, text: str) -> bool:
@@ -1013,11 +1224,450 @@ class LiveSession:
         return self._send({"type": "session.commentary.append", "delegation_id": delegation_id,
                            "content": clip_for_speech(text)})
 
+    def progress(self, delegation_id: str | None, text: str, spoken: bool) -> bool:
+        """A line while COA works: said, or kept for the voice alone."""
+        return self.commentary(delegation_id, text) if spoken else self.thinking(delegation_id, text)
+
+    def guidance(self, delegation_id: str | None, text: str) -> bool:
+        return self.instructions(f"Guidance from COA (the backend): {text}")
+
+    def stale_answer(self, delegation_id: str | None, text: str) -> bool:
+        return self.instructions(stale_answer_instruction(text))
+
+    def ending(self, delegation_id: str | None, spoken: bool) -> bool:
+        """The call closes after this reply. With nothing to say, the voice is told for
+        itself. True when the voice's words are to be waited for before the hang-up."""
+        if not spoken:
+            self.thinking(delegation_id, ENDING_NOTE)
+        return spoken
+
+    def begin_reply(self) -> None:
+        """GPT-Live takes each line of a reply as it is sent: nothing is kept back."""
+
+    def settle(self, delegation_ids: list[str]) -> bool:
+        return True
+
+    def close(self) -> None:
+        self._send({"type": "session.close"})
+
+    def shut(self) -> None:
+        """Let go of the socket once the session is closed."""
+        self._ws.close()
+
+    # incoming
+    def receive(self, timeout: float) -> list:
+        """The events that came in: none when nothing came in time, or the frame is not
+        JSON. Raises when the socket is lost."""
+        try:
+            raw = self._ws.recv(timeout=timeout)
+        except TimeoutError:
+            return []
+        try:
+            return [json.loads(raw)]
+        except (TypeError, json.JSONDecodeError):
+            return []
+
+    def handle_event(self, event: dict) -> None:
+        session = self.session
+        etype = event.get("type") or ""
+        if etype == "session.input_transcript.delta":
+            session.person_spoke(event.get("delta") or "", event.get("start_ms"), event.get("end_ms"))
+        elif etype == "session.output_transcript.delta":
+            session.voice_spoke(event.get("delta") or "", event.get("start_ms"), event.get("end_ms"))
+        elif etype == "session.delegation.created":
+            deleg = event.get("delegation") or {}
+            if deleg.get("id") and (deleg.get("target") in (None, "client")):
+                session.asked(deleg["id"], event.get("offset_ms"))
+        elif etype == "session.usage.updated":
+            session.used((event.get("usage") or {}).get("seconds"))
+        elif etype == "session.closed":
+            session.used((event.get("usage") or {}).get("seconds"))
+            session.ended(event.get("reason") or "close_requested")
+        elif etype == "error":
+            err = event.get("error") or {}
+            session.errors.append(f"{err.get('code') or err.get('type')}: {err.get('message')}")
+
+
+# VersaVoice AI's voice (§3.17). The phone passes the voice's words on in parts, a moment
+# after they are spoken, so the session's waits for speech are this much longer.
+VERSAVOICE_LAG_SECONDS = 3.0
+# One read of the call's events is held open this long.
+EVENTS_WAIT_SECONDS = 20
+# A running call whose phone passed nothing on for this long has lost its phone.
+PHONE_SILENT_SECONDS = 30
+# The events could not be read for this long: the line to VersaVoice AI is lost.
+EVENTS_LOST_SECONDS = 30
+EVENTS_RETRY_SECONDS = 2
+COMMANDS_PER_REQUEST = 10
+SAY_MAX_CHARS = 6000
+ANSWERED_ELSEWHERE = "Answered with your other request."
+
+
+class VersaVoiceWire:
+    """VersaVoice AI's side of a running call (§3.17, LVC-54). The voice talks to the phone;
+    the phone passes on what the voice asks and says, and hands the voice what is sent here.
+    Both ways go through the call bridge: ``events`` (a held read) and ``commands``.
+
+    The voice takes two things: the result of a request it handed over (``ask_coa``), and a
+    text turn. A reply to a request is put together piece by piece and sent as one result
+    when the reply is settled. Words the voice is to say unprompted go as a text turn, marked
+    as the backend's. It has no line for the voice alone outside a result: such a line is
+    dropped."""
+
+    route = VERSAVOICE_ROUTE
+    lag_seconds = VERSAVOICE_LAG_SECONDS
+
+    def __init__(self, call_id: str, bridge: BridgeRunner, *, clock: Callable[[], float] = time.monotonic,
+                 sleep: Callable[[float], None] = time.sleep, log: Callable[[str], None] | None = None):
+        self.call_id = call_id
+        self._bridge = bridge
+        self._clock = clock
+        self._sleep = sleep
+        self._log = log
+        # The session this wire reports to: set by LiveSession before the first event is read.
+        self.session: LiveSession | None = None
+        self._lock = threading.Lock()
+        self._after = 0                       # the number of the last event read
+        # Each batch of commands is sent under a name of its own. A batch sent again
+        # after no answer came keeps its name, so VersaVoice AI stores it once.
+        self._run = uuid.uuid4().hex[:8]
+        self._batches = 0
+        self._open: dict[str, str] = {}       # request id → function name, not answered yet
+        self._seen: set[str] = set()          # every request id the phone has passed on
+        self._results: dict[str, dict] = {}   # request id → the result being put together
+        self._holding = False                 # inside a reply: text turns wait for settle
+        self._held: list[str] = []
+        self._line_open: dict[str, bool] = {}
+        self._heard_at = clock()
+        self._failing_since: float | None = None
+        self._connected_ms: int | None = None
+        self._last_ms: int | None = None
+        # The voice service's own totals for the call, as the phone passed them on.
+        self.usage: Any = None
+
+    # outgoing
+    def _command(self, commands: list[dict]) -> bool:
+        for start in range(0, len(commands), COMMANDS_PER_REQUEST):
+            part = commands[start:start + COMMANDS_PER_REQUEST]
+            with self._lock:
+                self._batches += 1
+                batch = f"{self._run}-{self._batches}"
+            payload = json.dumps({"batch": batch, "commands": part})
+            sent = self._bridge(["commands", self.call_id], payload, BRIDGE_TIMEOUT_SECONDS)
+            if not sent.get("success") and sent.get("code") == "vv_unreachable":
+                # The first try may have arrived and only its answer been lost: the
+                # same batch under the same name is handed to the phone once.
+                self._sleep(1.0)
+                sent = self._bridge(["commands", self.call_id], payload, BRIDGE_TIMEOUT_SECONDS)
+            if not sent.get("success"):
+                self.session.errors.append(f"send {part[0].get('kind')}: {sent.get('code') or 'failed'}")
+                return False
+        return True
+
+    @staticmethod
+    def _say(texts: list[str]) -> dict:
+        return {"kind": "say", "text": clip_for_speech(f"{COA_MARK} " + " ".join(texts), SAY_MAX_CHARS)}
+
+    def _piece(self, request_id: str | None, key: str, value: Any, listed: bool = False) -> bool:
+        """Put one piece into the result of a request that is still open."""
+        with self._lock:
+            if request_id is None or request_id not in self._open:
+                return False
+            result = self._results.setdefault(request_id, {})
+            if listed:
+                result.setdefault(key, []).append(value)
+            else:
+                result[key] = value
+            return True
+
+    def instructions(self, text: str) -> bool:
+        """Words for the voice to act on now: a text turn."""
+        if self._holding:
+            self._held.append(text)
+            return True
+        return self._command([self._say([text])])
+
+    def thinking(self, request_id: str | None, text: str) -> bool:
+        """For the voice alone: with a request, a line of its result; without one, dropped."""
+        return self._piece(request_id, "keep_in_mind", text, listed=True)
+
+    def commentary(self, request_id: str | None, text: str) -> bool:
+        """The answer to a request: the result's answer."""
+        if self._piece(request_id, "answer", text):
+            return True
+        return self.instructions(f"Tell them now, in your own words: {text}")
+
+    def progress(self, request_id: str | None, text: str, spoken: bool) -> bool:
+        """A line while COA works. A spoken one is a text turn; a quiet one is dropped: the
+        voice fills the wait by itself."""
+        if not spoken or not text:
+            return False
+        return self._command([self._say([
+            "COA is still working on their request. Say this briefly while they wait, in your "
+            f"own words: {text}"])])
+
+    def guidance(self, request_id: str | None, text: str) -> bool:
+        """What the backend asks the voice to do next. A second one joins the first."""
+        with self._lock:
+            earlier = self._results.get(request_id or "", {}).get("guidance")
+        if self._piece(request_id, "guidance", f"{earlier} {text}" if earlier else text):
+            return True
+        return self.instructions(f"Guidance from COA (the backend): {text}")
+
+    def ending(self, request_id: str | None, spoken: bool) -> bool:
+        """The call closes after this reply (LVC-83). The voice is told, so it ends with a
+        goodbye and starts nothing new: it is not told by the hang-up itself. True when the
+        voice's words are to be waited for before the hang-up. With nothing to say and no
+        request open, the voice closed the talk by itself: nothing is sent."""
+        if spoken:
+            self.guidance(request_id, VERSAVOICE_ENDING_AFTER_WORDS)
+            return True
+        return self._piece(request_id, "guidance", VERSAVOICE_ENDING_NOW)
+
+    def stale_answer(self, request_id: str | None, text: str) -> bool:
+        """An answer that finished after they spoke again: the result, marked."""
+        if self._piece(request_id, "answer", text):
+            return self._piece(request_id, "only_if_it_still_fits", True)
+        return self.instructions(stale_answer_instruction(text))
+
+    def begin_reply(self) -> None:
+        """A reply is being put together: its text turns wait, and go as one."""
+        self._holding = True
+
+    def settle(self, request_ids: list[str]) -> bool:
+        """Send what was put together. Every request named gets its result: the answer goes
+        to the first of them, and each other one is told it was answered with that one."""
+        with self._lock:
+            ids = [i for i in dict.fromkeys(request_ids) if i in self._open]
+            answered = next((i for i in ids if "answer" in self._results.get(i, {})), None)
+            if answered is not None and answered != ids[0]:
+                first = self._results.pop(ids[0], None)
+                self._results[ids[0]] = self._results.pop(answered)
+                if first:
+                    self._results[answered] = first
+            commands = []
+            for request_id in ids:
+                result = self._results.pop(request_id, None) or {"keep_in_mind": [ANSWERED_ELSEWHERE]}
+                commands.append({"kind": "function_result", "callId": request_id,
+                                 "name": self._open.pop(request_id), "result": result,
+                                 "isError": False})
+            held, self._held, self._holding = self._held, [], False
+        if held:
+            commands.append(self._say(held))
+        return self._command(commands) if commands else True
+
+    def close(self) -> None:
+        """Ask the phone to end the voice session and hang up."""
+        self._command([{"kind": "end", "reason": self.session.closing_as or "close_requested"}])
+
+    def shut(self) -> None:
+        """Nothing to let go of: each read is a request of its own."""
+
+    # incoming
+    def receive(self, timeout: float) -> list:
+        """What the phone passed on since the last read. The read is held open at VersaVoice
+        AI until there is something. Raises when the events cannot be read any more."""
+        started = self._clock()
+        got = self._bridge(["events", self.call_id, "--after", str(self._after),
+                            "--wait", str(EVENTS_WAIT_SECONDS)], None, EVENTS_WAIT_SECONDS + 20)
+        now = self._clock()
+        if not got.get("success"):
+            if got.get("code") == "not_found":
+                # VersaVoice AI has let go of the call.
+                return [{"kind": "_status", "status": "ended"}]
+            if self._failing_since is None:
+                self._failing_since = started
+            if now - self._failing_since >= EVENTS_LOST_SECONDS:
+                raise ConnectionError("the call's events could not be read")
+            self._sleep(EVENTS_RETRY_SECONDS)
+            return []
+        self._failing_since = None
+        events = [e for e in (got.get("events") or []) if isinstance(e, dict)]
+        following = got.get("next")
+        if isinstance(following, int) and following > self._after:
+            self._after = following
+        if events:
+            self._heard_at = now
+        elif str(got.get("status") or "") in PHONE_ENDED_STATUSES:
+            events.append({"kind": "_status", "status": got.get("status")})
+        elif now - self._heard_at >= PHONE_SILENT_SECONDS:
+            events.append({"kind": "_silent"})
+        return events
+
+    def _seconds(self) -> int | None:
+        """How long the phone was connected to the voice, by the times VersaVoice AI stored."""
+        if self._connected_ms is None or self._last_ms is None:
+            return None
+        return max(0, int(round((self._last_ms - self._connected_ms) / 1000)))
+
+    def _end(self, reason: str) -> None:
+        if self.usage is not None and self._log is not None:
+            self._log(f"LIVE CALL: the voice service's totals — {json.dumps(self.usage)[:400]}")
+        self.session.used(self._seconds())
+        self.session.ended(reason)
+
+    def handle_event(self, event: dict) -> None:
+        session = self.session
+        kind = event.get("kind") or ""
+        if isinstance(event.get("at"), (int, float)):
+            self._last_ms = int(event["at"])
+        if kind == "words":
+            text = str(event.get("text") or "")
+            who = "person" if event.get("who") == "person" else "voice"
+            if text and not self._line_open.get(who) and not text[:1].isspace():
+                text = " " + text      # a new line of the same speaker
+            self._line_open[who] = bool(event.get("more"))
+            if who == "person":
+                # The phone says when the person spoke over the voice ("interrupted").
+                session.person_spoke(text, event.get("startMs"), event.get("endMs"), over_voice=False)
+            else:
+                session.voice_spoke(text, event.get("startMs"), event.get("endMs"))
+        elif kind == "function_call":
+            request_id = str(event.get("callId") or "")
+            if not request_id:
+                return
+            arguments = event.get("arguments")
+            request = str(arguments.get("request") or "") if isinstance(arguments, dict) else ""
+            with self._lock:
+                if request_id in self._seen:
+                    return      # the phone passed the same request on twice
+                self._seen.add(request_id)
+                self._open[request_id] = str(event.get("name") or ASK_COA)
+            session.asked(request_id, event.get("t"), request)
+        elif kind == "interrupted":
+            session.interrupted()
+        elif kind == "usage":
+            self.usage = event.get("usage")
+        elif kind == "state":
+            state = event.get("state")
+            if state == "connected" and self._connected_ms is None:
+                self._connected_ms = self._last_ms
+            elif state == "closed":
+                detail = str(event.get("detail") or "")
+                self._end({"hangup": "phone_ended", "voice": "voice_ended"}.get(detail, "close_requested"))
+        elif kind == "error":
+            session.errors.append(f"{event.get('code') or 'voice'}: {event.get('text')}")
+        elif kind == "_status":
+            # The call document is final and the phone did not say so itself.
+            self._end("phone_ended")
+        elif kind == "_silent":
+            session.close()
+            self._end("phone_ended")
+
+
+# What the voice is told as a call nears its end. The second pair is for a call VersaVoice
+# AI made shorter because the balance pays for no more (LVC-58).
+FIVE_MINUTES_LEFT = (
+    "About five minutes are left on this call. At the next natural pause, tell them "
+    "briefly, in your own words, that there are about five minutes left, then carry "
+    "on with the conversation."
+)
+WRAP_UP = (
+    "About a minute is left on this call. Wrap up now: summarize what was agreed and "
+    "what happens next, then say goodbye."
+)
+FIVE_MINUTES_LEFT_BALANCE = (
+    "About five minutes are left on this call: their VersaVoice AI balance pays for no more. "
+    "At the next natural pause, tell them briefly, in your own words, that the balance leaves "
+    "about five minutes, then carry on with the conversation."
+)
+WRAP_UP_BALANCE = (
+    "About a minute is left on this call: their VersaVoice AI balance pays for no more. Wrap "
+    "up now: tell them the call ends because the balance has run out and that they can top up "
+    "in the VersaVoice app, summarize what was agreed and what happens next, then say goodbye."
+)
+
+
+class LiveSession:
+    """The harness's side of one running call: its clock, the queue of requests, the
+    transcript and the waits. What is sent to the voice service, and how that service's
+    events read, belong to the wire. With no wire given it is GPT-Live's, on ``ws``."""
+
+    def __init__(self, session_id: str, ws, *, max_minutes: int, clock: Callable[[], float] = time.monotonic,
+                 phone_status: Callable[[], str] | None = None, wire=None,
+                 balance_seconds: int | None = None):
+        """``balance_seconds``: how long VersaVoice AI's balance pays for, when that is
+        shorter than the Longest call setting (LVC-58). The call then closes at that
+        length, and the voice says that the balance ends it."""
+        self.session_id = session_id
+        self.wire = wire if wire is not None else OpenAIWire(ws)
+        self.wire.session = self
+        self._events: queue.Queue = queue.Queue()
+        self._clock = clock
+        self._phone_status = phone_status
+        self.started_at = clock()
+        self._phone_checked_at = self.started_at
+        length = call_seconds(max_minutes)
+        self.balance_ends = balance_seconds is not None and 0 < balance_seconds < length
+        if self.balance_ends:
+            length = int(balance_seconds)
+        self.deadline = self.started_at + length
+        self.transcript = Transcript()
+        # The voice's own wording of a request, by its id, when the voice service gives one.
+        self.requests: dict[str, str] = {}
+        self.closed = threading.Event()
+        self.close_reason = ""
+        self.voice_seconds: int | None = None
+        self.errors: list[str] = []
+        self._close_sent = False
+        self._wrap_sent = False
+        self._time_left_notice_sent = length <= TIME_LEFT_NOTICE_SECONDS
+        self._close_reason_override = ""
+        self.last_output_at: float | None = None
+        self.last_input_at: float | None = None
+        # Transcript position when the harness last started waiting for work (quiet check).
+        self._idle_from = 0
+        # Times the PU spoke while the voice was mid-sentence (delivery check, G25).
+        self.barge_ins: list[float] = []
+        self._reader = threading.Thread(target=self._read_loop, name="live-call-sideband", daemon=True)
+        self._reader.start()
+
+    # outgoing: said through the wire
+    def instructions(self, text: str) -> bool:
+        return self.wire.instructions(text)
+
+    def thinking(self, delegation_id: str | None, text: str) -> bool:
+        return self.wire.thinking(delegation_id, text)
+
+    def commentary(self, delegation_id: str | None, text: str) -> bool:
+        return self.wire.commentary(delegation_id, text)
+
+    def progress(self, delegation_id: str | None, text: str, spoken: bool) -> bool:
+        """A line while COA works on a request: said to the person, or for the voice alone."""
+        return self.wire.progress(delegation_id, text, spoken)
+
+    def guidance(self, delegation_id: str | None, text: str) -> bool:
+        """What COA asks the voice to do next (STEER)."""
+        return self.wire.guidance(delegation_id, text)
+
+    def stale_answer(self, delegation_id: str | None, text: str) -> bool:
+        """An answer that finished after they spoke again: to say only if it still fits."""
+        return self.wire.stale_answer(delegation_id, text)
+
+    def ending(self, delegation_id: str | None, spoken: bool) -> bool:
+        """COA closes the call after this reply: the voice is told as its service takes it.
+        True when the voice's words are to be waited for before the hang-up."""
+        return self.wire.ending(delegation_id, spoken)
+
+    def begin_reply(self) -> None:
+        """COA's reply to a request is about to be told to the voice."""
+        self.wire.begin_reply()
+
+    def settle(self, delegation_ids: list[str]) -> bool:
+        """The reply is complete: every request named has had its answer. False when what
+        was put together did not reach the voice service."""
+        return self.wire.settle(delegation_ids)
+
+    @property
+    def closing_as(self) -> str:
+        """Why the harness is closing the call, when it is."""
+        return self._close_reason_override
+
     def close(self) -> None:
         if self._close_sent or self.closed.is_set():
             return
         self._close_sent = True
-        self._send({"type": "session.close"})
+        self.wire.close()
 
     def wait_for_speech(self, sleep: Callable[[float], None], expect_speech: bool) -> float | None:
         """Wait until the voice has finished speaking; return when it started, if it did.
@@ -1027,21 +1677,40 @@ class LiveSession:
         """
         asked = self._clock()
         started: float | None = None
+        # How long after they are spoken the voice's words reach the harness on this wire.
+        lag = self.wire.lag_seconds
         while not self.closed.is_set():
             now = self._clock()
             last = self.last_output_at
             spoke_since = last is not None and last >= asked
             if spoke_since and started is None:
                 started = last
-            if now - asked >= HANGUP_MAX_WAIT_SECONDS:
+            if now - asked >= HANGUP_MAX_WAIT_SECONDS + lag:
                 break
-            if spoke_since and now - last >= HANGUP_QUIET_SECONDS:
+            if spoke_since and now - last >= HANGUP_QUIET_SECONDS + lag:
                 break
-            if not spoke_since and (not expect_speech or now - asked >= HANGUP_SPEECH_START_SECONDS):
-                if last is None or now - last >= HANGUP_QUIET_SECONDS:
+            if not spoke_since and (not expect_speech or now - asked >= HANGUP_SPEECH_START_SECONDS + lag):
+                if last is None or now - last >= HANGUP_QUIET_SECONDS + lag:
                     break
             sleep(0.2)
         return started
+
+    def quiet_for(self, seconds: float, sleep: Callable[[float], None], heard: float | None,
+                  since: float) -> bool:
+        """True when the person has said nothing for ``seconds`` counted from ``since``.
+        False when they spoke (``heard`` is when they last had), a request came in, or the
+        call closed (§3.14, D62)."""
+        lag = self.wire.lag_seconds
+        while not self.closed.is_set():
+            self.enforce_duration()
+            if self.phone_ended() or self.closed.is_set():
+                return False
+            if self.last_input_at != heard or not self._events.empty():
+                return False
+            if self._clock() - since >= seconds + lag:
+                return True
+            sleep(0.2)
+        return False
 
     def hang_up_after_speech(self, sleep: Callable[[float], None], expect_speech: bool) -> None:
         """COA ends the call (§3.6): close once the voice has finished speaking."""
@@ -1053,48 +1722,53 @@ class LiveSession:
     def _read_loop(self) -> None:
         while not self.closed.is_set():
             try:
-                raw = self._ws.recv(timeout=1)
-            except TimeoutError:
-                continue
+                events = self.wire.receive(timeout=1)
             except Exception as exc:
                 self._mark_closed(self.close_reason or "connection_lost", error=str(exc))
                 return
-            try:
-                event = json.loads(raw)
-            except (TypeError, json.JSONDecodeError):
-                continue
-            try:
-                self.handle_event(event)
-            except Exception as exc:
-                self.errors.append(f"event {event.get('type') if isinstance(event, dict) else '?'}: {exc}")
+            for event in events:
+                try:
+                    self.handle_event(event)
+                except Exception as exc:
+                    self.errors.append(f"event {event.get('type') if isinstance(event, dict) else '?'}: {exc}")
 
     def handle_event(self, event: dict) -> None:
-        etype = event.get("type") or ""
-        if etype == "session.input_transcript.delta":
-            now = self._clock()
-            if self.last_output_at is not None and now - self.last_output_at < HANGUP_QUIET_SECONDS:
-                self.barge_ins.append(now)
-            self.last_input_at = now
-            self.transcript.add_delta("pu", event.get("delta") or "", event.get("start_ms"), event.get("end_ms"))
-        elif etype == "session.output_transcript.delta":
-            self.last_output_at = self._clock()
-            self.transcript.add_delta("assistant", event.get("delta") or "", event.get("start_ms"), event.get("end_ms"))
-        elif etype == "session.delegation.created":
-            deleg = event.get("delegation") or {}
-            if deleg.get("id") and (deleg.get("target") in (None, "client")):
-                self._events.put(("delegation", deleg["id"], event.get("offset_ms")))
-        elif etype == "session.usage.updated":
-            secs = (event.get("usage") or {}).get("seconds")
-            if isinstance(secs, (int, float)):
-                self.voice_seconds = int(secs)
-        elif etype == "session.closed":
-            secs = (event.get("usage") or {}).get("seconds")
-            if isinstance(secs, (int, float)):
-                self.voice_seconds = int(secs)
-            self._mark_closed(event.get("reason") or "close_requested")
-        elif etype == "error":
-            err = event.get("error") or {}
-            self.errors.append(f"{err.get('code') or err.get('type')}: {err.get('message')}")
+        """One event of the voice service, read by the wire."""
+        self.wire.handle_event(event)
+
+    # what the wire reports
+    def person_spoke(self, delta: str, start_ms=None, end_ms=None, over_voice: bool | None = None) -> None:
+        """Words of the person. ``over_voice``: they spoke while the voice was mid-sentence;
+        left out, it is told from when the voice last spoke."""
+        now = self._clock()
+        if over_voice is None:
+            over_voice = self.last_output_at is not None and now - self.last_output_at < HANGUP_QUIET_SECONDS
+        if over_voice:
+            self.barge_ins.append(now)
+        self.last_input_at = now
+        self.transcript.add_delta("pu", delta, start_ms, end_ms)
+
+    def interrupted(self) -> None:
+        """The voice service says the person spoke over the voice."""
+        self.barge_ins.append(self._clock())
+
+    def voice_spoke(self, delta: str, start_ms=None, end_ms=None) -> None:
+        self.last_output_at = self._clock()
+        self.transcript.add_delta("assistant", delta, start_ms, end_ms)
+
+    def asked(self, request_id: str, offset_ms=None, request: str = "") -> None:
+        """The voice handed a request over. ``request`` is its own wording, when it gives one."""
+        if request:
+            self.requests[request_id] = request
+        self._events.put(("delegation", request_id, offset_ms))
+
+    def used(self, seconds) -> None:
+        if isinstance(seconds, (int, float)):
+            self.voice_seconds = int(seconds)
+
+    def ended(self, reason: str) -> None:
+        """The voice service closed the session."""
+        self._mark_closed(reason)
 
     def _mark_closed(self, reason: str, error: str | None = None) -> None:
         if error:
@@ -1104,30 +1778,26 @@ class LiveSession:
             self.closed.set()
             self._events.put(("closed", reason, None))
             try:
-                self._ws.close()
+                self.wire.shut()
             except Exception:
                 pass
 
     def enforce_duration(self) -> None:
-        """5-minute notice, spoken wrap-up a minute before the cap, then close at the cap (rule 9)."""
+        """5-minute notice, spoken wrap-up a minute before the cap, then close at the cap (rule 9).
+        The cap is the Longest call setting, or what the balance pays for when that is less."""
         now = self._clock()
         if not self._time_left_notice_sent and now >= self.deadline - TIME_LEFT_NOTICE_SECONDS:
             self._time_left_notice_sent = True
             # First check landed inside the last minute (a long COA turn): the
             # wrap-up below covers it; two time messages back to back would jar.
             if now < self.deadline - WRAP_UP_LEAD_SECONDS:
-                self.instructions(
-                    "About five minutes are left on this call. At the next natural pause, tell them "
-                    "briefly, in your own words, that there are about five minutes left, then carry "
-                    "on with the conversation."
-                )
+                self.instructions(FIVE_MINUTES_LEFT_BALANCE if self.balance_ends else FIVE_MINUTES_LEFT)
         if not self._wrap_sent and now >= self.deadline - WRAP_UP_LEAD_SECONDS:
             self._wrap_sent = True
-            self.instructions(
-                "About a minute is left on this call. Wrap up now: summarize what was agreed and "
-                "what happens next, then say goodbye."
-            )
+            self.instructions(WRAP_UP_BALANCE if self.balance_ends else WRAP_UP)
         if now >= self.deadline:
+            if self.balance_ends and not self._close_reason_override:
+                self._close_reason_override = BALANCE_ENDED
             self.close()
         if now >= self.deadline + CLOSE_GRACE_SECONDS:
             self._mark_closed("expired")
@@ -1164,18 +1834,30 @@ class LiveSession:
         spoke = [t for t in (self.last_output_at, self.last_input_at) if t is not None]
         return bool(spoke) and self._clock() - max(spoke) >= QUIET_CHECK_SECONDS
 
-    def wait_for_work(self, poll_seconds: float = 2.0) -> tuple[str, list[str]]:
-        """Block until a delegation, the close, or a quiet line after words the voice kept.
+    def line_left_quiet(self, since: float) -> bool:
+        """Nothing is in hand and neither side has spoken for LINE_IDLE_SECONDS, counted from
+        ``since`` (when the wait began) or the last word, whichever is later (LVC-95)."""
+        if self.closed.is_set() or not self._events.empty():
+            return False
+        last = max([since] + [t for t in (self.last_output_at, self.last_input_at) if t is not None])
+        return self._clock() - last >= LINE_IDLE_SECONDS
 
-        Returns ("delegation", ids), ("closed", []) or ("quiet", []).
+    def wait_for_work(self, poll_seconds: float = 2.0) -> tuple[str, list[str]]:
+        """Block until a delegation, the close, a quiet line after words the voice kept, or
+        a line nobody has spoken on for LINE_IDLE_SECONDS.
+
+        Returns ("delegation", ids), ("closed", []), ("quiet", []) or ("idle", []).
         """
         self._idle_from = self.transcript.count()
+        waiting_since = self._clock()
         while True:
             self.enforce_duration()
             if self.phone_ended():
                 return "closed", []
             if self.quiet_after_voice_answered_alone():
                 return "quiet", []
+            if self.line_left_quiet(waiting_since):
+                return "idle", []
             try:
                 kind, value, _ = self._events.get(timeout=poll_seconds)
             except queue.Empty:
@@ -1220,11 +1902,13 @@ class DelegationRecord:
     superseded: bool = False
     end_call: bool = False
     delivery: str = ""  # DELIVERY_* for a report handed to the voice
+    request: str = ""   # the voice's own wording, when the voice service gives one
 
     def as_dict(self) -> dict:
         out = {"delegation_id": self.delegation_id, "offset_ms": self.offset_ms,
                "tools": self.tools, "result_text": self.result_text, "spoken": self.spoken}
-        for key in ("steer", "note", "follow_up", "duplicate", "superseded", "end_call", "delivery"):
+        for key in ("steer", "note", "follow_up", "duplicate", "superseded", "end_call", "delivery",
+                    "request"):
             if getattr(self, key):
                 out[key] = getattr(self, key)
         return out
@@ -1267,14 +1951,20 @@ class LiveCallRuntime:
         self._clock = clock
         self.settings = None
         self.calls_placed = 0
+        # Calls the Primary User started in the app and this cycle took (LVC-59). They are
+        # not counted in the calls per cycle: COA placed nothing.
+        self.calls_answered = 0
         self._reset_call()
 
     def _reset_call(self) -> None:
         """Per-call state; cleared before each call of the cycle."""
         self.call_id = ""
         self.reason = ""
+        self.from_app = False
         self.calling_connection = False
         self.callee_name = ""
+        self.voice_service = ""            # the service this call's voice runs on, in words
+        self.moved: dict = {}              # a call moved from the OpenAI key (D59): why, and what followed
         self.callee_language = ""
         self.callee_call_language = ""
         self.recipient_id = ""
@@ -1290,12 +1980,21 @@ class LiveCallRuntime:
         self.pending_follow_up = ""
         self.follow_ups_used = 0
         self.quiet_checks = 0
+        self.idle_checks = 0
         # Transcript position COA was shown in the running quiet check.
         self.quiet_seen = 0
         self.last_answer = ""
         self.unspoken_answer = ""
         self.hangup_requested = False
         self.hangup_after_speech = False
+        # The staged ending (D62): asked for by COA at a quiet check; when the person last
+        # spoke as that check was raised, and as an END CALL at a quiet check was told to the
+        # voice; the call closed because nobody answered.
+        self.line_check_requested = False
+        self.quiet_heard: float | None = None
+        self.hangup_from_quiet = False
+        self.hangup_heard: float | None = None
+        self.closed_quiet = False
         # END CALL with a follow-up still queued: run it and speak the report first.
         self.end_after_follow_up = False
         # Promised work that cannot run on this call; the call-ended message hands it to chat.
@@ -1311,8 +2010,21 @@ class LiveCallRuntime:
         return self.session is not None and not self.ended_injected
 
     # ── placing the call (inside the tool) ──
+    def settings_now(self) -> dict:
+        """What holds for a call placed now: ``voice_route`` (and ``reasons`` when none can
+        be used), ``max_minutes``, ``join_timeout_seconds`` and ``calls_per_cycle``.
+
+        Asked of the bridge, which reads the settings file as it is now. This process
+        holds the copy made when the cycle began, so what was saved during the cycle is
+        not in it (§3.17, LVC-80, LVC-81)."""
+        return self._bridge(["now"], None, BRIDGE_TIMEOUT_SECONDS)
+
     def place(self, reason: str, settings, last_call_summary: str = "", brief: str = "",
-              recipient_id: str = "") -> dict:
+              recipient_id: str = "", voice_route: str = OPENAI_ROUTE,
+              voice_services: dict | None = None) -> dict:
+        """``voice_route`` is the service that carries the call's voice. A call to a
+        connection runs on OpenAI whatever is asked (§3.17, A5). ``voice_services`` is each
+        service in words, by route: the answer names the one this call runs on (LVC-84)."""
         limit = max(1, int(getattr(settings, "calls_per_cycle", 1) or 1))
         if self.live:
             return {"success": False, "status": "refused", "error": "You are already on this call."}
@@ -1320,18 +2032,25 @@ class LiveCallRuntime:
             card_template = load_voice_card()
         except LiveCallError as exc:
             return {"success": False, "status": "failed", "error": str(exc)}
+        if recipient_id.strip() and not self._api_key_resolver():
+            # A call to a connection runs on the OpenAI key only (§3.17, A5): refused
+            # before anyone is rung.
+            return {"success": False, "status": "refused",
+                    "error": "A call to a connection runs on the Primary User's own OpenAI key, "
+                             "and this machine has none. Send them a chat message instead."}
         if self.calls_placed >= limit:
             plural = "call" if limit == 1 else "calls"
             return {"success": False, "status": "refused",
                     "error": f"{limit} {plural} per cycle already placed. Continue by chat or in a "
-                             "later cycle."}
+                             "later cycle. The Primary User can change Calls per cycle in the "
+                             "VersaVoice app or in agitop; the new number holds from the next call."}
         if self.awaiting_summary:
             if not last_call_summary.strip():
                 return {"success": False, "status": "refused",
                         "error": "You already called this cycle. Pass that call's summary as "
                                  "last_call_summary, then call again."}
             self.capture_summary(f"{SUMMARY_MARKER} {last_call_summary}")
-        if self.calls_placed:
+        if self.calls_placed or self.calls_answered:
             self._reset_call()
         self.calls_placed += 1
         self.settings = settings
@@ -1339,10 +2058,26 @@ class LiveCallRuntime:
         self.calling_connection = bool(recipient_id.strip())
         self.recipient_id = recipient_id.strip()
         self.callee_name = ""
+        self.voice_service = ""
+        on_versavoice = voice_route == VERSAVOICE_ROUTE and not self.calling_connection
         open_args = ["open", "--reason", self.reason]
         if self.calling_connection:
             open_args += ["--recipient", recipient_id.strip()]
+        if on_versavoice:
+            open_args += ["--voice-route", VERSAVOICE_ROUTE]
         opened = self._bridge(open_args, None, BRIDGE_TIMEOUT_SECONDS)
+        if on_versavoice and not opened.get("success") and opened.get("code") == "voice_not_offered":
+            # VersaVoice AI's answer changed since the route was read (the bridge has kept
+            # it). The route table again: the OpenAI key when there is one, else no call.
+            if not self._api_key_resolver():
+                return {"success": False, "status": "failed",
+                        "error": "VersaVoice AI's live calling is not offered to the Primary User's "
+                                 "account, and this machine has no OpenAI key for calls. Send a chat "
+                                 "message instead."}
+            on_versavoice = False
+            self._log("LIVE CALL: VersaVoice AI's voice is not offered to this account — "
+                      "this call runs on the OpenAI key")
+            opened = self._bridge(["open", "--reason", self.reason], None, BRIDGE_TIMEOUT_SECONDS)
         if not opened.get("success"):
             return {"success": False, "status": "failed",
                     "error": opened.get("error") or "call could not be placed"}
@@ -1359,6 +2094,7 @@ class LiveCallRuntime:
 
         deadline = self._clock() + settings.join_timeout_seconds
         sdp_offer = ""
+        app_voices: list = []
         while self._clock() < deadline:
             wait = int(max(1, min(LONG_POLL_SECONDS, deadline - self._clock())))
             polled = self._bridge(["wait-offer", self.call_id, "--wait", str(wait)], None, wait + 20)
@@ -1368,6 +2104,7 @@ class LiveCallRuntime:
             status = polled.get("status")
             if status == "offered" and polled.get("sdp_offer"):
                 sdp_offer = polled["sdp_offer"]
+                app_voices = polled.get("app_voices") or []
                 break
             if status in ("declined", "missed", "ended"):
                 if self.calling_connection:
@@ -1383,51 +2120,186 @@ class LiveCallRuntime:
             else:
                 note = "The Primary User did not join in time. Send a chat message instead."
             return {"success": True, "status": "missed", "note": note}
+        return self._connect(settings, on_versavoice, sdp_offer, app_voices, brief, card_template,
+                             voice_services)
 
-        api_key = self._api_key_resolver()
-        if not api_key:
-            self._end("failed", "no_openai_key")
-            return {"success": False, "status": "failed", "error": "OpenAI API key unavailable"}
+    def terms_now(self, settings) -> tuple[Any, str, dict | None, str]:
+        """What holds for a call that starts now, as the call bridge reads it (LVC-80,
+        LVC-81): the settings with the longest call, the ring time and the calls per cycle
+        as they are now, the service the call runs on, each service in words, and why no
+        call can run ("" when one can)."""
+        import dataclasses
+        from live_call_config import VOICE_ROUTES
+        now = self.settings_now()
+        reasons = [str(reason) for reason in now.get("reasons") or []]
+        if now.get("success") and reasons:
+            return settings, "", None, "Live Call cannot run right now: " + "; ".join(reasons)
+        if not now.get("success") or now.get("voice_route") not in VOICE_ROUTES:
+            return settings, "", None, "the Live Call settings could not be read"
+        try:
+            settings = dataclasses.replace(
+                settings, max_minutes=int(now["max_minutes"]),
+                join_timeout_seconds=int(now["join_timeout_seconds"]),
+                calls_per_cycle=int(now["calls_per_cycle"]))
+        except (KeyError, TypeError, ValueError):
+            return settings, "", None, "the Live Call settings could not be read"
+        services = now.get("services")
+        return settings, now["voice_route"], services if isinstance(services, dict) else None, ""
+
+    def answer(self, call_id: str, settings, voice_route: str = OPENAI_ROUTE,
+               voice_services: dict | None = None) -> dict:
+        """Take a call the Primary User started in the VersaVoice app (§3.17, LVC-59).
+
+        The harness answers, not the cycle's model: nobody is rung, and the phone's offer
+        comes with the accept. It is not counted in the calls per cycle. From there the
+        call runs as one COA placed, and the answer is the one ``place`` gives."""
+        from live_call_config import APP_CALL_BRIEF, APP_CALL_REASON
+        if self.live:
+            return {"success": False, "status": "refused", "error": "A call is already running."}
+        try:
+            card_template = load_voice_card()
+        except LiveCallError as exc:
+            return {"success": False, "status": "failed", "error": str(exc)}
+        # A call before this one whose note was not written yet is closed without one.
+        self.awaiting_summary = False
+        if self.calls_placed or self.calls_answered:
+            self._reset_call()
+        self.calls_answered += 1
+        self.settings = settings
+        self.reason = APP_CALL_REASON
+        self.from_app = True
+        self.calling_connection = False
+        self.recipient_id = ""
+        self.callee_name = ""
+        self.voice_service = ""
+        on_versavoice = voice_route == VERSAVOICE_ROUTE
+        accepted = self._bridge(["accept", call_id, "--voice-route", voice_route], None,
+                                BRIDGE_TIMEOUT_SECONDS)
+        if on_versavoice and not accepted.get("success") and accepted.get("code") == "voice_not_offered":
+            # VersaVoice AI's answer changed since the route was read: the OpenAI key when
+            # there is one, as for a call COA places.
+            if self._api_key_resolver():
+                on_versavoice = False
+                self._log("LIVE CALL: VersaVoice AI's voice is not offered to this account — "
+                          "this call runs on the OpenAI key")
+                accepted = self._bridge(["accept", call_id, "--voice-route", OPENAI_ROUTE], None,
+                                        BRIDGE_TIMEOUT_SECONDS)
+        if not accepted.get("success"):
+            over = str(accepted.get("status") or "") in ("missed", "ended", "declined", "failed")
+            return {"success": False, "status": "missed" if over else "failed",
+                    "error": accepted.get("error") or "the call could not be taken"}
+        self.call_id = call_id
+        self.callee_name = call_name(accepted.get("callee_first_name"), accepted.get("callee_name"))
+        self.callee_language = str(accepted.get("callee_language") or "").strip()
+        self.callee_call_language = str(accepted.get("callee_call_language") or "").strip()
+        sdp_offer = str(accepted.get("sdp_offer") or "")
+        if not sdp_offer:
+            self._end("failed", "signaling_error")
+            return {"success": False, "status": "failed", "error": "the call came without an offer"}
+        return self._connect(settings, on_versavoice, sdp_offer, accepted.get("app_voices") or [],
+                             APP_CALL_BRIEF, card_template, voice_services)
+
+    def _connect(self, settings, on_versavoice: bool, sdp_offer: str, app_voices: list,
+                 brief: str, card_template: str, voice_services: dict | None) -> dict:
+        """Give a joined call its voice, on the service it runs on, and say how it went.
+        The same for a call COA placed and one the Primary User started."""
+        api_key = ""
+        if on_versavoice and VERSAVOICE_ROUTE not in app_voices:
+            # The app that joined cannot carry VersaVoice AI's voice (A7): the call runs on
+            # the OpenAI key when there is one.
+            api_key = self._api_key_resolver()
+            if not api_key:
+                self._end("failed", "app_cannot")
+                return {"success": False, "status": "failed",
+                        "error": "Their VersaVoice app cannot carry this call: it needs an update. "
+                                 "Tell them by chat and ask them to update the app."}
+            on_versavoice = False
+            self._log("LIVE CALL: the app that joined cannot carry VersaVoice AI's voice — "
+                      "this call runs on the OpenAI key")
+        # D59 (LVC-74): a call with the Primary User that cannot start on the OpenAI key gets
+        # its voice from VersaVoice AI, when the app that joined can carry that voice.
+        movable = (not on_versavoice and not self.calling_connection
+                   and VERSAVOICE_ROUTE in app_voices)
+        could_not = ""      # why the call could not start on the OpenAI key, when it could not
+        if not on_versavoice:
+            api_key = api_key or self._api_key_resolver()
+            if not api_key:
+                if not movable:
+                    self._end("failed", "no_openai_key")
+                    return {"success": False, "status": "failed", "error": "OpenAI API key unavailable"}
+                could_not = "no_key"
         context = self._call_context()
+        instructions, start = self._card_for(on_versavoice, context, card_template, brief)
+        self.moved = {}
+        if on_versavoice:
+            failure = self._voice_on_versavoice(settings, instructions, start)
+        else:
+            failure = None
+            if not could_not:
+                failure, could_not = self._voice_on_openai(api_key, settings, instructions, sdp_offer,
+                                                           movable)
+            if could_not:
+                self._log(f"LIVE CALL: the call could not start on the OpenAI key ({could_not}) — "
+                          "asking VersaVoice AI for its voice")
+                instructions, start = self._card_for(True, context, card_template, brief)
+                failure = self._voice_on_versavoice(settings, instructions, start, moved_for=could_not)
+                on_versavoice = failure is None
+        if failure is not None:
+            return failure
+        if not on_versavoice:
+            for item in start:
+                self.session.thinking(None, item)
+        self._bridge(["log", self.call_id, "--status", "live"], json.dumps(self._snapshot()), BRIDGE_TIMEOUT_SECONDS)
+        spoken = (f"language={self.language.code} chosen" if self.language.chosen
+                  else f"language=en offer={self.language.code}")
+        if on_versavoice:
+            spoken += " voice=versavoice"
+        self._log(f"LIVE CALL: connected call={self.call_id} session={self.session.session_id} {spoken}")
+        if self.calling_connection:
+            note = ("They joined — you are on a live call. End your turn now with one short line "
+                    "(it is not spoken). Each thing they ask arrives as a new message; your final "
+                    "reply to it is spoken.")
+        else:
+            note = CONNECTED_TOOL_RESULT
+        answer = {"success": True, "status": "connected", "call_id": self.call_id, "note": note}
+        self.voice_service = str((voice_services or {}).get(
+            VERSAVOICE_ROUTE if on_versavoice else OPENAI_ROUTE) or "").strip()
+        if self.voice_service:
+            # The service can change from one call to the next (LVC-80): each call names its own.
+            answer["voice_service"] = self.voice_service
+            answer["note"] = f"{note} This call's voice runs on {self.voice_service}."
+        if self.moved:
+            answer["note"] += moved_note(self.moved)
+        return answer
+
+    def _card_for(self, on_versavoice: bool, context: dict, card_template: str,
+                  brief: str) -> tuple[str, list[str]]:
+        """The voice's instruction and its start context for the service that carries the
+        call. Sets ``self.language``: a call on VersaVoice AI's voice speaks that voice's
+        languages."""
+        table = versavoice_language_table() if on_versavoice else None
         if self.callee_call_language:
             # The person chose a language for calls (LVC-43), PU or connection.
-            self.language = resolve_call_language(self.callee_language,
+            self.language = resolve_call_language(self.callee_language, table,
                                                   chosen=self.callee_call_language)
         elif self.calling_connection and self.callee_language:
             self.language = resolve_call_language(self.callee_language)
+        elif on_versavoice:
+            self.language = resolve_call_language(
+                str(context.get("spoken_language") or self.callee_language or ""), table)
         else:
             self.language = context.get("language") or ENGLISH
         spoken_name = self.callee_name if self.calling_connection else self.pu_name
-        session_config = {
-            "model": settings.voice_model,
-            "instructions": voice_instructions(
-                self.agent_label, spoken_name, self.reason,
-                language=self.language,
-                style_notes="" if self.calling_connection else (context.get("style_notes") or ""),
-                template=card_template,
-                connection=self.calling_connection,
-                backend=backend_abilities(self.tool_names),
-            ),
-            "delegation": {"type": "client"},
-        }
-        try:
-            session_id, sdp_answer = create_live_session(api_key, session_config, sdp_offer, self._http_post)
-        except LiveCallError as exc:
-            self._end("failed", exc.code)
-            return {"success": False, "status": "failed", "error": str(exc)}
-
-        answered = self._bridge(["answer", self.call_id, "--session-id", session_id], sdp_answer, BRIDGE_TIMEOUT_SECONDS)
-        if not answered.get("success"):
-            self._end("failed", "answer_relay")
-            return {"success": False, "status": "failed", "error": answered.get("error") or "answer relay failed"}
-
-        try:
-            ws = self._sideband_factory(api_key, session_id)
-        except Exception as exc:
-            self._end("failed", "sideband")
-            return {"success": False, "status": "failed", "error": f"sideband attach failed: {exc}"}
-        self.session = LiveSession(session_id, ws, max_minutes=settings.max_minutes, clock=self._clock,
-                                   phone_status=self._phone_status)
+        instructions = voice_instructions(
+            self.agent_label, spoken_name, self.reason,
+            language=self.language,
+            style_notes="" if self.calling_connection else (context.get("style_notes") or ""),
+            template=card_template,
+            connection=self.calling_connection,
+            backend=backend_abilities(self.tool_names),
+            route=VERSAVOICE_ROUTE if on_versavoice else OPENAI_ROUTE,
+            from_app=self.from_app,
+        )
         if self.calling_connection:
             start = call_start_context(pu_name=spoken_name, brief=brief)
         else:
@@ -1435,19 +2307,133 @@ class LiveCallRuntime:
                 pu_name=self.pu_name, brief=brief, profile=context.get("pu_profile") or "",
                 games=context.get("games") or [], last_call=context.get("last_call") or "",
             )
-        for item in start:
-            self.session.thinking(None, item)
-        self._bridge(["log", self.call_id, "--status", "live"], json.dumps(self._snapshot()), BRIDGE_TIMEOUT_SECONDS)
-        spoken = (f"language={self.language.code} chosen" if self.language.chosen
-                  else f"language=en offer={self.language.code}")
-        self._log(f"LIVE CALL: connected call={self.call_id} session={session_id} {spoken}")
-        if self.calling_connection:
-            note = ("They joined — you are on a live call. End your turn now with one short line "
-                    "(it is not spoken). Each thing they ask arrives as a new message; your final "
-                    "reply to it is spoken.")
-        else:
-            note = CONNECTED_TOOL_RESULT
-        return {"success": True, "status": "connected", "call_id": self.call_id, "note": note}
+        return instructions, start
+
+    def _voice_on_openai(self, api_key: str, settings, instructions: str, sdp_offer: str,
+                         movable: bool = False) -> tuple[dict | None, str]:
+        """Give the joined call its voice at OpenAI: the session made with the phone's offer,
+        the answer relayed back to the phone, the sideband socket. Sets ``self.session``.
+
+        Returns the tool's answer when a step fails, and beside it the code for why OpenAI
+        could not start the session when the call can still get its voice from VersaVoice
+        AI (``movable``, D59): the call is then left open and no answer is given."""
+        session_config = {
+            "model": settings.voice_model,
+            "instructions": instructions,
+            "delegation": {"type": "client"},
+        }
+        try:
+            session_id, sdp_answer = create_live_session(api_key, session_config, sdp_offer, self._http_post)
+        except LiveCallError as exc:
+            if movable and exc.openai:
+                # OpenAI's own text goes to the cycle log and nowhere else.
+                self._log(f"LIVE CALL: OpenAI did not start the voice session — {exc}")
+                return None, exc.openai
+            self._end("failed", exc.code)
+            return {"success": False, "status": "failed", "error": str(exc)}, ""
+
+        answered = self._bridge(["answer", self.call_id, "--session-id", session_id], sdp_answer, BRIDGE_TIMEOUT_SECONDS)
+        if not answered.get("success"):
+            self._end("failed", "answer_relay")
+            return {"success": False, "status": "failed",
+                    "error": answered.get("error") or "answer relay failed"}, ""
+
+        try:
+            ws = self._sideband_factory(api_key, session_id)
+        except Exception as exc:
+            self._end("failed", "sideband")
+            error = f"sideband attach failed: {exc}"
+            if movable:
+                # The phone holds OpenAI's answer and cannot be moved without a new Join
+                # (D59): the call has failed, and the next one runs on VersaVoice AI.
+                code = "no_answer" if isinstance(exc, (OSError, TimeoutError)) else "refused"
+                switched = self._bridge(["moved", self.call_id, "--moved-for", code], None,
+                                        BRIDGE_TIMEOUT_SECONDS)
+                if switched.get("switched"):
+                    self._log(f"LIVE CALL: the side connection to OpenAI failed ({code}) — "
+                              "calls are switched to VersaVoice AI")
+                    error += (". Calls are now set to run on VersaVoice AI's live calling, and the "
+                              "Primary User has been told in chat. Call again to use it.")
+            return {"success": False, "status": "failed", "error": error}, ""
+        self.session = LiveSession(session_id, ws, max_minutes=settings.max_minutes, clock=self._clock,
+                                   phone_status=self._phone_status)
+        return None, ""
+
+    def _voice_on_versavoice(self, settings, instructions: str, start: list[str],
+                             moved_for: str = "") -> dict | None:
+        """Give the joined call its voice at VersaVoice AI (§3.17): its Cloud Functions make
+        the voice session and answer the phone. The start context is part of the instruction:
+        this voice has no line for the voice alone. Sets ``self.session``. Returns the tool's
+        answer when it fails.
+
+        ``moved_for``: the call was placed on the OpenAI key and could not start there; the
+        code says why (D59). The bridge then switches "Calls run on" and tells the Primary
+        User, once the session exists."""
+        if start:
+            instructions += "\n\nFor you alone, for this call:\n" + "\n".join(f"- {item}" for item in start)
+        args = ["voice-session", self.call_id, "--longest", str(call_seconds(settings.max_minutes))]
+        if moved_for:
+            args += ["--moved-for", moved_for]
+        thinking = str(getattr(settings, "voice_thinking", "") or "").strip()
+        if thinking:
+            args += ["--thinking", thinking]
+        code = versavoice_language_code(self.language)
+        if code:
+            args += ["--language", code]
+        payload = {"instruction": instructions,
+                   "functions": [ask_coa_function(backend_abilities(self.tool_names))]}
+        made = self._bridge(args, json.dumps(payload), BRIDGE_TIMEOUT_SECONDS)
+        if not made.get("success"):
+            why = made.get("error") or "VersaVoice AI's voice could not be started"
+            if moved_for:
+                # Neither service can carry the call: it fails as it did, with both reasons,
+                # and nothing is switched (D59).
+                from live_call_config import OPENAI_START_FAILURES
+
+                self._end("failed", "no_openai_key" if moved_for == "no_key" else "session_create")
+                return {"success": False, "status": "failed",
+                        "error": "The call could not start on the Primary User's own OpenAI key "
+                                 f"({OPENAI_START_FAILURES[moved_for]}), and VersaVoice AI's live "
+                                 f"calling could not carry it either: {why} Send a chat message "
+                                 "instead."}
+            self._end("failed", str(made.get("code") or "voice_session"))
+            return {"success": False, "status": "failed", "error": why}
+        if moved_for:
+            self.moved = {"code": moved_for, "switched": bool(made.get("switched")),
+                          "told": bool(made.get("told"))}
+            self._log(f"LIVE CALL: the call runs on VersaVoice AI's voice ({moved_for} on the OpenAI "
+                      f"key); calls switched to VersaVoice AI: {self.moved['switched']}, the Primary "
+                      f"User told: {self.moved['told']}")
+        # The voice is VersaVoice AI's choice: the one paired with the agent's voice (§3.17).
+        self._log(f"LIVE CALL: VersaVoice AI's voice — {made.get('model') or '?'}, "
+                  f"voice {made.get('voice') or '?'}, thinking {made.get('thinking') or '?'}")
+        wire = VersaVoiceWire(self.call_id, self._bridge, clock=self._clock, sleep=self._sleep,
+                              log=self._log)
+        balance_seconds = self._balance_seconds(made)
+        if balance_seconds is not None:
+            self._log(f"LIVE CALL: the VersaVoice AI balance pays for {balance_seconds}s — "
+                      "the call closes then")
+        self.session = LiveSession(str(made.get("session_id") or ""), None,
+                                   max_minutes=settings.max_minutes, clock=self._clock,
+                                   phone_status=self._phone_status, wire=wire,
+                                   balance_seconds=balance_seconds)
+        # This voice waits for a turn before it speaks. The phone keeps the turn until its
+        # line to the voice is open, so it is the first thing the voice is handed (LVC-82).
+        if not self.session.instructions(
+                VERSAVOICE_OPENING_FROM_APP if self.from_app else VERSAVOICE_OPENING):
+            self._log("LIVE CALL: the opening could not be sent — the voice speaks once they do")
+        return None
+
+    @staticmethod
+    def _balance_seconds(made: dict) -> int | None:
+        """How long the balance pays for, when VersaVoice AI made the call shorter than
+        asked for that reason (LVC-58); None when the call runs as long as asked."""
+        if made.get("longest_by") != LONGEST_BY_BALANCE:
+            return None
+        seconds = made.get("longest_seconds")
+        if isinstance(seconds, bool) or not isinstance(seconds, (int, float)) or seconds <= 0:
+            return None
+        return int(seconds)
 
     # ── driving turns (harness outer loop) ──
     def next_injection(self, last_ai_text: str) -> str | None:
@@ -1461,10 +2447,16 @@ class LiveCallRuntime:
             self._deliver_reply(last_ai_text)
         if self.handed is not None:
             self._check_delivery()
+        if self.line_check_requested and not self.session.closed.is_set():
+            self.line_check_requested = False
+            if self._line_check():
+                self.session.hang_up_after_speech(self._sleep, expect_speech=False)
+                return self._ended_injection()
         if self.hangup_requested and not self.session.closed.is_set():
             self._log("LIVE CALL: COA is ending the call")
-            self.session.hang_up_after_speech(self._sleep, expect_speech=self.hangup_after_speech)
-            return self._ended_injection()
+            if not self.hangup_from_quiet or self._nobody_objects():
+                self.session.hang_up_after_speech(self._sleep, expect_speech=self.hangup_after_speech)
+                return self._ended_injection()
 
         while True:
             # A queued PU request runs first, unless they are ending the call.
@@ -1490,12 +2482,25 @@ class LiveCallRuntime:
                 self.delegations[qid] = DelegationRecord(delegation_id=qid)
                 self._start_turn([qid])
                 segments, self.quiet_seen = self.session.transcript.peek()
+                self.quiet_heard = self.session.last_input_at
                 self._log(f"LIVE CALL: {qid} — the voice answered by itself, then quiet")
                 return quiet_check_message(segments, self.reason, delivery=self._take_delivery())
+            if kind == "idle":
+                # LVC-95: nobody has spoken for LINE_IDLE_SECONDS. The harness runs the
+                # staged ending itself; a word from them keeps the call and the wait restarts.
+                self.idle_checks += 1
+                self.quiet_heard = self.session.last_input_at
+                self._log(f"LIVE CALL: nobody has spoken for {int(LINE_IDLE_SECONDS)}s — "
+                          "checking the line")
+                if self._line_check():
+                    self.session.hang_up_after_speech(self._sleep, expect_speech=False)
+                    break
+                continue
             if kind != "delegation":
                 break
             for did in ids:
-                self.delegations.setdefault(did, DelegationRecord(delegation_id=did))
+                self.delegations.setdefault(did, DelegationRecord(
+                    delegation_id=did, request=self.session.requests.get(did, "")))
             if self._is_repeat(ids):
                 continue
             self._start_turn(ids)
@@ -1505,7 +2510,8 @@ class LiveCallRuntime:
             return delegation_message(ids, segments, self.reason, narrate=self.narrate,
                                       unspoken_answer=carried,
                                       follow_ups_left=MAX_FOLLOW_UPS - self.follow_ups_used,
-                                      delivery=self._take_delivery())
+                                      delivery=self._take_delivery(),
+                                      requests=[self.session.requests.get(did, "") for did in ids])
         if self.pending_follow_up:
             self._log("LIVE CALL: call ended before the follow-up ran — reported by chat")
         return self._ended_injection()
@@ -1526,6 +2532,7 @@ class LiveCallRuntime:
             if rec:
                 rec.duplicate = True
                 rec.result_text = self.last_answer
+        self.session.settle(ids)
         self._log(f"LIVE CALL: repeat delegation {', '.join(ids)} — answered quietly")
         return True
 
@@ -1555,12 +2562,15 @@ class LiveCallRuntime:
         wire = self._wire_id(target)
         is_follow_up = wire is None
         open_call = not self.session.closed.is_set()
+        answered_before = self.last_answer
+        if open_call:
+            self.session.begin_reply()
         superseded = (open_call and self.session.has_pending_events()
                       and self.session.transcript.has_new_pu_speech())
         if superseded:
             if answer:
                 mark = self.session.transcript.mark()
-                if self.session.instructions(stale_answer_instruction(answer)):
+                if self.session.stale_answer(wire, answer):
                     self.handed = HandedReport(target, answer, "stale", mark)
             self.unspoken_answer = answer
             reply = ParsedReply(spoken=answer, note=reply.note)
@@ -1605,9 +2615,12 @@ class LiveCallRuntime:
             else:
                 self.end_after_follow_up = False
                 self.hangup_requested = True
-                self.hangup_after_speech = spoken
-                if not spoken:
-                    self.session.thinking(wire, "COA is ending the call now.")
+                self.hangup_from_quiet = target.startswith(QUIET_CHECK_PREFIX)
+                self.hangup_heard = self.session.last_input_at
+                self.hangup_after_speech = self.session.ending(wire, spoken)
+        elif (open_call and not superseded and reply.check_line
+              and target.startswith(QUIET_CHECK_PREFIX)):
+            self.line_check_requested = True
         if open_call:
             actions = [a for did in self.current for a in getattr(self.delegations.get(did), "actions", [])]
             done = done_line(actions)
@@ -1616,7 +2629,16 @@ class LiveCallRuntime:
         if open_call and reply.note:
             self.session.thinking(wire, reply.note)
         if open_call and reply.steer:
-            self.session.instructions(f"Guidance from COA (the backend): {reply.steer}")
+            self.session.guidance(wire, reply.steer)
+        asked = [w for w in (self._wire_id(did) for did in self.current) if w]
+        if open_call and not self.session.settle(asked):
+            # What was put together did not reach the voice service: they have not heard it.
+            if answer and (spoken or self.handed is not None):
+                self.unheard.append(answer)
+            spoken = False
+            self.handed = None
+            self.last_answer = answered_before
+            self.hangup_after_speech = False
         tools: list[str] = []
         for did in self.current:
             rec = self.delegations.get(did)
@@ -1637,6 +2659,60 @@ class LiveCallRuntime:
         )
         self.current = []
         self._snapshot_async()
+
+    def _line_check(self) -> bool:
+        """The staged ending of a quiet call (§3.14, D62): the voice asks whether they are
+        still there, then says the call closes. True when nobody answered and the call is to
+        close; False when they spoke, a request came in, or the call closed by itself."""
+        s = self.session
+        heard = self.quiet_heard
+        if s.last_input_at != heard:
+            self._log("LIVE CALL: line check dropped — they spoke meanwhile")
+            return False
+        self._log("LIVE CALL: line check — the voice asks whether they are still there")
+        asked = self._clock()
+        if not s.instructions(LINE_CHECK_ASK):
+            self._log("LIVE CALL: line check dropped — the question could not be sent")
+            return False
+        s.wait_for_speech(self._sleep, expect_speech=True)
+        if not s.quiet_for(LINE_CHECK_ANSWER_SECONDS, self._sleep, heard,
+                           max(s.last_output_at or 0.0, asked)):
+            return self._line_answered(told_closing=False)
+        self._log(f"LIVE CALL: line check — no answer in {int(LINE_CHECK_ANSWER_SECONDS)}s; "
+                  "the voice says the call closes")
+        asked = self._clock()
+        s.instructions(LINE_CHECK_CLOSING)
+        s.wait_for_speech(self._sleep, expect_speech=True)
+        if not s.quiet_for(LINE_CHECK_CLOSING_SECONDS, self._sleep, heard,
+                           max(s.last_output_at or 0.0, asked)):
+            return self._line_answered(told_closing=True)
+        self._log("LIVE CALL: line check — still no answer; closing the call")
+        self.closed_quiet = True
+        return True
+
+    def _line_answered(self, told_closing: bool) -> bool:
+        if not self.session.closed.is_set():
+            self._log("LIVE CALL: line check — they are there; the call goes on")
+            if told_closing:
+                self.session.thinking(None, LINE_CHECK_STAYS)
+        return False
+
+    def _nobody_objects(self) -> bool:
+        """COA ended the call at a quiet check: after the voice's goodbye the person has
+        LINE_CHECK_CLOSING_SECONDS to speak (D62). True when the call is to close."""
+        s = self.session
+        asked = self._clock()
+        s.wait_for_speech(self._sleep, expect_speech=self.hangup_after_speech)
+        if s.quiet_for(LINE_CHECK_CLOSING_SECONDS, self._sleep, self.hangup_heard,
+                       max(s.last_output_at or 0.0, asked)):
+            self.hangup_after_speech = False
+            return True
+        self.hangup_requested = False
+        self.hangup_from_quiet = False
+        if not s.closed.is_set():
+            self._log("LIVE CALL: they spoke as the call was closing — the call goes on")
+            s.thinking(None, LINE_CHECK_STAYS)
+        return False
 
     def _check_delivery(self) -> None:
         """Wait for the voice to say a handed report; mark it for COA's next message (G25).
@@ -1709,9 +2785,9 @@ class LiveCallRuntime:
             and (self.last_remark_at is None or now - self.last_remark_at >= NARRATE_MIN_GAP_SECONDS)
         ):
             self.last_remark_at = now
-            self.session.commentary(target, line)
+            self.session.progress(target, line, spoken=True)
             return
-        self.session.thinking(target, line or step_line(tool_names))
+        self.session.progress(target, line or step_line(tool_names), spoken=False)
 
     def in_turn(self) -> bool:
         return bool(self.current) and self.session is not None
@@ -1738,7 +2814,8 @@ class LiveCallRuntime:
         return call_ended_message(reason, seconds, segments, self.language,
                                   pending_follow_up="; ".join(work), unheard=unheard,
                                   callee_name=self.callee_name, recipient_id=self.recipient_id,
-                                  call_id=self.call_id)
+                                  call_id=self.call_id, voice_service=self.voice_service,
+                                  from_app=self.from_app, quiet_line=self.closed_quiet)
 
     def capture_summary(self, last_ai_text: Any) -> None:
         """Save COA's reply to the call-ended message as the call's last-call note (G16)."""

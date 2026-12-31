@@ -81,10 +81,12 @@ def package_denied(package: str, reason: str = "") -> str:
     )
 
 
-def deliver(db_path: str, agent: str, text: str) -> bool:
+def deliver(db_path: str, agent: str, text: str, message_id: str = "") -> bool:
     """Put one notice from Lifeline in the agent's inbox. True when it is stored.
 
-    Inbox only: there is no copy among the messages the agent sent.
+    Inbox only: there is no copy among the messages the agent sent. With a
+    ``message_id`` the notice is stored once: a second delivery under the same id
+    stores nothing and is true.
     """
     agent = (agent or "").strip().lower()
     if not db_path or not agent or not (text or "").strip():
@@ -92,11 +94,14 @@ def deliver(db_path: str, agent: str, text: str) -> bool:
     try:
         conn = db_connect.connect_compat(db_path, timeout=5)
         try:
+            if message_id and conn.execute(
+                    "SELECT 1 FROM messages WHERE message_id=? LIMIT 1", (message_id,)).fetchone():
+                return True
             conn.execute(
                 "INSERT INTO messages (direction, from_user_id, to_user_id, display_name, "
                 "message_id, text, mode, status, channel) "
                 "VALUES ('received', ?, ?, ?, ?, ?, 'typed', 'unprocessed', 'internal')",
-                (SENDER, agent, SENDER_NAME, f"int_{uuid.uuid4().hex[:16]}", text),
+                (SENDER, agent, SENDER_NAME, message_id or f"int_{uuid.uuid4().hex[:16]}", text),
             )
             conn.commit()
         finally:
